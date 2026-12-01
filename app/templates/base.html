@@ -532,6 +532,24 @@
       box-shadow:0 4px 12px rgba(59,130,246,.28);white-space:nowrap;
     }
 
+
+    /* Bottom-left floating notification opt-in button (hidden once granted or in fullscreen) */
+    .notify-fab{
+      position:fixed;left:16px;bottom:18px;z-index:190;
+      display:inline-flex;align-items:center;gap:8px;
+      padding:10px 15px;border-radius:999px;
+      background:linear-gradient(125deg,rgba(15,23,42,.95),rgba(30,41,59,.96));
+      border:1px solid rgba(139,92,246,.55);color:#f8fafc;
+      font-size:12.5px;font-weight:800;letter-spacing:.02em;cursor:pointer;
+      box-shadow:0 12px 30px rgba(0,0,0,.55),0 0 18px rgba(139,92,246,.22);
+      backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+      transition:transform .16s ease,border-color .16s ease,opacity .2s ease;
+      touch-action:manipulation;
+    }
+    .notify-fab:hover{transform:translateY(-2px);border-color:rgba(34,211,238,.75)}
+    .notify-fab[hidden]{display:none!important}
+    @media(max-width:600px){.notify-fab{left:12px;bottom:14px;padding:9px 13px;font-size:12px}}
+
   </style>
   {% block head %}{% endblock %}
 </head>
@@ -661,5 +679,111 @@
   });
 })();
 </script>
+
+  <button type="button" class="notify-fab" id="notifyEnableBtn" hidden aria-label="Enable notifications">
+    <span>🔔</span><span id="notifyEnableLabel">Notify Me</span>
+  </button>
+<script>
+(function initSiteNotifications(){
+  if (!('Notification' in window)) return;
+  const btn = document.getElementById('notifyEnableBtn');
+  const SEEN_KEY = 'site_notify_seen_ts_v1';
+  let pollTimer = null;
+
+  function syncBtnVisibility() {
+    if (!btn) return;
+    const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement || document.querySelector('.p4u-stage.is-pseudo-fs'));
+    const granted = Notification.permission === 'granted';
+    btn.hidden = granted || isFs;
+  }
+
+  function showSiteToast(msg) {
+    const t = document.getElementById('toast');
+    const m = document.getElementById('toast-message');
+    if (t && m) {
+      m.textContent = msg;
+      t.classList.add('active');
+      clearTimeout(showSiteToast._t);
+      showSiteToast._t = setTimeout(() => t.classList.remove('active'), 2600);
+    }
+  }
+
+  function fireBrowserNotification(item) {
+    if (Notification.permission !== 'granted' || !item || !item.slug) return;
+    const title = '🆕 ' + (item.title || 'New Update');
+    const groupHint = item.latest_group ? (item.latest_group + ' • ') : '';
+    const countHint = item.group_count ? (item.group_count + ' groups • ') : '';
+    const body = groupHint + countHint + 'Tap to Watch & Download';
+    let icon = '/static/images/poster.jpg';
+    if (item.poster_path) icon = String(item.poster_path).startsWith('http') ? item.poster_path : ('https://image.tmdb.org/t/p/w342' + item.poster_path);
+    else if (item.backdrop_path) icon = String(item.backdrop_path).startsWith('http') ? item.backdrop_path : ('https://image.tmdb.org/t/p/w500' + item.backdrop_path);
+    const targetUrl = '/title/' + encodeURIComponent(item.slug);
+    try {
+      const n = new Notification(title, { body, icon, tag: 'upd-' + item.slug + '-' + (item.ts || '') });
+      n.onclick = () => { window.focus(); window.location.href = targetUrl; n.close(); };
+    } catch (_) {}
+  }
+
+  async function checkLatestUpdates(seedOnly) {
+    try {
+      const r = await fetch('/api/updates/latest', { cache: 'no-store' });
+      if (!r.ok) return;
+      const d = await r.json();
+      const items = (d && Array.isArray(d.items)) ? d.items : [];
+      if (!items.length) return;
+      const newestTs = Math.max(...items.map(x => Number(x.ts) || 0));
+      let seenTs = Number(localStorage.getItem(SEEN_KEY) || 0);
+      if (!seenTs || seedOnly) {
+        if (newestTs > 0) localStorage.setItem(SEEN_KEY, String(newestTs));
+        return;
+      }
+      const fresh = items.filter(x => (Number(x.ts) || 0) > seenTs).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+      if (fresh.length) {
+        fresh.slice(-2).forEach(fireBrowserNotification);
+        localStorage.setItem(SEEN_KEY, String(newestTs));
+      }
+    } catch (_) {}
+  }
+
+  function startPoller() {
+    if (Notification.permission !== 'granted') return;
+    if (!localStorage.getItem(SEEN_KEY)) checkLatestUpdates(true);
+    if (!pollTimer) pollTimer = setInterval(() => checkLatestUpdates(false), 30000);
+  }
+
+  btn?.addEventListener('click', async () => {
+    if (Notification.permission === 'denied') {
+      showSiteToast('Notifications blocked in browser settings — allow them to get updates.');
+      return;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      syncBtnVisibility();
+      if (perm === 'granted') {
+        await checkLatestUpdates(true);
+        startPoller();
+        showSiteToast('Notifications enabled for new pages & groups!');
+        try {
+          new Notification('🔔 Notifications Enabled', {
+            body: 'You will be notified when new pages or episode groups are added.',
+          });
+        } catch (_) {}
+      }
+    } catch (_) {}
+  });
+
+  document.addEventListener('fullscreenchange', syncBtnVisibility);
+  document.addEventListener('webkitfullscreenchange', syncBtnVisibility);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Notification.permission === 'granted') {
+      checkLatestUpdates(false);
+    }
+  });
+
+  syncBtnVisibility();
+  if (Notification.permission === 'granted') startPoller();
+})();
+</script>
+
 </body>
 </html>

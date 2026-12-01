@@ -360,6 +360,34 @@ async def public_categories():
         }
 
 
+
+
+@router.get('/api/updates/latest')
+async def latest_updates():
+    try:
+        rows = await pages.find(
+            {'published': True},
+            {'_id': 0, 'slug': 1, 'title': 1, 'poster_path': 1, 'backdrop_path': 1, 'groups': 1, 'updated_at': 1, 'created_at': 1},
+        ).sort([('updated_at', -1), ('created_at', -1)]).limit(5).to_list(5)
+        items = []
+        for row in rows:
+            dt = row.get('updated_at') or row.get('created_at')
+            ts = int(dt.timestamp() * 1000) if hasattr(dt, 'timestamp') else 0
+            groups = [g for g in (row.get('groups') or []) if isinstance(g, dict)]
+            latest_group = str(groups[-1].get('name') or '') if groups else ''
+            items.append({
+                'slug': row.get('slug') or '',
+                'title': row.get('title') or '',
+                'poster_path': row.get('poster_path') or '',
+                'backdrop_path': row.get('backdrop_path') or '',
+                'group_count': len(groups),
+                'latest_group': latest_group,
+                'ts': ts,
+            })
+        return {'items': items}
+    except Exception:
+        return {'items': []}
+
 @router.get('/api/catalog')
 async def catalog(category: str | None = None, q: str | None = None):
     query: dict = {'published': True}

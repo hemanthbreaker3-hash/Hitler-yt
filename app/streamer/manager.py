@@ -10,6 +10,7 @@ from wzgram import Client
 from wzgram.types import BotCommand
 
 from app.database.connection import db, settings
+from app.streamer.engine import invalidate_media_target_cache
 
 logger = logging.getLogger(__name__)
 
@@ -161,6 +162,14 @@ class SessionManager:
         username = getattr(me, "username", "") or f"bot_{bot_id}"
         first_name = getattr(me, "first_name", "") or "Helper Bot"
 
+        channel_ok = None
+        if settings.CHANNEL_ID:
+            try:
+                await client.get_chat(settings.CHANNEL_ID)
+                channel_ok = True
+            except Exception:
+                channel_ok = False
+
         # If this bot_id was already connected with an older client instance, replace it cleanly
         if bot_id in self.helper_bots:
             old_client = self.helper_bots.pop(bot_id)
@@ -182,6 +191,7 @@ class SessionManager:
             "first_name": first_name,
             "token": clean_token,
             "added_by": added_by,
+            "channel_ok": channel_ok,
             "updated_at": now,
         }
         self.helper_bot_meta[bot_id] = meta
@@ -193,7 +203,8 @@ class SessionManager:
                 upsert=True,
             )
 
-        logger.info("Helper bot @%s (%d) started and added to download pool (total clients: %d)", username, bot_id, len(self.clients))
+        invalidate_media_target_cache()
+        logger.info("Helper bot @%s (%d) started and added to download pool (total clients: %d, channel_ok=%s)", username, bot_id, len(self.clients), channel_ok)
         return meta
 
     async def remove_helper_bot(self, bot_id: int) -> bool:
@@ -210,6 +221,7 @@ class SessionManager:
                 pass
             removed = True
 
+        invalidate_media_target_cache()
         res = await db.helper_bots.delete_one({"bot_id": int(bot_id)})
         return removed or (res.deleted_count > 0)
 
@@ -223,6 +235,7 @@ class SessionManager:
                 "username": meta.get("username", ""),
                 "first_name": meta.get("first_name", ""),
                 "connected": bool(client and getattr(client, "is_connected", False)),
+                "channel_ok": meta.get("channel_ok"),
             })
         return items
 

@@ -1273,7 +1273,9 @@ def _build_addbots_summary_and_kb() -> tuple[str, InlineKeyboardMarkup]:
         for idx, b in enumerate(helper_list, start=1):
             status_icon = "🟢" if b.get("connected") else "🔴"
             uname = f"@{b['username']}" if b.get("username") else b.get("first_name") or f"ID {b['bot_id']}"
-            lines.append(f"{idx}. {status_icon} **{html.escape(uname)}** (`{b['bot_id']}`)")
+            ch_ok = b.get("channel_ok")
+            ch_badge = " · ✅ Channel OK" if ch_ok is True else (" · ⚠️ Add to Storage Channel!" if ch_ok is False else "")
+            lines.append(f"{idx}. {status_icon} **{html.escape(uname)}** (`{b['bot_id']}`){ch_badge}")
         bots_text = "\n".join(lines)
     else:
         bots_text = "_No extra helper bots added yet._"

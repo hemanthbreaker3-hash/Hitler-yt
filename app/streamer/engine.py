@@ -2,7 +2,9 @@
 High-speed Telegram media streaming & downloading for Chrome, 1DM, ADM, IDM, and external video players.
 Supports:
   - GET and HEAD requests + RFC 7233 Byte Ranges (206 Partial Content)
-  - Multi-bot sliding-window parallel 1 MiB chunk prefetching (boosts single-connection Chrome downloads AND multi-connection 1DM downloads using all /addbots helper bots!)
+  - True parallel sliding-window 1 MiB chunk prefetching across all /addbots helper bots
+    (boosts single-connection Chrome/curl downloads AND multi-connection 1DM/IDM/ADM downloads)
+  - Least-loaded per-connection client selection across all accessible bot/user sessions
   - Direct file_id streaming fallback when source messages are in private bot chats
 """
 from __future__ import annotations
@@ -21,9 +23,11 @@ logger = logging.getLogger(__name__)
 TG_CHUNK = 1024 * 1024
 DEFAULT_CHUNK = 4 * TG_CHUNK
 MAX_CONCURRENT_PER_CLIENT = 48
-MAX_PARALLEL_STRIPES = 8
+MAX_PREFETCH_WINDOW = 24
 MEDIA_TARGET_CACHE_TTL = 1800
-_resolved_media_targets: dict[tuple, tuple[Client, object, float]] = {}
+
+# Maps (target_chat, target_msg, file_id) -> (list[(Client, msg)], expires_at, live_client_count)
+_resolved_media_pools: dict[tuple, tuple[list[tuple[Client, object]], float, int]] = {}
 _resolved_media_lock = asyncio.Lock()
 _resolution_locks: dict[tuple, asyncio.Lock] = {}
 
@@ -33,6 +37,11 @@ _work_lock = asyncio.Lock()
 
 def _cid(client: Client) -> int:
     return id(client)
+
+
+def invalidate_media_target_cache() -> None:
+    """Clear cached media-target pools so newly added/removed /addbots clients are used immediately."""
+    _resolved_media_pools.clear()
 
 
 async def _acquire_client(clients: list[Client]) -> Client:
@@ -46,6 +55,18 @@ async def _acquire_client(clients: list[Client]) -> Client:
             client = min(clients, key=lambda c: _work_loads.get(_cid(c), 0))
         _work_loads[_cid(client)] = _work_loads.get(_cid(client), 0) + 1
         return client
+
+
+async def _acquire_least_loaded_pair(pairs: list[tuple[Client, object]]) -> tuple[Client, object]:
+    """Pick the least-loaded connected (client, target) pair and increment its workload."""
+    async with _work_lock:
+        for c, _ in pairs:
+            _work_loads.setdefault(_cid(c), 0)
+        under = [(c, t) for c, t in pairs if _work_loads[_cid(c)] < MAX_CONCURRENT_PER_CLIENT]
+        pool = under if under else pairs
+        client, target = min(pool, key=lambda p: _work_loads.get(_cid(p[0]), 0))
+        _work_loads[_cid(client)] = _work_loads.get(_cid(client), 0) + 1
+        return client, target
 
 
 async def _release_client(client: Client) -> None:
@@ -135,7 +156,6 @@ async def _resolve_message(client: Client, chat_id: int | None, message_id: int 
         return None
 
 
-
 def _ordered_candidate_clients(
     clients: list[Client],
     bot_client: Client | None,
@@ -150,7 +170,7 @@ def _ordered_candidate_clients(
         # A private chat with this bot is best served by its own bot session/file_id.
         return [bot_client] + [c for c in live if c is not bot_client]
     if chat_id and chat_id < 0:
-        # Public groups/channels are normally accessible through an authorized user session.
+        # Public/private groups & channels: include all user sessions and helper bots.
         users = [c for c in live if not getattr(c, "bot_token", None)]
         bots = [c for c in live if getattr(c, "bot_token", None)]
         return users + bots
@@ -165,83 +185,104 @@ async def _acquire_media_target(
     storage_chat_id: int | None = None,
     storage_message_id: int | None = None,
     bot_client: Client | None = None,
-):
+) -> tuple[Client, object, list[tuple[Client, object]]]:
+    """
+    Resolve all connected clients that can access the media, cache the pool,
+    and return (least_loaded_client, target, all_accessible_pairs).
+    """
     candidates = _ordered_candidate_clients(clients, bot_client, chat_id, storage_chat_id)
     if not candidates:
         raise HTTPException(status_code=503, detail="No connected Telegram sessions available")
 
-    # A file_id produced by this bot can be used directly for media in its private chat.
+    # A file_id produced by this bot can be used directly for media in its private chat
+    # when there is no mirrored storage channel.
     if file_id and chat_id and chat_id > 0 and not storage_chat_id and bot_client is not None:
         if getattr(bot_client, "is_connected", False):
             async with _work_lock:
                 _work_loads[_cid(bot_client)] = _work_loads.get(_cid(bot_client), 0) + 1
-            return bot_client, file_id
+            return bot_client, file_id, [(bot_client, file_id)]
 
     target_chat = storage_chat_id or chat_id
-    target_msg = storage_message_id or message_id
+    target_msg = storage_message_id if storage_chat_id else message_id
     cache_key = (int(target_chat or 0), int(target_msg or 0), str(file_id or ""))
+    live_count = len(candidates)
+
     async with _resolved_media_lock:
         key_lock = _resolution_locks.setdefault(cache_key, asyncio.Lock())
 
     # Single-flight resolution: simultaneous Range requests from browsers/download managers
-    # share one Telegram get_messages call instead of hammering Telegram in parallel.
+    # share one parallel probe of all bots instead of hammering Telegram redundantly.
     async with key_lock:
         now = asyncio.get_running_loop().time()
         async with _resolved_media_lock:
-            cached = _resolved_media_targets.get(cache_key)
+            cached = _resolved_media_pools.get(cache_key)
             if cached:
-                cached_client, cached_target, expires = cached
-                if expires > now and getattr(cached_client, "is_connected", False):
-                    async with _work_lock:
-                        _work_loads[_cid(cached_client)] = _work_loads.get(_cid(cached_client), 0) + 1
-                    return cached_client, cached_target
-                _resolved_media_targets.pop(cache_key, None)
+                cached_pairs, expires, cached_count = cached
+                connected_pairs = [
+                    (c, t) for c, t in cached_pairs if getattr(c, "is_connected", False)
+                ]
+                # Reuse cache if TTL valid and no new helper bots were added since probing
+                if expires > now and connected_pairs and cached_count == live_count:
+                    chosen_c, chosen_t = await _acquire_least_loaded_pair(connected_pairs)
+                    return chosen_c, chosen_t, connected_pairs
+                _resolved_media_pools.pop(cache_key, None)
 
-        rate_limited_for = None
-        for client in candidates:
-            await _acquire_client([client])
+        rate_limited_for: list[str] = []
+
+        async def _probe(client: Client):
             try:
                 msg = None
                 if storage_chat_id and storage_message_id:
                     msg = await asyncio.wait_for(
-                        _resolve_message(client, storage_chat_id, storage_message_id), timeout=5.0
+                        _resolve_message(client, storage_chat_id, storage_message_id), timeout=4.0
                     )
                 if msg is None:
                     msg = await asyncio.wait_for(
-                        _resolve_message(client, chat_id, message_id), timeout=5.0
+                        _resolve_message(client, chat_id, message_id), timeout=4.0
                     )
                 if msg is not None:
-                    async with _resolved_media_lock:
-                        _resolved_media_targets[cache_key] = (
-                            client, msg, asyncio.get_running_loop().time() + MEDIA_TARGET_CACHE_TTL
-                        )
-                        if len(_resolved_media_targets) > 5000:
-                            oldest = sorted(_resolved_media_targets.items(), key=lambda item: item[1][2])[:1000]
-                            for key, _ in oldest:
-                                _resolved_media_targets.pop(key, None)
-                    return client, msg
+                    return (client, msg)
                 if file_id and client is bot_client:
-                    return client, file_id
+                    return (client, file_id)
             except asyncio.TimeoutError:
                 logger.warning("Timed out resolving Telegram media target chat=%s message=%s", target_chat, target_msg)
             except HTTPException as exc:
                 if exc.status_code == 429:
-                    rate_limited_for = (exc.headers or {}).get("Retry-After", "1")
+                    rate_limited_for.append((exc.headers or {}).get("Retry-After", "1"))
                 logger.warning("Client could not resolve Telegram media target: %s", exc.detail)
             except Exception as exc:
                 logger.warning("Client could not resolve Telegram media target: %s", exc)
-            await _release_client(client)
+            return None
+
+        results = await asyncio.gather(*(_probe(c) for c in candidates), return_exceptions=True)
+        pairs: list[tuple[Client, object]] = [
+            r for r in results if isinstance(r, tuple) and len(r) == 2
+        ]
+
+        if pairs:
+            async with _resolved_media_lock:
+                _resolved_media_pools[cache_key] = (
+                    pairs,
+                    asyncio.get_running_loop().time() + MEDIA_TARGET_CACHE_TTL,
+                    live_count,
+                )
+                if len(_resolved_media_pools) > 5000:
+                    oldest = sorted(_resolved_media_pools.items(), key=lambda item: item[1][1])[:1000]
+                    for key, _ in oldest:
+                        _resolved_media_pools.pop(key, None)
+            chosen_c, chosen_t = await _acquire_least_loaded_pair(pairs)
+            return chosen_c, chosen_t, pairs
 
         if file_id and bot_client is not None and getattr(bot_client, "is_connected", False):
             async with _work_lock:
                 _work_loads[_cid(bot_client)] = _work_loads.get(_cid(bot_client), 0) + 1
-            return bot_client, file_id
+            return bot_client, file_id, [(bot_client, file_id)]
 
-        if rate_limited_for is not None:
+        if rate_limited_for:
             raise HTTPException(
                 status_code=429,
                 detail="All configured Telegram sessions are temporarily rate-limited. Retry shortly.",
-                headers={"Retry-After": str(rate_limited_for)},
+                headers={"Retry-After": rate_limited_for[0]},
             )
 
         raise HTTPException(
@@ -289,7 +330,8 @@ async def _stream_file_chunks(
 
 async def _fetch_single_tg_chunk(client: Client, media_target, chunk_index: int) -> bytes:
     """Fetch a single 1 MiB Telegram chunk at `chunk_index` using `client`."""
-    await _acquire_client([client])
+    async with _work_lock:
+        _work_loads[_cid(client)] = _work_loads.get(_cid(client), 0) + 1
     try:
         parts = []
         async for chunk in client.stream_media(media_target, offset=chunk_index, limit=1):
@@ -298,6 +340,46 @@ async def _fetch_single_tg_chunk(client: Client, media_target, chunk_index: int)
         return b"".join(parts)
     finally:
         await _release_client(client)
+
+
+async def _fetch_chunk_resilient(
+    pairs: list[tuple[Client, object]],
+    chunk_index: int,
+    preferred_idx: int,
+) -> bytes:
+    """
+    Fetch 1 MiB chunk `chunk_index`, starting with `pairs[preferred_idx % len(pairs)]`
+    and failing over across other bots in `pairs` if needed.
+    """
+    num_pairs = len(pairs)
+    max_attempts = max(num_pairs + 2, 4)
+    last_exc: Exception | None = None
+
+    for attempt in range(max_attempts):
+        client, target = pairs[(preferred_idx + attempt) % num_pairs]
+        if not getattr(client, "is_connected", True):
+            continue
+        try:
+            data = await asyncio.wait_for(
+                _fetch_single_tg_chunk(client, target, chunk_index),
+                timeout=25.0,
+            )
+            if data:
+                return data
+            raise IOError(f"Empty chunk {chunk_index}")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            last_exc = exc
+            is_flood = "flood" in type(exc).__name__.lower() or "flood_wait" in str(exc).lower()
+            if is_flood and attempt + 1 < max_attempts:
+                # Immediately try another helper bot on FloodWait without sleeping!
+                logger.warning("Helper bot FloodWait on chunk %s; failing over to next bot", chunk_index)
+                continue
+            if attempt + 1 < max_attempts:
+                await asyncio.sleep(min(0.25 * (attempt + 1), 2.0))
+
+    raise IOError(f"Failed to fetch chunk {chunk_index} across {num_pairs} clients: {last_exc}")
 
 
 async def _download_byte_range(client: Client, media_target, start: int, end: int):
@@ -352,136 +434,88 @@ async def _download_byte_range(client: Client, media_target, start: int, end: in
             await asyncio.sleep(delay)
 
 
-async def _discover_multi_bot_targets(
-    clients: list[Client],
-    primary_client: Client,
-    primary_target,
-    chat_id: int | None,
-    message_id: int | None,
-    storage_chat_id: int | None,
-    storage_message_id: int | None,
-) -> list[tuple[Client, object]]:
-    """
-    Find all connected helper bots / sessions that can access the channel message so we can
-    stripe 1 MiB chunks across all of them in parallel for maximum download speed.
-    """
-    pairs: list[tuple[Client, object]] = [(primary_client, primary_target)]
-    target_chat = storage_chat_id or (chat_id if (chat_id and chat_id < 0) else None)
-    target_msg = storage_message_id if storage_chat_id else (message_id if target_chat else None)
-    if not target_chat or not target_msg:
-        return pairs
-
-    other_clients = [
-        c for c in clients
-        if c is not None and c is not primary_client and getattr(c, "is_connected", False)
-    ][: MAX_PARALLEL_STRIPES - 1]
-    if not other_clients:
-        return pairs
-
-    async def probe_client(c: Client):
-        try:
-            msg = await asyncio.wait_for(_resolve_message(c, target_chat, target_msg), timeout=1.0)
-            if msg is not None:
-                return (c, msg)
-        except Exception:
-            pass
-        return None
-
-    results = await asyncio.gather(*(probe_client(c) for c in other_clients), return_exceptions=True)
-    for r in results:
-        if isinstance(r, tuple) and len(r) == 2:
-            pairs.append(r)
-    return pairs
-
-
 async def media_streamer(
     primary_client: Client,
     primary_target,
     start: int,
     end: int,
-    all_clients: list[Client] | None = None,
-    chat_id: int | None = None,
-    message_id: int | None = None,
-    storage_chat_id: int | None = None,
-    storage_message_id: int | None = None,
+    pairs: list[tuple[Client, object]] | None = None,
 ):
     """
-    Stream bytes [start, end] with immediate first-byte response from primary client.
-    When multiple helper bots/sessions are available, subsequent 1 MiB stripes are
-    load-balanced across them (round-robin) for higher single-connection throughput
-    (Chrome) while multi-connection download managers already benefit from per-Range
-    client selection. Auto-resume on transient Telegram errors is preserved.
-    Inspired by FileToLink multi-client load balancing for speed + low latency.
+    Stream bytes [start, end].
+    - When multiple accessible bots/sessions exist in `pairs` and transfer > 1 MiB,
+      uses a true parallel sliding-window prefetcher across ALL bots simultaneously
+      so single-connection downloads (Chrome, curl, Safari) achieve N× throughput.
+    - Multi-connection downloaders (1DM, IDM, ADM) already distribute each Range
+      connection across least-loaded bots via `_acquire_media_target`.
     """
-    total = end - start + 1
-    pairs: list[tuple[Client, object]] = [(primary_client, primary_target)]
-    discover_task = None
-    extra_acquired: list[Client] = []
+    if end < start:
+        await _release_client(primary_client)
+        return
 
-    if all_clients and len(all_clients) > 1 and total > TG_CHUNK:
-        discover_task = asyncio.create_task(
-            _discover_multi_bot_targets(
-                clients=all_clients,
-                primary_client=primary_client,
-                primary_target=primary_target,
-                chat_id=chat_id,
-                message_id=message_id,
-                storage_chat_id=storage_chat_id,
-                storage_message_id=storage_message_id,
-            )
+    total = end - start + 1
+    active_pairs = [
+        (c, t) for c, t in (pairs or [(primary_client, primary_target)])
+        if getattr(c, "is_connected", True)
+    ]
+    if not active_pairs:
+        active_pairs = [(primary_client, primary_target)]
+
+    # Single-bot or tiny <=1 MiB range: stream directly with zero overhead
+    if len(active_pairs) <= 1 or total <= TG_CHUNK:
+        try:
+            async for chunk in _download_byte_range(primary_client, primary_target, start, end):
+                yield chunk
+        finally:
+            await _release_client(primary_client)
+        return
+
+    # True parallel sliding-window prefetching across all accessible bots
+    first_chunk = start // TG_CHUNK
+    last_chunk = end // TG_CHUNK
+    total_chunks = last_chunk - first_chunk + 1
+    window = min(total_chunks, max(len(active_pairs) * 2, 4), MAX_PREFETCH_WINDOW)
+
+    in_flight: dict[int, asyncio.Task] = {}
+    next_to_schedule = first_chunk
+
+    def _schedule(c_idx: int) -> None:
+        stripe_num = c_idx - first_chunk
+        in_flight[c_idx] = asyncio.create_task(
+            _fetch_chunk_resilient(active_pairs, c_idx, stripe_num)
         )
 
     try:
-        current = start
-        stripe_idx = 0
-        while current <= end:
-            stripe_end = min(current + TG_CHUNK - 1, end)
+        while next_to_schedule <= last_chunk and len(in_flight) < window:
+            _schedule(next_to_schedule)
+            next_to_schedule += 1
 
-            # Opportunistically adopt discovered multi-bot targets (non-blocking after first stripe)
-            if discover_task is not None:
-                if stripe_idx == 0:
-                    # First stripe always from primary for minimal TTFB; give discover a tiny head-start
-                    try:
-                        await asyncio.wait_for(asyncio.shield(discover_task), timeout=0.05)
-                    except (asyncio.TimeoutError, Exception):
-                        pass
-                if discover_task.done():
-                    try:
-                        discovered = discover_task.result()
-                        if discovered and len(discovered) > 1:
-                            pairs = discovered
-                    except Exception:
-                        pass
-                    discover_task = None
+        for c_idx in range(first_chunk, last_chunk + 1):
+            task = in_flight.pop(c_idx)
+            # Keep the parallel pipeline saturated before awaiting
+            while next_to_schedule <= last_chunk and len(in_flight) < window:
+                _schedule(next_to_schedule)
+                next_to_schedule += 1
 
-            pair = pairs[stripe_idx % len(pairs)]
-            client, target = pair
-            # Primary already acquired by caller; acquire extras so work_loads stays accurate
-            if client is not primary_client and client not in extra_acquired:
-                async with _work_lock:
-                    _work_loads[_cid(client)] = _work_loads.get(_cid(client), 0) + 1
-                extra_acquired.append(client)
-
-            async for chunk in _download_byte_range(client, target, current, stripe_end):
-                yield chunk
-
-            current = stripe_end + 1
-            stripe_idx += 1
+            data = await task
+            s_off = (start - c_idx * TG_CHUNK) if c_idx == first_chunk else 0
+            e_off = (end - c_idx * TG_CHUNK + 1) if c_idx == last_chunk else len(data)
+            piece = data[s_off:e_off]
+            if not piece:
+                raise IOError(f"Empty slice for chunk {c_idx} ({s_off}:{e_off}, len={len(data)})")
+            yield piece
     except asyncio.CancelledError:
         raise
     except Exception as exc:
-        logger.error("Error during media_streamer byte transfer: %s", exc)
+        logger.error("Error during parallel media_streamer transfer: %s", exc)
         raise
     finally:
-        if discover_task is not None and not discover_task.done():
-            discover_task.cancel()
-            try:
-                await discover_task
-            except Exception:
-                pass
+        if in_flight:
+            for t in in_flight.values():
+                if not t.done():
+                    t.cancel()
+            await asyncio.gather(*in_flight.values(), return_exceptions=True)
         await _release_client(primary_client)
-        for c in extra_acquired:
-            await _release_client(c)
 
 
 async def get_streaming_response(
@@ -501,7 +535,7 @@ async def get_streaming_response(
     if not clients and bot_client is None:
         raise HTTPException(status_code=503, detail="Telegram streaming session is unavailable")
 
-    client, media_target = await _acquire_media_target(
+    client, media_target, pairs = await _acquire_media_target(
         clients=clients,
         chat_id=chat_id,
         message_id=message_id,
@@ -588,11 +622,7 @@ async def get_streaming_response(
             primary_target=media_target,
             start=start,
             end=end,
-            all_clients=clients,
-            chat_id=chat_id,
-            message_id=message_id,
-            storage_chat_id=storage_chat_id,
-            storage_message_id=storage_message_id,
+            pairs=pairs,
         ),
         status_code=status_code,
         headers=headers,
@@ -631,7 +661,7 @@ async def remux_streamer(
     if audio_track < 0 or audio_track > 32:
         raise HTTPException(status_code=400, detail="Invalid audio track")
 
-    client, media_target = await _acquire_media_target(
+    client, media_target, pairs = await _acquire_media_target(
         clients=clients,
         chat_id=chat_id,
         message_id=message_id,
@@ -644,16 +674,26 @@ async def remux_streamer(
     cmd = _build_ffmpeg_cmd(audio_track, force_aac=force_aac)
     logger.info("Starting remux ffmpeg: %s", " ".join(cmd))
 
-    process = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except BaseException:
+        await _release_client(client)
+        raise
 
     async def feed():
         try:
-            async for chunk in _download_byte_range(client, media_target, 0, max(file_size - 1, 0)):
+            async for chunk in media_streamer(
+                primary_client=client,
+                primary_target=media_target,
+                start=0,
+                end=max(file_size - 1, 0),
+                pairs=pairs,
+            ):
                 if process.returncode is not None or process.stdin is None:
                     break
                 process.stdin.write(chunk)
@@ -699,7 +739,6 @@ async def remux_streamer(
             await process.wait()
         except Exception:
             pass
-        await _release_client(client)
 
 
 async def get_remux_response(
@@ -737,7 +776,7 @@ async def get_remux_response(
             "Cache-Control": "no-store, no-transform",
             "Accept-Ranges": "none",
             "X-Accel-Buffering": "no",
-        "X-Download-Options": "noopen",
+            "X-Download-Options": "noopen",
             "Access-Control-Allow-Origin": "*",
         },
     )
