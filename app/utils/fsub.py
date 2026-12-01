@@ -6,9 +6,9 @@ import re
 import time
 from typing import Optional
 
-from wzgram.enums import ChatMemberStatus
-from wzgram.errors import UserNotParticipant, ChatAdminRequired, ChannelPrivate
-from wzgram.types import InlineKeyboardButton
+from cbgram.enums import ChatMemberStatus
+from cbgram.errors import UserNotParticipant, ChatAdminRequired, ChannelPrivate
+from cbgram.types import InlineKeyboardButton
 
 from app.database.connection import settings, db
 

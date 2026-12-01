@@ -16,7 +16,7 @@ from urllib.parse import quote
 
 from fastapi import HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
-from wzgram import Client
+from cbgram import Client
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +28,7 @@ MEDIA_TARGET_CACHE_TTL = 1800
 
 # Maps (target_chat, target_msg, file_id) -> (list[(Client, msg)], expires_at, live_client_count)
 _resolved_media_pools: dict[tuple, tuple[list[tuple[Client, object]], float, int]] = {}
+_chat_usernames_cache: dict[int, str] = {}
 _resolved_media_lock = asyncio.Lock()
 _resolution_locks: dict[tuple, asyncio.Lock] = {}
 
@@ -126,7 +127,29 @@ def _extract_media_from_msg(msg):
     )
 
 
-async def _resolve_message(client: Client, chat_id: int | None, message_id: int | None):
+async def _resolve_public_username(clients: list[Client], chat_id: int | None) -> str | None:
+    if not chat_id or chat_id >= 0:
+        return None
+    cached = _chat_usernames_cache.get(int(chat_id))
+    if cached:
+        return cached
+    for c in clients:
+        if not c or not getattr(c, "is_connected", True):
+            continue
+        try:
+            chat = await asyncio.wait_for(c.get_chat(chat_id), timeout=2.5)
+            uname = getattr(chat, "username", None)
+            if uname:
+                if len(_chat_usernames_cache) > 2000:
+                    _chat_usernames_cache.clear()
+                _chat_usernames_cache[int(chat_id)] = str(uname)
+                return str(uname)
+        except Exception:
+            continue
+    return None
+
+
+async def _resolve_message(client: Client, chat_id: int | None, message_id: int | None, chat_username: str | None = None):
     if not chat_id or not message_id:
         return None
     try:
@@ -152,6 +175,18 @@ async def _resolve_message(client: Client, chat_id: int | None, message_id: int 
                 detail="Telegram temporarily rate-limited this session. Retry after the indicated delay.",
                 headers={"Retry-After": str(wait)},
             ) from exc
+        # Fresh in_memory helper bots may not have the public channel in their peer cache yet.
+        # Resolving by public @username once populates the peer access_hash without needing admin!
+        if chat_username and chat_id and chat_id < 0:
+            try:
+                await client.get_chat(chat_username)
+                msg = await client.get_messages(chat_id, message_id)
+                if isinstance(msg, list):
+                    msg = msg[0] if msg else None
+                if msg and (_extract_media_from_msg(msg) is not None or getattr(msg, "media", None)):
+                    return msg
+            except Exception as exc2:
+                logger.debug("Public username peer warm-up failed for %s/%s (@%s): %s", chat_id, message_id, chat_username, exc2)
         logger.debug("Could not resolve Telegram message %s/%s: %s", chat_id, message_id, exc)
         return None
 
@@ -228,17 +263,19 @@ async def _acquire_media_target(
                 _resolved_media_pools.pop(cache_key, None)
 
         rate_limited_for: list[str] = []
+        storage_uname = await _resolve_public_username(candidates, storage_chat_id) if storage_chat_id else None
+        source_uname = await _resolve_public_username(candidates, chat_id) if (chat_id and chat_id < 0) else None
 
         async def _probe(client: Client):
             try:
                 msg = None
                 if storage_chat_id and storage_message_id:
                     msg = await asyncio.wait_for(
-                        _resolve_message(client, storage_chat_id, storage_message_id), timeout=4.0
+                        _resolve_message(client, storage_chat_id, storage_message_id, chat_username=storage_uname), timeout=4.5
                     )
                 if msg is None:
                     msg = await asyncio.wait_for(
-                        _resolve_message(client, chat_id, message_id), timeout=4.0
+                        _resolve_message(client, chat_id, message_id, chat_username=source_uname), timeout=4.5
                     )
                 if msg is not None:
                     return (client, msg)

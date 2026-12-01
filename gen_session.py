@@ -1,9 +1,9 @@
-"""Generate a wzgram session string for high-speed multi-connection streaming."""
+"""Generate a cbgram session string for high-speed multi-connection streaming."""
 import asyncio
 import os
 
 from dotenv import load_dotenv
-from wzgram import Client
+from cbgram import Client
 
 load_dotenv()
 

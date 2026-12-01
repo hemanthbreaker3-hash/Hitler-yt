@@ -7,8 +7,8 @@ import logging
 import re
 from typing import Any
 
-from wzgram.enums import ChatMemberStatus, ParseMode
-from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from cbgram.enums import ChatMemberStatus, ParseMode
+from cbgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from app.database.connection import (
     db,

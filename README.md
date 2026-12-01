@@ -1,6 +1,6 @@
 # HITLER YT
 
-High-speed Telegram media streaming, FileStore delivery, and modern catalog website powered by **FastAPI**, **wzgram**, **MongoDB**, **Redis**, **Movi-Player**, and **Caddy / Vercel / Cloudflare Pages**.
+High-speed Telegram media streaming, FileStore delivery, and modern catalog website powered by **FastAPI**, **cbgram**, **MongoDB**, **Redis**, **Movi-Player**, and **Caddy / Vercel / Cloudflare Pages**.
 
 - **Updates Channel:** https://t.me/HiTLERYT
 

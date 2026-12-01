@@ -55,8 +55,7 @@
     /* Topbar */
     .topbar{
       position:sticky;top:0;z-index:80;
-      backdrop-filter:blur(20px) saturate(1.3);
-      -webkit-backdrop-filter:blur(20px) saturate(1.3);
+      
       background:rgba(7,9,14,.84);
       border-bottom:1px solid var(--line);
     }
@@ -254,7 +253,7 @@
 
     /* Dynamic latest-day portrait background */
     #bg-portrait-wrap{position:fixed;inset:0;z-index:-2;pointer-events:none;overflow:hidden;background:#07090e}
-    .bg-portrait-layer{position:absolute;inset:0;background-size:cover;background-position:center 18%;opacity:0;transition:opacity 1.2s ease;filter:blur(2px) saturate(1.18);transform:scale(1.03)}
+    .bg-portrait-layer{position:absolute;inset:0;background-size:cover;background-position:center 18%;opacity:0;transition:opacity 1.2s ease;saturate(1.1);transform:scale(1.03)}
     .bg-portrait-layer.active{opacity:.24}
     #bg-portrait-scrim{position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(ellipse 75% 45% at 15% 0%,rgba(139,92,246,.22),transparent 60%),radial-gradient(ellipse 65% 40% at 88% 10%,rgba(59,130,246,.18),transparent 58%),radial-gradient(ellipse 60% 40% at 50% 100%,rgba(239,68,68,.12),transparent 60%),linear-gradient(180deg,rgba(7,9,14,.76),rgba(7,9,14,.88) 55%,rgba(7,9,14,.96))}
 
@@ -285,7 +284,7 @@
     .poster-card .card-media{border-radius:14px!important;border:1px solid rgba(255,255,255,.12)!important;box-shadow:0 10px 24px rgba(0,0,0,.42)!important}
     .poster-card:hover .card-media{border-color:rgba(139,92,246,.6)!important;box-shadow:0 14px 30px rgba(59,130,246,.22)!important}
     .poster-card .card-badges{position:absolute;left:8px;right:8px;bottom:8px;z-index:3;display:flex;align-items:center;gap:6px;flex-wrap:wrap;pointer-events:none}
-    .poster-card .badge-quality{background:rgba(7,9,14,.84);color:#f8fafc;border:1px solid rgba(255,255,255,.24);border-radius:10px;padding:3px 8px;font-size:clamp(8.5px,2vw,10px);font-weight:800;letter-spacing:.03em;line-height:1.25;white-space:normal;word-break:break-word;max-width:100%;backdrop-filter:blur(6px)}
+    .poster-card .badge-quality{background:rgba(7,9,14,.84);color:#f8fafc;border:1px solid rgba(255,255,255,.24);border-radius:10px;padding:3px 8px;font-size:clamp(8.5px,2vw,10px);font-weight:800;letter-spacing:.03em;line-height:1.25;white-space:normal;word-break:break-word;max-width:100%;}
     .poster-card .badge-genre{background:linear-gradient(125deg,#3b82f6,#8b5cf6);color:#fff;border-radius:999px;padding:3px 10px;font-size:10px;font-weight:800;letter-spacing:.04em;box-shadow:0 4px 12px rgba(59,130,246,.32)}
     .poster-card .info{padding:8px 2px 2px!important;background:transparent!important}
     .poster-card .title{font-size:14px!important;font-weight:700!important;color:#f8fafc!important;margin-bottom:2px!important}
@@ -349,7 +348,7 @@
       box-shadow:0 18px 36px rgba(0,0,0,.55),0 0 24px rgba(34,211,238,.16)!important;
     }
     .poster-card .play-hint span{
-      backdrop-filter:blur(8px);
+      
       transition:transform .2s ease;
     }
     .poster-card:hover .play-hint span{transform:scale(1.08)}
@@ -357,11 +356,14 @@
 
     /* Join Updates Channel Popup */
     .uc-modal-backdrop{
-      position:fixed;inset:0;z-index:200;display:none;align-items:center;justify-content:center;
-      padding:18px;background:rgba(4,6,12,.72);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
-      animation:ucFadeIn .22s ease;
+      position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;
+      padding:18px;background:rgba(4,6,12,.82);
+      opacity:0;visibility:hidden;pointer-events:none;
+      transition:opacity .2s cubic-bezier(.22,1,.36,1),visibility .2s;
     }
-    .uc-modal-backdrop.open{display:flex}
+    .uc-modal-backdrop.open{opacity:1;visibility:visible;pointer-events:auto}
+    .uc-modal{transform:scale(.95) translate3d(0,8px,0);transition:transform .22s cubic-bezier(.22,1,.36,1)}
+    .uc-modal-backdrop.open .uc-modal{transform:scale(1) translate3d(0,0,0)}
     @keyframes ucFadeIn{from{opacity:0}to{opacity:1}}
     .uc-modal{
       position:relative;width:min(420px,100%);border-radius:20px;padding:26px 22px 22px;
@@ -444,12 +446,12 @@
     .poster-card .badge-quality{
       background:rgba(7,9,14,.78);color:#f8fafc;border:1px solid rgba(255,255,255,.2);
       border-radius:6px;padding:3px 7px;font-size:10px;font-weight:800;letter-spacing:.04em;
-      backdrop-filter:blur(8px);white-space:nowrap;
+      white-space:nowrap;
     }
     .poster-card .badge-rating{
       background:rgba(7,9,14,.78);color:#fbbf24;border:1px solid rgba(251,191,36,.35);
       border-radius:6px;padding:3px 7px;font-size:10px;font-weight:800;letter-spacing:.02em;
-      backdrop-filter:blur(8px);white-space:nowrap;margin-left:auto;
+      white-space:nowrap;margin-left:auto;
     }
     .poster-card .info{
       padding:11px 13px 13px!important;display:flex!important;flex-direction:column!important;gap:6px!important;flex:1!important;background:transparent!important;
@@ -507,12 +509,12 @@
     .poster-card .badge-quality{
       background:rgba(7,9,14,.84);color:#f8fafc;border:1px solid rgba(255,255,255,.22);
       border-radius:8px;padding:4px 9px;font-size:11px;font-weight:800;letter-spacing:.05em;
-      backdrop-filter:blur(8px);white-space:nowrap;
+      white-space:nowrap;
     }
     .poster-card .badge-rating{
       background:rgba(7,9,14,.84);color:#fbbf24;border:1px solid rgba(251,191,36,.38);
       border-radius:8px;padding:4px 9px;font-size:11px;font-weight:800;letter-spacing:.02em;
-      backdrop-filter:blur(8px);white-space:nowrap;margin-left:auto;
+      white-space:nowrap;margin-left:auto;
     }
     .poster-card .info{
       padding:13px 15px 15px!important;display:flex!important;flex-direction:column!important;gap:8px!important;flex:1!important;background:transparent!important;
@@ -542,7 +544,7 @@
       border:1px solid rgba(139,92,246,.55);color:#f8fafc;
       font-size:12.5px;font-weight:800;letter-spacing:.02em;cursor:pointer;
       box-shadow:0 12px 30px rgba(0,0,0,.55),0 0 18px rgba(139,92,246,.22);
-      backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+      
       transition:transform .16s ease,border-color .16s ease,opacity .2s ease;
       touch-action:manipulation;
     }
@@ -550,6 +552,37 @@
     .notify-fab[hidden]{display:none!important}
     @media(max-width:600px){.notify-fab{left:12px;bottom:14px;padding:9px 13px;font-size:12px}}
 
+
+    /* Smooth Low-End-Friendly GPU-Composited Animations & Global Toast */
+    @keyframes uiFadeSlideUp{
+      from{opacity:0;transform:translate3d(0,10px,0)}
+      to{opacity:1;transform:translate3d(0,0,0)}
+    }
+    @keyframes uiCardIn{
+      from{opacity:0;transform:translate3d(0,12px,0) scale(.985)}
+      to{opacity:1;transform:translate3d(0,0,0) scale(1)}
+    }
+    main > *{animation:uiFadeSlideUp .24s cubic-bezier(.22,1,.36,1) both}
+    .poster-card{
+      content-visibility:auto;contain-intrinsic-size:220px;
+      animation:uiCardIn .24s cubic-bezier(.22,1,.36,1) both;
+      animation-delay:calc(var(--stagger, 0) * 22ms);
+      will-change:transform;
+    }
+    .poster-card:active,.btn:active,.chip:active,.topbar-links a:active,.notify-fab:active,.pager-bar button:active{
+      transform:scale(.97)!important;transition-duration:.08s!important;
+    }
+    img.ui-fade-img{opacity:0;transition:opacity .22s ease}
+    img.ui-fade-img.is-loaded{opacity:1}
+    .toast{
+      position:fixed;left:50%;bottom:24px;z-index:260;
+      transform:translate3d(-50%,16px,0);opacity:0;visibility:hidden;pointer-events:none;
+      background:rgba(15,23,42,.96);color:#f8fafc;border:1px solid rgba(139,92,246,.45);
+      border-radius:12px;padding:10px 16px;font-size:13px;font-weight:700;
+      box-shadow:0 14px 32px rgba(0,0,0,.55);max-width:min(92vw,420px);text-align:center;
+      transition:opacity .2s ease,transform .2s cubic-bezier(.22,1,.36,1),visibility .2s;
+    }
+    .toast.active{opacity:1;visibility:visible;transform:translate3d(-50%,0,0)}
   </style>
   {% block head %}{% endblock %}
 </head>
@@ -785,5 +818,6 @@
 })();
 </script>
 
+  <div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-message"></span></div>
 </body>
 </html>

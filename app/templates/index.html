@@ -95,9 +95,10 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
     }
   }
 
-  function card(p) {
+  function card(p, idx = 0) {
     const a = document.createElement('a');
     a.className = 'poster-card';
+    if (idx < 8) a.style.setProperty('--stagger', String(idx));
     a.href = '/title/' + encodeURIComponent(p.slug);
 
     const media = document.createElement('div');
@@ -114,6 +115,12 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
     img.alt = (p.title || 'Poster') + ' backdrop';
     img.loading = 'lazy';
     img.decoding = 'async';
+    img.className = 'ui-fade-img';
+    if (img.complete) img.classList.add('is-loaded');
+    else {
+      img.addEventListener('load', () => img.classList.add('is-loaded'), { once: true });
+      img.addEventListener('error', () => img.classList.add('is-loaded'), { once: true });
+    }
 
     const play = document.createElement('div');
     play.className = 'play-hint';
@@ -184,7 +191,7 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
     const pages = Math.max(1, Math.ceil(catalogItems.length / CATALOG_PER_PAGE));
     catalogPage = Math.min(Math.max(1, catalogPage), pages);
     grid.innerHTML = '';
-    catalogItems.slice((catalogPage - 1) * CATALOG_PER_PAGE, catalogPage * CATALOG_PER_PAGE).forEach(p => grid.appendChild(card(p)));
+    catalogItems.slice((catalogPage - 1) * CATALOG_PER_PAGE, catalogPage * CATALOG_PER_PAGE).forEach((p, idx) => grid.appendChild(card(p, idx)));
     fillMissingBackdrops();
     const pager = document.getElementById('catalog-pagination');
     if (pager) {
@@ -261,11 +268,16 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
         document.getElementById('catalog-pagination').hidden = true;
         return;
       }
+      const sig = (arr) => arr.slice(0, CATALOG_PER_PAGE).map(x => `${x.slug||''}:${x.updated_at||''}:${(x.groups||[]).length}`).join('|');
+      const sameFirstPage = catalogItems.length && sig(catalogItems) === sig(list) && catalogPage === 1 && grid.children.length > 0;
       catalogItems = list;
-      renderSpotlight(list);
-      catalogPage = 1;
-      renderCatalogPage();
+      if (!sameFirstPage) {
+        renderSpotlight(list);
+        catalogPage = 1;
+        renderCatalogPage();
+      }
     } catch (err) {
+      if (catalogItems && catalogItems.length && grid.querySelector('.poster-card')) return;
       const safeMessage = String(err && err.message ? err.message : err).replace(/[<>&]/g, '');
       grid.innerHTML = '<div style="grid-column:1/-1;padding:40px 16px;text-align:center;background:var(--bg-card);border:1px solid var(--line);border-radius:var(--radius)"><strong style="display:block;font-size:17px;margin-bottom:8px">Catalog temporarily unavailable</strong><p class="muted" style="margin-bottom:14px">' + safeMessage + '</p><button class="btn btn-yellow" type="button" id="catalog-retry">Try again</button></div>';
       document.getElementById('catalog-retry')?.addEventListener('click', load);

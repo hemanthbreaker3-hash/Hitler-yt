@@ -6,8 +6,8 @@ import os
 import re
 from typing import List, Optional
 
-from wzgram import Client
-from wzgram.types import BotCommand
+from cbgram import Client
+from cbgram.types import BotCommand
 
 from app.database.connection import db, settings
 from app.streamer.engine import invalidate_media_target_cache
@@ -49,7 +49,7 @@ class SessionManager:
         if self.bot_client is None:
             self.prepare_bot()
         await self.bot_client.start()
-        logger.info("HITLER YT primary bot client started (wzgram)")
+        logger.info("HITLER YT primary bot client started (cbgram)")
         await self.register_bot_commands()
 
         # Always include primary bot client in the streaming pool
@@ -77,7 +77,7 @@ class SessionManager:
                 )
                 await client.start()
                 self.clients.append(client)
-                logger.info("User session %s started (wzgram)", i + 1)
+                logger.info("User session %s started (cbgram)", i + 1)
             except Exception as e:
                 logger.error("Session %s failed: %s", i + 1, e)
 
@@ -168,7 +168,20 @@ class SessionManager:
                 await client.get_chat(settings.CHANNEL_ID)
                 channel_ok = True
             except Exception:
-                channel_ok = False
+                # If CHANNEL_ID is a public channel, warm up peer cache via @username from primary bot
+                try:
+                    if self.bot_client and getattr(self.bot_client, "is_connected", False):
+                        ref_chat = await self.bot_client.get_chat(settings.CHANNEL_ID)
+                        ref_uname = getattr(ref_chat, "username", None)
+                        if ref_uname:
+                            await client.get_chat(ref_uname)
+                            channel_ok = True
+                        else:
+                            channel_ok = False
+                    else:
+                        channel_ok = False
+                except Exception:
+                    channel_ok = False
 
         # If this bot_id was already connected with an older client instance, replace it cleanly
         if bot_id in self.helper_bots:
@@ -246,7 +259,7 @@ class SessionManager:
                 if client.is_connected:
                     await client.stop()
             except Exception:
-                logger.exception("Error while stopping wzgram client")
+                logger.exception("Error while stopping cbgram client")
         self.clients.clear()
         self.helper_bots.clear()
         self.helper_bot_meta.clear()

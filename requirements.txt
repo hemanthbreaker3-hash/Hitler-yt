@@ -2,7 +2,8 @@ fastapi>=0.115,<1
 uvicorn[standard]>=0.30,<1
 jinja2>=3.1,<4
 python-multipart>=0.0.9,<1
-wzgram[fast]>=3.0,<4
+cbgram==3.1.9
+cbcrypto==0.6.1
 motor>=3.6,<4
 pymongo>=4.9,<5
 redis>=5,<7

@@ -1,4 +1,4 @@
-"""Track probe via ffprobe on a partial download from Telegram (wzgram)."""
+"""Track probe via ffprobe on a partial download from Telegram (cbgram)."""
 from __future__ import annotations
 
 import asyncio

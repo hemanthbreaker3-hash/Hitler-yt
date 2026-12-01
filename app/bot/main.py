@@ -13,9 +13,9 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urlparse
 
-from wzgram import Client, filters
-from wzgram.enums import ParseMode
-from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, CallbackQuery, BotCommand
+from cbgram import Client, filters
+from cbgram.enums import ParseMode
+from cbgram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, CallbackQuery, BotCommand
 
 from app.database.connection import (
     files_col,
@@ -1274,7 +1274,7 @@ def _build_addbots_summary_and_kb() -> tuple[str, InlineKeyboardMarkup]:
             status_icon = "🟢" if b.get("connected") else "🔴"
             uname = f"@{b['username']}" if b.get("username") else b.get("first_name") or f"ID {b['bot_id']}"
             ch_ok = b.get("channel_ok")
-            ch_badge = " · ✅ Channel OK" if ch_ok is True else (" · ⚠️ Add to Storage Channel!" if ch_ok is False else "")
+            ch_badge = " · ✅ Channel OK" if ch_ok is True else (" · ⚠️ Private Channel: Add Bot as Member/Admin" if ch_ok is False else "")
             lines.append(f"{idx}. {status_icon} **{html.escape(uname)}** (`{b['bot_id']}`){ch_badge}")
         bots_text = "\n".join(lines)
     else:
@@ -1282,7 +1282,7 @@ def _build_addbots_summary_and_kb() -> tuple[str, InlineKeyboardMarkup]:
 
     channel_note = (
         f"📌 **Storage Channel (`CHANNEL_ID`):** `{settings.CHANNEL_ID}`\n"
-        "> *(Make sure every helper bot is added as an Admin in your storage channel so all bots stream in parallel!)*"
+        "> *(Public channels & groups work automatically with no admin needed! For private storage channels, add helper bots as members/admins.)*"
         if settings.CHANNEL_ID
         else "💡 **Tip:** Set `CHANNEL_ID` in `.env` and add your helper bots as admins in that channel so all helper bots can parallel-stream user uploads!"
     )
@@ -1324,7 +1324,7 @@ async def _process_and_save_bot_tokens(raw_text: str, user_id: int) -> tuple[lis
 
 
 def register_handlers(bot):
-    """Register wzgram (Pyrogram-compatible) handlers on the bot client."""
+    """Register cbgram (Pyrogram-compatible) handlers on the bot client."""
 
     async def _show_shortener_settings(message):
         cfg = await db.site_settings.find_one({"_id":"shortener_config"}) or {}
@@ -1669,7 +1669,7 @@ def register_handlers(bot):
 
         lines.append(f"\n🚀 **Total Active Download Booster Clients:** `{len(session_manager.get_all_clients())}`")
         if settings.CHANNEL_ID:
-            lines.append(f"📌 *Remember to add new helper bots as Admin in your storage channel (`{settings.CHANNEL_ID}`) for parallel multi-bot speed!*")
+            lines.append(f"📌 *Public channels/groups work automatically; if your storage channel (`{settings.CHANNEL_ID}`) is private, add helper bots as members/admins.*")
 
         await status_msg.edit_text(
             "\n".join(lines),
@@ -4565,7 +4565,7 @@ def register_handlers(bot):
             work = tempfile.mkdtemp(prefix="hyt_restore_")
             zip_path = os.path.join(work, "upload.zip")
 
-            # Pyrogram/wzgram: download to an explicit path
+            # Pyrogram/cbgram: download to an explicit path
             downloaded = await client.download_media(message, file_name=zip_path)
             if not downloaded:
                 # Fallback: download into work dir
@@ -5294,7 +5294,7 @@ def register_handlers(bot):
             if not shots:
                 return await status.edit_text("❌ Could not extract screenshots from this file.")
 
-            from wzgram.types import InputMediaPhoto
+            from cbgram.types import InputMediaPhoto
             for i in range(0, len(shots), 10):
                 batch = shots[i : i + 10]
                 media = []

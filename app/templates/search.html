@@ -72,7 +72,7 @@
     {% else %}
       {% set _img = '/static/images/poster.jpg' %}
     {% endif %}
-    <a class="poster-card" href="/title/{{ p.slug }}">
+    <a class="poster-card" href="/title/{{ p.slug }}" style="--stagger:{{ loop.index0 if loop.index0 < 8 else 0 }}">
       <div class="card-media">
         <img src="{{ _img }}"
              {% if not p.backdrop_path and (p.tmdb_id or p.title) %}
