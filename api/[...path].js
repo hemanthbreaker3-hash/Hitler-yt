@@ -1616,7 +1616,10 @@ function renderTitleHtml(page, cloudflareUrl, filestoreUsername = "") {
     .link-box.watch h2{color:#7dd3fc}.link-box.download h2{color:#6ee7b7}.link-box.telegram h2{color:#5eead4}
     .link-box.telegram{border-color:rgba(61,214,198,.22);background:linear-gradient(155deg,#0c1924,#0a121c)}
     .link-box .box-hint{color:var(--muted);font-size:12px;margin:-4px 0 12px;line-height:1.4}
-    .group-block{background:rgba(0,0,0,.25);border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:10px}
+    .groups-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;margin-top:8px}
+    .groups-empty{grid-column:1/-1}
+    .group-block{background:rgba(0,0,0,.25);border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:0;display:flex;flex-direction:column;justify-content:space-between;transition:border-color .18s ease,background .18s ease}
+    .group-block:hover{border-color:rgba(255,255,255,.22);background:rgba(255,255,255,.04)}
     .season-selector{display:flex;flex-wrap:wrap;gap:9px;margin:0 0 14px;padding:10px;border:1px solid rgba(255,255,255,.1);border-radius:16px;background:rgba(8,9,13,.75)}
     .season-selector button{border:1px solid rgba(255,255,255,.1);background:#171820;color:#c8c6d1;border-radius:999px;padding:9px 15px;font-weight:750;cursor:pointer}
     .season-selector button.active{background:linear-gradient(120deg,#e8d9ff,#d8b77e);color:#17151b;border:0}
@@ -1853,12 +1856,8 @@ function renderTitleHtml(page, cloudflareUrl, filestoreUsername = "") {
     // Light-speed: only auto-open when a single watch group exists; multi-group stays interactive
     // Always open first watch group / first button instantly.
     // All groups remain selectable in the /watch/ side panel.
-    if (!skip && dest) {
-      window.location.replace(dest);
-    } else {
-      const banner = document.getElementById('autoOpenBanner');
-      if (banner) banner.style.display = 'none';
-    }
+    const banner = document.getElementById('autoOpenBanner');
+    if (banner) banner.style.display = 'none';
   }
   
   // Seasons from group names (S01E01 etc). Only real seasons. EXTRA for non-S/E groups.
@@ -3030,6 +3029,8 @@ function renderWatchHtml(file, settings, streamBaseUrl, extra = {}) {
   .audio-track-select{transition:border-color .15s}
   .audio-track-select:focus,.audio-track-select:hover{border-color:#60a5fa}
   .p4u-stage .p4u-center-play { display: none !important; }
+  .p4u-pop { z-index: 50 !important; }
+  .ext-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .p4u-speed-sel {
     background: rgba(15,18,28,.85); color: #fff; border: 1px solid rgba(255,255,255,.18);
     border-radius: 8px; padding: 4px 8px; font-size: 11px; font-weight: 700; cursor: pointer; outline: none;
@@ -3905,10 +3906,25 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
       }
     }, 6500);
     (typeof mp.play === 'function' ? mp.play() : null)?.catch(() => {
-      try { mp.pause(); } catch (_) {}
-      mp.muted = false;
-      syncPlayUI();
-      hideLoading();
+      try {
+        mp.muted = true;
+        const p2 = mp.play && mp.play();
+        if (p2 && p2.then) {
+          p2.then(() => {
+            showToast('Playing muted — tap video to unmute');
+            const unmuteOnce = () => { forceUnmuteActive(); };
+            wrapper.addEventListener('pointerdown', unmuteOnce, { once: true, capture: true });
+          }).catch(() => {
+            mp.muted = false;
+            syncPlayUI();
+            hideLoading();
+          });
+        }
+      } catch (_) {
+        mp.muted = false;
+        syncPlayUI();
+        hideLoading();
+      }
     });
   } catch (_) {
     hideLoading();

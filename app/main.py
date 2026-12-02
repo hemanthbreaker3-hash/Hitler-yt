@@ -498,7 +498,7 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
                 await _resp.aclose()
                 await _client.aclose()
             return StreamingResponse(
-                _resp.aiter_bytes(chunk_size=131072),
+                _resp.aiter_bytes(chunk_size=1048576),
                 status_code=_resp.status_code,
                 headers=resp_headers,
                 media_type=resp_headers.get("content-type") or file_data.get("mime_type") or "video/mp4",

@@ -22,8 +22,8 @@ logger = logging.getLogger(__name__)
 
 TG_CHUNK = 1024 * 1024
 DEFAULT_CHUNK = 4 * TG_CHUNK
-MAX_CONCURRENT_PER_CLIENT = 48
-MAX_PREFETCH_WINDOW = 24
+MAX_CONCURRENT_PER_CLIENT = 64
+MAX_PREFETCH_WINDOW = 48
 MEDIA_TARGET_CACHE_TTL = 1800
 
 # Maps (target_chat, target_msg, file_id) -> (list[(Client, msg)], expires_at, live_client_count)
@@ -499,7 +499,7 @@ async def media_streamer(
         active_pairs = [(primary_client, primary_target)]
 
     # Single-bot or tiny <=1 MiB range: stream directly with zero overhead
-    if len(active_pairs) <= 1 or total <= TG_CHUNK:
+    if total <= TG_CHUNK:
         try:
             async for chunk in _download_byte_range(primary_client, primary_target, start, end):
                 yield chunk
@@ -511,7 +511,7 @@ async def media_streamer(
     first_chunk = start // TG_CHUNK
     last_chunk = end // TG_CHUNK
     total_chunks = last_chunk - first_chunk + 1
-    window = min(total_chunks, max(len(active_pairs) * 2, 4), MAX_PREFETCH_WINDOW)
+    window = min(total_chunks, max(len(active_pairs) * 8, 8), MAX_PREFETCH_WINDOW)
 
     in_flight: dict[int, asyncio.Task] = {}
     next_to_schedule = first_chunk

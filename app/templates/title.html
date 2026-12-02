@@ -17,7 +17,10 @@
   .link-box.watch h2{color:#fb7185}.link-box.download h2{color:#34d399}.link-box.telegram h2{color:#38bdf8}
   .link-box.telegram{border-color:rgba(56,189,248,.24);background:linear-gradient(155deg,rgba(12,25,38,.86),rgba(10,16,28,.9))}
   .link-box .box-hint{color:var(--muted);font-size:12px;margin:-6px 0 12px;line-height:1.4}
-  .group-block{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:10px}
+  .groups-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;margin-top:8px}
+  .groups-empty{grid-column:1/-1}
+  .group-block{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:0;display:flex;flex-direction:column;justify-content:space-between;transition:border-color .18s ease,background .18s ease}
+  .group-block:hover{border-color:rgba(255,255,255,.22);background:rgba(255,255,255,.05)}
   .group-block h3{font-size:14px;margin:0 0 10px;color:var(--text);font-weight:700}
   .tools a[href*="t.me/"]{background:linear-gradient(135deg,#0ea5e9,#2563eb)!important;color:#fff;border:0}
   .groups-pager{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
@@ -70,7 +73,7 @@
     <div class="hero-detail">
       <img class="hero-poster" src="{{ _poster }}" alt="{{ page.title }} poster">
       <div>
-        <div class="hero-eyebrow">{{ BRANDING }} · {{ (page.media_type or 'movie')|upper }}</div>
+        <div class="hero-eyebrow">{{ BRANDING or 'HITLER YT' }} · {{ (page.media_type or 'movie')|upper }}</div>
         <h1 class="hero-h1">{{ page.title }}</h1>
         <div class="meta">
           <span>{{ page.release_date or 'Release date unavailable' }}</span>
@@ -88,16 +91,7 @@
 
 <article class="detail">
   <div>
-    {% if first_watch_url %}
-    <div class="auto-open-banner" id="autoOpenBanner">
-      <div class="spinner" aria-hidden="true"></div>
-      <div>
-        <strong>Opening built-in player…</strong>
-        <div class="muted" style="font-size:12px;margin-top:2px">First Watch group · first quality</div>
-      </div>
-      <a href="#" id="manualWatchLink">Open manually →</a>
-    </div>
-    {% endif %}
+    
 
     {% for box_key, box_title, box_icon in [('watch', 'Watch', '▶'), ('download', 'Download', '⬇')] %}
     <section class="link-box {{ box_key }}" aria-label="{{ box_title }} links" data-box="{{ box_key }}">
@@ -239,21 +233,7 @@
     } catch (_) {}
   })();
 
-  const firstBtn = document.querySelector('a.watch-btn[data-group-index="0"][data-button-index="0"]')
-    || document.querySelector('a.watch-btn');
-  if (firstBtn) {
-    const dest = firstBtn.getAttribute('href');
-    const manual = document.getElementById('manualWatchLink');
-    if (manual) manual.setAttribute('href', dest);
-    const params = new URLSearchParams(window.location.search);
-    const skip = params.get('stay') === '1' || params.get('noredir') === '1';
-    if (!skip && dest) {
-      window.location.replace(dest);
-    } else {
-      const banner = document.getElementById('autoOpenBanner');
-      if (banner) banner.style.display = 'none';
-    }
-  }
+  // Title page stays interactive without auto-redirecting
 
   (function setupSeasonNavigation(){
     var list=document.querySelector('.groups-list[data-box="watch"]');

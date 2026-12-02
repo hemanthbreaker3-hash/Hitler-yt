@@ -13,6 +13,51 @@
   .pager-bar button:hover:not(:disabled){border-color:var(--accent);transform:translateY(-1px)}
   .pager-bar button:disabled{opacity:.38;cursor:not-allowed}
   .pager-bar button.active{background:linear-gradient(135deg,var(--accent),#e11d48);color:#fff;border-color:transparent;box-shadow:0 6px 18px rgba(255,42,75,.32)}
+
+  /* Hero Layout + Spotlight Switcher */
+  .hero-spotlight{justify-content:space-between;gap:20px;flex-wrap:wrap}
+  .hero-thumbs{
+    position:relative;z-index:2;display:flex;gap:10px;padding:0 clamp(20px,4vw,42px) clamp(20px,4vw,36px);
+    align-items:flex-end;flex-wrap:wrap;
+  }
+  .hero-thumb-btn{
+    position:relative;width:112px;aspect-ratio:16/9;border-radius:12px;overflow:hidden;
+    border:2px solid rgba(255,255,255,.18);background:#0b0f1a;cursor:pointer;padding:0;
+    opacity:.65;transition:all .22s ease;box-shadow:0 10px 24px rgba(0,0,0,.5);
+  }
+  .hero-thumb-btn:hover{opacity:1;transform:translateY(-2px)}
+  .hero-thumb-btn.active{opacity:1;border-color:var(--accent);transform:scale(1.06);box-shadow:0 12px 28px rgba(255,42,75,.38)}
+  .hero-thumb-btn img{width:100%;height:100%;object-fit:cover}
+  .hero-thumb-btn span{
+    position:absolute;inset:auto 0 0 0;padding:10px 7px 5px;font-size:10px;font-weight:800;color:#fff;
+    background:linear-gradient(180deg,transparent,rgba(5,6,11,.92));
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left;
+  }
+  @media(max-width:760px){.hero-thumb-btn{width:88px}}
+
+  /* Top Trending Ranked Strip */
+  .trending-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:24px}
+  @media(min-width:960px){.trending-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:18px}}
+  .rank-card{position:relative;display:flex;align-items:flex-end;text-decoration:none}
+  .rank-num{
+    font-family:var(--font-display);font-size:clamp(3.2rem,6vw,4.6rem);font-weight:900;line-height:.82;
+    color:transparent;-webkit-text-stroke:2px rgba(255,255,255,.3);
+    margin-right:-14px;z-index:3;user-select:none;transition:all .24s ease;
+  }
+  .rank-card:hover .rank-num{-webkit-text-stroke-color:var(--accent);transform:scale(1.06)}
+  .rank-poster{
+    flex:1;position:relative;aspect-ratio:16/9;border-radius:16px;overflow:hidden;
+    background:var(--bg-card);border:1px solid var(--line-strong);
+    box-shadow:0 14px 32px rgba(0,0,0,.48);transition:all .26s ease;
+  }
+  .rank-card:hover .rank-poster{transform:translateY(-4px);border-color:rgba(255,255,255,.28);box-shadow:0 22px 44px rgba(0,0,0,.65)}
+  .rank-poster img{width:100%;height:100%;object-fit:cover}
+  .rank-poster .rank-overlay{
+    position:absolute;inset:0;padding:10px 12px;display:flex;flex-direction:column;justify-content:flex-end;
+    background:linear-gradient(180deg,transparent 25%,rgba(5,6,11,.92) 100%);
+  }
+  .rank-poster .rank-title{font-family:var(--font-display);font-size:13px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .rank-poster .rank-meta{font-size:11px;font-weight:700;color:#fbbf24;margin-top:2px}
 </style>
 {% endblock %}
 {% block content %}
@@ -26,11 +71,27 @@
   <div class="hero-bg" id="hero-bg"></div>
   <div class="hero-scrim"></div>
   <div class="hero-body">
-    <span class="hero-kicker"><i class="fa-solid fa-bolt"></i> Featured Premiere</span>
     <h1 id="hero-title"></h1>
     <div class="hero-meta" id="hero-meta"></div>
     <a class="btn btn-accent" id="hero-cta" href="#"><i class="fa-solid fa-play"></i> Watch &amp; Download</a>
   </div>
+  <div class="hero-thumbs" id="hero-thumbs"></div>
+</section>
+
+<section id="continue-section" hidden>
+  <div class="section-head">
+    <h2>Continue Watching</h2>
+    <button type="button" class="chip" id="clear-continue-btn">Clear</button>
+  </div>
+  <div class="poster-grid" id="continue-grid"></div>
+</section>
+
+<section id="trending-section" hidden>
+  <div class="section-head">
+    <h2>Top Trending</h2>
+    <span class="chip" style="color:#fbbf24;border-color:rgba(251,191,36,.3)">★ Top Picks</span>
+  </div>
+  <div class="trending-grid" id="trending-grid"></div>
 </section>
 
 <div class="cat-nav" id="category-nav"></div>
@@ -55,6 +116,7 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
   let catalogPage = 1;
   const CATALOG_PER_PAGE = 12;
   let catalogItems = [];
+  let heroTimer = null;
   const params = new URLSearchParams(location.search);
   let category = params.get('category') || '';
   let q = params.get('q') || '';
@@ -68,6 +130,105 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
   function homeImageUrl(p) {
     if (p && p.backdrop_path) return tmdbUrl(p.backdrop_path, 'w1280');
     return tmdbUrl(p && p.poster_path, 'w780') || '/static/images/poster.jpg';
+  }
+
+  function renderContinueWatching() {
+    const sec = document.getElementById('continue-section');
+    const cGrid = document.getElementById('continue-grid');
+    if (!sec || !cGrid) return;
+    let list = [];
+    try { list = JSON.parse(localStorage.getItem('amz_recent_watched_v1') || '[]'); } catch (_) {}
+    if (!Array.isArray(list) || !list.length || category || q) {
+      sec.hidden = true;
+      return;
+    }
+    sec.hidden = false;
+    cGrid.innerHTML = '';
+    list.slice(0, 4).forEach(item => {
+      const a = document.createElement('a');
+      a.className = 'poster-card';
+      a.href = item.href || ('/watch/' + encodeURIComponent(item.code || ''));
+      const media = document.createElement('div');
+      media.className = 'card-media';
+      const img = document.createElement('img');
+      img.src = item.img || '/static/images/poster.jpg';
+      img.alt = item.title || 'Resume';
+      img.loading = 'lazy';
+      const play = document.createElement('div');
+      play.className = 'play-hint';
+      play.innerHTML = '<span>▶</span>';
+      const badges = document.createElement('div');
+      badges.className = 'card-top-badges';
+      const qPill = document.createElement('span');
+      qPill.className = 'badge-quality';
+      qPill.textContent = 'RESUME';
+      badges.appendChild(qPill);
+      media.append(img, play, badges);
+
+      const info = document.createElement('div');
+      info.className = 'info';
+      const title = document.createElement('div');
+      title.className = 'title';
+      title.textContent = item.title || 'Continue Watching';
+      const metaRow = document.createElement('div');
+      metaRow.className = 'card-meta-row';
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = item.group || 'Tap to resume playback';
+      metaRow.appendChild(meta);
+      info.append(title, metaRow);
+      a.append(media, info);
+      cGrid.appendChild(a);
+    });
+  }
+
+  document.getElementById('clear-continue-btn')?.addEventListener('click', () => {
+    try { localStorage.removeItem('amz_recent_watched_v1'); } catch (_) {}
+    renderContinueWatching();
+  });
+
+  function renderTrending(items) {
+    const sec = document.getElementById('trending-section');
+    const tGrid = document.getElementById('trending-grid');
+    if (!sec || !tGrid) return;
+    if (!Array.isArray(items) || items.length < 2 || category || q) {
+      sec.hidden = true;
+      return;
+    }
+    const ranked = [...items]
+      .filter(x => x && x.slug)
+      .sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0) || (Number(b.view_count) || 0) - (Number(a.view_count) || 0))
+      .slice(0, 4);
+    if (!ranked.length) { sec.hidden = true; return; }
+    sec.hidden = false;
+    tGrid.innerHTML = '';
+    ranked.forEach((p, idx) => {
+      const a = document.createElement('a');
+      a.className = 'rank-card';
+      a.href = '/title/' + encodeURIComponent(p.slug);
+      const num = document.createElement('span');
+      num.className = 'rank-num';
+      num.textContent = String(idx + 1);
+      const poster = document.createElement('div');
+      poster.className = 'rank-poster';
+      const img = document.createElement('img');
+      img.src = homeImageUrl(p);
+      img.alt = p.title || 'Trending';
+      img.loading = 'lazy';
+      const ov = document.createElement('div');
+      ov.className = 'rank-overlay';
+      const t = document.createElement('div');
+      t.className = 'rank-title';
+      t.textContent = p.title || 'Untitled';
+      const m = document.createElement('div');
+      m.className = 'rank-meta';
+      const rVal = Number(p.rating);
+      m.textContent = (Number.isFinite(rVal) && rVal > 0 ? ('★ ' + rVal.toFixed(1) + ' · ') : '') + (String(p.media_type || '').toLowerCase() === 'tv' ? 'SERIES' : 'MOVIE');
+      ov.append(t, m);
+      poster.append(img, ov);
+      a.append(num, poster);
+      tGrid.appendChild(a);
+    });
   }
 
   async function fillMissingBackdrops() {
@@ -168,21 +329,62 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
 
   function renderSpotlight(items) {
     const box = document.getElementById('hero-spotlight');
+    const thumbsEl = document.getElementById('hero-thumbs');
     if (!box) return;
-    const pick = Array.isArray(items) && items.length ? (items.find(x => x && x.backdrop_path) || items[0]) : null;
-    if (!pick || !pick.slug) { box.hidden = true; return; }
-    const bg = document.getElementById('hero-bg');
-    const title = document.getElementById('hero-title');
-    const meta = document.getElementById('hero-meta');
-    const cta = document.getElementById('hero-cta');
-    if (bg) bg.style.backgroundImage = 'url("' + homeImageUrl(pick).replace(/"/g, '\\"') + '")';
-    if (title) title.textContent = pick.title || 'Featured Title';
-    const year = (pick.release_date || pick.first_air_date || '').toString().slice(0, 4);
-    const kind = String(pick.media_type || '').toLowerCase() === 'tv' ? 'Series' : 'Movie';
-    const genre = Array.isArray(pick.genres) && pick.genres.length ? pick.genres[0] : '';
-    if (meta) meta.textContent = [kind, year, genre].filter(Boolean).join(' · ');
-    if (cta) cta.href = '/title/' + encodeURIComponent(pick.slug);
+    const pool = Array.isArray(items) ? items.filter(x => x && x.slug) : [];
+    const withBg = pool.filter(x => x.backdrop_path);
+    const picks = (withBg.length ? withBg : pool).slice(0, 3);
+    if (!picks.length) { box.hidden = true; return; }
+
+    let activeIdx = 0;
+    const showSlide = (i) => {
+      activeIdx = i % picks.length;
+      const pick = picks[activeIdx];
+      const bg = document.getElementById('hero-bg');
+      const title = document.getElementById('hero-title');
+      const meta = document.getElementById('hero-meta');
+      const cta = document.getElementById('hero-cta');
+      if (bg) bg.style.backgroundImage = 'url("' + homeImageUrl(pick).replace(/"/g, '\\"') + '")';
+      if (title) title.textContent = pick.title || 'Untitled';
+      const year = (pick.release_date || pick.first_air_date || '').toString().slice(0, 4);
+      const kind = String(pick.media_type || '').toLowerCase() === 'tv' ? 'Series' : 'Movie';
+      const genre = Array.isArray(pick.genres) && pick.genres.length ? pick.genres[0] : '';
+      if (meta) meta.textContent = [kind, year, genre].filter(Boolean).join(' · ');
+      if (cta) cta.href = '/title/' + encodeURIComponent(pick.slug);
+      if (thumbsEl) {
+        thumbsEl.querySelectorAll('.hero-thumb-btn').forEach((b, bi) => b.classList.toggle('active', bi === activeIdx));
+      }
+    };
+
+    if (thumbsEl) {
+      thumbsEl.innerHTML = '';
+      if (picks.length > 1) {
+        picks.forEach((p, i) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'hero-thumb-btn' + (i === 0 ? ' active' : '');
+          b.setAttribute('aria-label', 'Preview ' + (p.title || 'title'));
+          const im = document.createElement('img');
+          im.src = homeImageUrl(p);
+          im.alt = p.title || 'Preview';
+          const sp = document.createElement('span');
+          sp.textContent = p.title || 'Title';
+          b.append(im, sp);
+          b.onclick = () => {
+            showSlide(i);
+            clearInterval(heroTimer);
+          };
+          thumbsEl.appendChild(b);
+        });
+      }
+    }
+
+    showSlide(0);
     box.hidden = false;
+    clearInterval(heroTimer);
+    if (picks.length > 1) {
+      heroTimer = setInterval(() => showSlide((activeIdx + 1) % picks.length), 8000);
+    }
   }
 
   function renderCatalogPage() {
@@ -264,6 +466,8 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
       if (!list.length) {
         grid.innerHTML = '<p class="muted" style="grid-column:1/-1;padding:48px 0;text-align:center">No titles found. Publish movies or series from the bot or panel.</p>';
         document.getElementById('catalog-pagination').hidden = true;
+        renderTrending([]);
+        renderContinueWatching();
         return;
       }
       const sig = (arr) => arr.slice(0, CATALOG_PER_PAGE).map(x => `${x.slug||''}:${x.updated_at||''}:${(x.groups||[]).length}`).join('|');
@@ -271,6 +475,8 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
       catalogItems = list;
       if (!sameFirstPage) {
         renderSpotlight(list);
+        renderTrending(list);
+        renderContinueWatching();
         catalogPage = 1;
         renderCatalogPage();
       }
@@ -283,6 +489,7 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
     }
   }
 
+  renderContinueWatching();
   if (Array.isArray(window.__INITIAL_CATEGORIES__) && window.__INITIAL_CATEGORIES__.length) {
     nav.innerHTML = '';
     nav.appendChild(chip('All', '', !category));
@@ -291,6 +498,7 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
   if (Array.isArray(window.__INITIAL_CATALOG__) && window.__INITIAL_CATALOG__.length && !category && !q) {
     catalogItems = window.__INITIAL_CATALOG__;
     renderSpotlight(catalogItems);
+    renderTrending(catalogItems);
     countEl.textContent = catalogItems.length + (catalogItems.length === 1 ? ' title' : ' titles');
     catalogPage = 1;
     renderCatalogPage();

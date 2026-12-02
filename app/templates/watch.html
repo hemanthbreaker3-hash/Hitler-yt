@@ -132,10 +132,12 @@
 
   /* Below-Player Glass Control Bar */
   .p4u-below-bar{
-    display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+    display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
     margin-top:12px;background:var(--bg-card);backdrop-filter:blur(16px);
-    border:1px solid var(--line-strong);border-radius:16px;padding:10px 12px;
+    border:1px solid var(--line-strong);border-radius:16px;padding:10px 14px;
   }
+  .p4u-ctrl-group{display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap}
+  .p4u-ep-pill,.p4u-up-btn,.p4u-speed-sel{height:36px;white-space:nowrap}
   .p4u-ep-pill,.p4u-up-btn{
     padding:8px 13px;font-size:12px;font-weight:700;border-radius:10px;
     border:1px solid var(--line-strong);background:rgba(255,255,255,.05);color:#fff;
@@ -160,7 +162,8 @@
   .watch-info-card h1{font-size:clamp(1.2rem,2.6vw,1.6rem);margin-bottom:8px;word-break:break-word}
   .watch-meta-pills{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px}
   .watch-meta-pills span{background:rgba(255,42,75,.12);border:1px solid rgba(255,42,75,.28);padding:4px 12px;border-radius:999px;font-size:12px;color:#fecdd3;font-weight:700}
-  .watch-tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+  .watch-tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:16px}
+  .watch-tools .btn{width:100%;justify-content:center;white-space:nowrap}
   .watch-side{display:flex;flex-direction:column;gap:14px}
   .watch-side-card h3{font-size:14px;margin-bottom:12px;color:#fff}
   .ext-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
@@ -211,6 +214,11 @@
       aspect-ratio:auto!important;height:82dvh!important;max-height:82dvh!important;
     }
   }
+  .p4u-stage .p4u-center-play{display:none!important}
+  .p4u-pop{z-index:50!important}
+  .ext-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .ext-btn{display:inline-flex;align-items:center;justify-content:center;text-align:center;padding:9px 10px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid var(--line);font-size:12px;font-weight:700;transition:all .16s ease}
+  .ext-btn:hover{border-color:var(--accent-2);background:rgba(34,211,238,.12);transform:translateY(-1px)}
 </style>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
@@ -297,7 +305,7 @@
 
     <div class="p4u-below-bar">
       <button type="button" class="p4u-ep-pill" id="prevGroupBtn" disabled>← Previous</button>
-      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+      <div class="p4u-ctrl-group">
         <button type="button" class="p4u-up-btn" id="pcSeekBackBtn" title="Rewind 10s">-10s</button>
         <button type="button" class="p4u-up-btn" id="pcSeekFwdBtn" title="Forward 10s">+10s</button>
         <select id="pcSpeedSelect" class="p4u-speed-sel" aria-label="Playback speed">
@@ -342,7 +350,7 @@
 
       <div class="watch-tools">
         {% if player_settings.downloads_enabled %}
-        <a class="btn btn-accent" id="infoDlBtn" href="{{ effective_stream_base }}/dl/{{ file.short_code }}" download>⬇ Download</a>
+        <a class="btn btn-accent" id="infoDlBtn" href="{{ effective_stream_base }}/dl/{{ file.short_code }}" download>⬇ Fast Download</a>
         {% endif %}
         {% if _fs %}
         <a class="btn" id="tgBotBtn" href="https://t.me/{{ _fs }}?start=file_{{ file.short_code }}" target="_blank" rel="noopener" style="background:linear-gradient(135deg,#0ea5e9,#2563eb);color:#fff;border:0">✈ Get in Telegram</a>
@@ -394,6 +402,11 @@ let currentAudioTrackIdx = 0;
 
 function activeEl() {
   return mp;
+}
+function getMediaEl() {
+  try {
+    return (mp && mp.shadowRoot && mp.shadowRoot.querySelector('video')) || mp;
+  } catch (_) { return mp; }
 }
 
 function showToast(msg) {
@@ -457,10 +470,11 @@ function forceUnmuteActive() {
 function setPlaybackSpeed(rate) {
   const r = Number(rate) || 1;
   const el = activeEl();
-  if (!el) return;
+  const m = getMediaEl();
+  try { if (el) el.playbackRate = r; } catch (_) {}
+  try { if (m && m !== el) m.playbackRate = r; } catch (_) {}
   try {
-    el.playbackRate = r;
-    if (el.shadowRoot) {
+    if (el && el.shadowRoot) {
       el.shadowRoot.querySelectorAll('video, audio').forEach(v => { v.playbackRate = r; });
     }
   } catch (_) {}
@@ -596,29 +610,33 @@ function bindPlayerEvents(el) {
 const centerPlayBtn = document.getElementById('centerPlayBtn');
 function togglePlay() {
   const el = activeEl();
-  if (!el) return;
-  if (el.paused) {
+  const m = getMediaEl();
+  if (!m && !el) return;
+  const target = m || el;
+  if (target.paused !== false) {
     forceUnmuteActive();
-    const p = el.play(); if (p && p.catch) p.catch(() => {});
+    const p = (el && typeof el.play === 'function') ? el.play() : (target.play && target.play());
+    if (p && p.catch) p.catch(() => {});
   } else {
-    el.pause();
+    if (el && typeof el.pause === 'function') el.pause();
+    else if (target.pause) target.pause();
   }
 }
 centerPlayBtn?.addEventListener('click', (e) => { e.stopPropagation(); togglePlay(); });
 
 function syncPlayUI() {
-  const el = activeEl();
-  const playing = el && !el.paused && !el.ended;
+  const m = getMediaEl();
+  const playing = !!(m && !m.paused && !m.ended);
   wrapper.classList.toggle('is-playing', playing);
 }
 
 // Below-bar Skip & Speed controls
 document.getElementById('pcSeekBackBtn')?.addEventListener('click', () => {
-  const el = activeEl();
+  const el = getMediaEl();
   if (el) try { el.currentTime = Math.max(0, (Number(el.currentTime) || 0) - 10); } catch (_) {}
 });
 document.getElementById('pcSeekFwdBtn')?.addEventListener('click', () => {
-  const el = activeEl();
+  const el = getMediaEl();
   if (el) try { el.currentTime = Math.min(Number(el.duration) || 1e9, (Number(el.currentTime) || 0) + 10); } catch (_) {}
 });
 document.getElementById('pcSpeedSelect')?.addEventListener('change', (e) => {
@@ -718,8 +736,10 @@ topSwBtn?.addEventListener('click', toggleSwitchPop);
 renderSwitchMenu();
 
 function androidIntent(url, pkg, mime) {
-  const u = new URL(url);
-  return `intent://${u.host}${u.pathname}${u.search}#Intent;scheme=${u.protocol.replace(':','')};action=android.intent.action.VIEW;type=${mime||'video/*'};package=${pkg};S.title=${encodeURIComponent(FILE_NAME || 'Video')};S.browser_fallback_url=${encodeURIComponent(url)};end`;
+  try {
+    const u = new URL(url, window.location.origin);
+    return `intent://${u.host}${u.pathname}${u.search}#Intent;scheme=${u.protocol.replace(':','')};action=android.intent.action.VIEW;type=${mime||'video/*'};package=${pkg};S.title=${encodeURIComponent(FILE_NAME || 'Video')};S.browser_fallback_url=${encodeURIComponent(u.toString())};end`;
+  } catch (_) { return url; }
 }
 
 (function initExternalPlayers(){
@@ -997,8 +1017,8 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
 
 function savePosition() {
   try {
-    const el = activeEl();
-    const t = Number(el && el.currentTime);
+    const m = getMediaEl();
+    const t = Number(m && m.currentTime);
     if (t && isFinite(t) && t > 2) localStorage.setItem(RESUME_KEY, String(t));
   } catch (_) {}
 }
@@ -1124,16 +1144,48 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
       }
     }, 6500);
     (typeof mp.play === 'function' ? mp.play() : null)?.catch(() => {
-      try { mp.pause(); } catch (_) {}
-      mp.muted = false;
-      syncPlayUI();
-      hideLoading();
+      try {
+        mp.muted = true;
+        const p2 = mp.play && mp.play();
+        if (p2 && p2.then) {
+          p2.then(() => {
+            showToast('Playing muted — tap video to unmute');
+            const unmuteOnce = () => { forceUnmuteActive(); };
+            wrapper.addEventListener('pointerdown', unmuteOnce, { once: true, capture: true });
+          }).catch(() => {
+            mp.muted = false;
+            syncPlayUI();
+            hideLoading();
+          });
+        }
+      } catch (_) {
+        mp.muted = false;
+        syncPlayUI();
+        hideLoading();
+      }
     });
   } catch (_) {
     hideLoading();
     showToast('Movi-Player failed to load — tap Retry or use External Player');
   }
 };
+// Save to Continue Watching list
+(function saveRecentWatched(){
+  try {
+    const key = 'amz_recent_watched_v1';
+    const list = JSON.parse(localStorage.getItem(key) || '[]').filter(x => x && x.code !== SHORT_CODE);
+    list.unshift({
+      code: SHORT_CODE,
+      slug: TITLE_SLUG,
+      title: {{ (title_page.title if title_page else file.filename)|tojson }},
+      group: {{ _cur_group_name|tojson }},
+      img: {{ (_bg if _bg else '/static/images/poster.jpg')|tojson }},
+      href: location.pathname + location.search,
+      ts: Date.now()
+    });
+    localStorage.setItem(key, JSON.stringify(list.slice(0, 8)));
+  } catch (_) {}
+})();
 window.__bootMoviPlayer();
 </script>
 {% endblock %}
