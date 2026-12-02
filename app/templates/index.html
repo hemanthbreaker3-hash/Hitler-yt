@@ -3,17 +3,22 @@
 {% block nav_home %}active{% endblock %}
 {% block head %}
 <style>
-  .pager-bar{display:flex;align-items:center;justify-content:center;gap:8px;margin:24px 0;flex-wrap:wrap}
+  .pager-bar{display:flex;align-items:center;justify-content:center;gap:8px;margin:28px 0;flex-wrap:wrap}
   .pager-bar[hidden]{display:none!important}
-  .pager-bar button{background:var(--bg-card);border:1px solid var(--line-strong);color:var(--text);border-radius:10px;padding:8px 13px;cursor:pointer;font-weight:700;font-size:13px}
-  .pager-bar button:disabled{opacity:.4;cursor:not-allowed}
-  .pager-bar button.active{background:linear-gradient(125deg,var(--accent),var(--accent-2));color:#061019;border-color:transparent}
+  .pager-bar button{
+    background:var(--bg-card);backdrop-filter:blur(12px);border:1px solid var(--line-strong);
+    color:var(--text);border-radius:12px;padding:8px 14px;cursor:pointer;font-weight:700;font-size:13px;
+    transition:all .16s ease;
+  }
+  .pager-bar button:hover:not(:disabled){border-color:var(--accent);transform:translateY(-1px)}
+  .pager-bar button:disabled{opacity:.38;cursor:not-allowed}
+  .pager-bar button.active{background:linear-gradient(135deg,var(--accent),#e11d48);color:#fff;border-color:transparent;box-shadow:0 6px 18px rgba(255,42,75,.32)}
 </style>
 {% endblock %}
 {% block content %}
 <form class="search-bar" action="/search" method="get" role="search">
   <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-  <input name="q" placeholder="Search your favourite content…" autocomplete="off" maxlength="100" aria-label="Search catalog">
+  <input name="q" placeholder="Search your favourite anime, movies, or series…" autocomplete="off" maxlength="100" aria-label="Search catalog">
   <button type="submit">Search</button>
 </form>
 
@@ -21,7 +26,7 @@
   <div class="hero-bg" id="hero-bg"></div>
   <div class="hero-scrim"></div>
   <div class="hero-body">
-    <span class="hero-kicker"><i class="fa-solid fa-bolt"></i> Featured</span>
+    <span class="hero-kicker"><i class="fa-solid fa-bolt"></i> Featured Premiere</span>
     <h1 id="hero-title"></h1>
     <div class="hero-meta" id="hero-meta"></div>
     <a class="btn btn-accent" id="hero-cta" href="#"><i class="fa-solid fa-play"></i> Watch &amp; Download</a>
@@ -115,12 +120,6 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
     img.alt = (p.title || 'Poster') + ' backdrop';
     img.loading = 'lazy';
     img.decoding = 'async';
-    img.className = 'ui-fade-img';
-    if (img.complete) img.classList.add('is-loaded');
-    else {
-      img.addEventListener('load', () => img.classList.add('is-loaded'), { once: true });
-      img.addEventListener('error', () => img.classList.add('is-loaded'), { once: true });
-    }
 
     const play = document.createElement('div');
     play.className = 'play-hint';
@@ -167,7 +166,6 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
     return a;
   }
 
-
   function renderSpotlight(items) {
     const box = document.getElementById('hero-spotlight');
     if (!box) return;
@@ -177,7 +175,7 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
     const title = document.getElementById('hero-title');
     const meta = document.getElementById('hero-meta');
     const cta = document.getElementById('hero-cta');
-    if (bg) bg.style.backgroundImage = 'url("' + homeImageUrl(pick).replace(/"/g, '\"') + '")';
+    if (bg) bg.style.backgroundImage = 'url("' + homeImageUrl(pick).replace(/"/g, '\\"') + '")';
     if (title) title.textContent = pick.title || 'Featured Title';
     const year = (pick.release_date || pick.first_air_date || '').toString().slice(0, 4);
     const kind = String(pick.media_type || '').toLowerCase() === 'tv' ? 'Series' : 'Movie';
@@ -285,7 +283,6 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
     }
   }
 
-  // Instant synchronous render from server-embedded catalog (zero Loading delay)
   if (Array.isArray(window.__INITIAL_CATEGORIES__) && window.__INITIAL_CATEGORIES__.length) {
     nav.innerHTML = '';
     nav.appendChild(chip('All', '', !category));
