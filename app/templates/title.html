@@ -93,6 +93,17 @@
   <div>
     
 
+    {% if first_watch_url %}
+    <div class="auto-open-banner" id="autoOpenBanner">
+      <div class="spinner" aria-hidden="true"></div>
+      <div>
+        <strong>Opening built-in player…</strong>
+        <div class="muted" style="font-size:12px;margin-top:2px">First Watch group · first quality</div>
+      </div>
+      <a href="#" id="manualWatchLink">Open manually →</a>
+    </div>
+    {% endif %}
+
     {% for box_key, box_title, box_icon in [('watch', 'Watch', '▶'), ('download', 'Download', '⬇')] %}
     <section class="link-box {{ box_key }}" aria-label="{{ box_title }} links" data-box="{{ box_key }}">
       <h2><span aria-hidden="true">{{ box_icon }}</span>{{ box_title }}</h2>
@@ -233,7 +244,21 @@
     } catch (_) {}
   })();
 
-  // Title page stays interactive without auto-redirecting
+  const firstBtn = document.querySelector('a.watch-btn[data-group-index="0"][data-button-index="0"]')
+    || document.querySelector('a.watch-btn');
+  if (firstBtn) {
+    const dest = firstBtn.getAttribute('href');
+    const manual = document.getElementById('manualWatchLink');
+    if (manual) manual.setAttribute('href', dest);
+    const params = new URLSearchParams(window.location.search);
+    const skip = params.get('stay') === '1' || params.get('noredir') === '1';
+    if (!skip && dest) {
+      window.location.replace(dest);
+    } else {
+      const banner = document.getElementById('autoOpenBanner');
+      if (banner) banner.style.display = 'none';
+    }
+  }
 
   (function setupSeasonNavigation(){
     var list=document.querySelector('.groups-list[data-box="watch"]');
@@ -282,8 +307,10 @@
       selector.hidden=false;if(watchPager)watchPager.style.display='none';
       var selected=seasons[0];
       seasons.forEach(function(season){var count=merged.filter(function(x){return x.season===season;}).length;var b=document.createElement('button');b.type='button';b.dataset.season=String(season);b.textContent='Season '+season+' ('+count+' episodes)';b.addEventListener('click',function(){selected=season;render();});selector.appendChild(b);});
-      function render(){selector.querySelectorAll('button').forEach(function(b){b.classList.toggle('active',Number(b.dataset.season)===selected);});nonEpisode.forEach(function(b){b.style.display='';});merged.forEach(function(x){x.block.style.display=x.season===selected?'':'none';});merged.forEach(function(x){list.appendChild(x.block);});}
-      render();return;
+      function render(){selector.querySelectorAll('button').forEach(function(b){b.classList.toggle('active',Number(b.dataset.season)===selected);});nonEpisode.forEach(function(b){b.style.display='none';});merged.forEach(function(x){x.block.style.display=x.season===selected?'':'none';});merged.forEach(function(x){list.appendChild(x.block);});}
+      render();
+      if(nonEpisode.length){var extra=document.createElement('div');extra.className='extra-groups';extra.style.marginTop='16px';var h=document.createElement('h3');h.textContent='EXTRA / Other groups';h.style.fontSize='14px';h.style.marginBottom='8px';extra.appendChild(h);var eg=document.createElement('div');eg.className='groups-list';nonEpisode.forEach(function(b){b.style.display='';eg.appendChild(b);});extra.appendChild(eg);list.parentNode.appendChild(extra);}
+      return;
     }
     if(nonEpisode.length>1){selector.hidden=false;selector.setAttribute('aria-label','Available groups');if(watchPager)watchPager.style.display='none';
       var selected=0;nonEpisode.forEach(function(block,i){var b=document.createElement('button');b.type='button';b.dataset.group=String(i);b.textContent=(block.querySelector('h3')?.textContent||('Group '+(i+1))).trim();b.addEventListener('click',function(){selected=i;render();});selector.appendChild(b);});

@@ -1856,8 +1856,12 @@ function renderTitleHtml(page, cloudflareUrl, filestoreUsername = "") {
     // Light-speed: only auto-open when a single watch group exists; multi-group stays interactive
     // Always open first watch group / first button instantly.
     // All groups remain selectable in the /watch/ side panel.
-    const banner = document.getElementById('autoOpenBanner');
-    if (banner) banner.style.display = 'none';
+    if (!skip && dest) {
+      window.location.replace(dest);
+    } else {
+      const banner = document.getElementById('autoOpenBanner');
+      if (banner) banner.style.display = 'none';
+    }
   }
   
   // Seasons from group names (S01E01 etc). Only real seasons. EXTRA for non-S/E groups.
