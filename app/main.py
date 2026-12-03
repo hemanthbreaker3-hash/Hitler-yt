@@ -92,7 +92,7 @@ async def lifespan(app: FastAPI):
         session_manager.prepare_bot()
         register_handlers(session_manager.bot_client)
         await session_manager.start()
-        from app.bot.main import setup_bot_commands, start_filestore_client, stop_filestore_client, refresh_runtime_admin_cache
+        from app.bot.main import setup_bot_commands, start_filestore_client, stop_filestore_client, start_miniapp_client, stop_miniapp_client, refresh_runtime_admin_cache
         await setup_bot_commands(session_manager.bot_client)
         try:
             await refresh_runtime_admin_cache()
@@ -108,14 +108,23 @@ async def lifespan(app: FastAPI):
                 logger.info("FileStore restore: %s", info)
         except Exception as e:
             logger.warning("Could not restore FileStore secondary bot: %s", e)
+        try:
+            ma_token = (runtime.get("miniapp_bot_token") or "").strip()
+            ma_user = (runtime.get("miniapp_bot_username") or "").strip().lstrip("@")
+            if ma_token:
+                ma_info = await start_miniapp_client(ma_token, username=ma_user or None)
+                logger.info("Mini App bot restore: %s", ma_info)
+        except Exception as e:
+            logger.warning("Could not restore Mini App bot: %s", e)
         if getattr(settings, "BASE_URL", None):
             os.environ["BASE_URL"] = str(settings.BASE_URL).rstrip("/")
         logger.info("HITLER YT service started (cbgram)")
         yield
     finally:
         try:
-            from app.bot.main import stop_filestore_client
+            from app.bot.main import stop_filestore_client, stop_miniapp_client
             await stop_filestore_client()
+            await stop_miniapp_client()
         except Exception:
             pass
         from app.utils.duckdns import stop_duckdns_updater

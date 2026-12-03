@@ -188,6 +188,9 @@ async def get_settings():
         'auto_player_redirect': doc.get('auto_player_redirect', False),
         'access_mode': doc.get('access_mode', 'all'),
         'filestore_bot_username': fs_user,
+        'miniapp_force': bool(doc.get('miniapp_force', False)),
+        'miniapp_fsub_enabled': bool(doc.get('miniapp_fsub') or doc.get('runtime_fsub')),
+        'miniapp_bot_username': (doc.get('miniapp_bot_username') or '').strip().lstrip('@'),
         'base_url': cf_url or urls.get('base_url') or settings.BASE_URL,
         'backend_url': cf_url or urls.get('backend_url') or (settings.BACKEND_URL or ''),
         'ngrok_url': cf_url,
@@ -896,3 +899,118 @@ async def delete_page(slug: str, _: bool = Depends(admin_auth)):
     if not result.deleted_count:
         raise HTTPException(404, 'Page not found')
     return {'ok': True, 'deleted': slug}
+
+
+def _verify_tg_webapp_user_id(init_data: str, tokens: list[str]) -> int | None:
+    import hashlib, hmac, json as _json
+    from urllib.parse import parse_qsl
+    if not init_data:
+        return None
+    try:
+        pairs = dict(parse_qsl(init_data, keep_blank_values=True))
+        hash_hex = pairs.pop("hash", "")
+        if not hash_hex:
+            return None
+        data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(pairs.items()))
+        for tok in tokens:
+            tok = (tok or "").strip()
+            if not tok:
+                continue
+            secret = hmac.new(b"WebAppData", tok.encode("utf-8"), hashlib.sha256).digest()
+            calc = hmac.new(secret, data_check_string.encode("utf-8"), hashlib.sha256).hexdigest()
+            if hmac.compare_digest(calc, hash_hex):
+                user_obj = _json.loads(pairs.get("user") or "{}")
+                uid = user_obj.get("id")
+                return int(uid) if uid else None
+    except Exception:
+        return None
+    return None
+
+
+@router.post('/api/miniapp/check-fsub')
+async def miniapp_check_fsub(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    init_data = str((body or {}).get('initData') or '').strip()
+    doc = await site_settings.find_one({'_id': 'runtime'}) or {}
+    fsub_list = list(doc.get('miniapp_fsub') or [])
+    if not fsub_list:
+        fsub_list = list(doc.get('runtime_fsub') or [])
+    if not fsub_list:
+        return {'ok': True, 'missing': []}
+
+    tokens = [
+        doc.get('miniapp_bot_token') or '',
+        getattr(settings, 'BOT_TOKEN', '') or '',
+    ]
+    uid = _verify_tg_webapp_user_id(init_data, tokens)
+    if not uid:
+        return {'ok': False, 'missing': [], 'reason': 'invalid_init_data'}
+
+    try:
+        from app.bot.main import _miniapp_client
+        from app.streamer.manager import session_manager
+        from app.utils.fsub import _chat_ref, _check_single_channel, _get_fallback_client, _resolve_chat_meta
+        cli = _miniapp_client or getattr(session_manager, 'bot_client', None)
+        if cli is None:
+            return {'ok': False, 'missing': [], 'reason': 'bot_unavailable'}
+        fallback = _get_fallback_client(cli)
+        channels = []
+        seen = set()
+        for cid in fsub_list:
+            ref = _chat_ref(cid)
+            if ref is not None and str(ref).lower() not in seen:
+                channels.append(ref)
+                seen.add(str(ref).lower())
+        if not channels:
+            return {'ok': True, 'missing': []}
+        missing = []
+        for cid in channels:
+            ok_one = await _check_single_channel(cli, fallback, cid, uid)
+            if not ok_one:
+                title, link = await _resolve_chat_meta(cli, cid)
+                missing.append({'title': title, 'url': link or ''})
+        return {'ok': len(missing) == 0, 'missing': missing}
+    except Exception as exc:
+        return {'ok': False, 'missing': [], 'reason': str(exc)[:120]}
+
+
+@router.post('/api/miniapp/handoff')
+async def miniapp_create_handoff(request: Request):
+    import secrets
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    path = str((body or {}).get('path') or '/').strip()
+    if not path.startswith('/') or path.startswith('//'):
+        path = '/'
+    code = secrets.token_hex(4)
+    try:
+        await db.miniapp_handoffs.insert_one({
+            '_id': code,
+            'path': path[:512],
+            'created_at': datetime.utcnow(),
+        })
+    except Exception:
+        pass
+    return {'code': code}
+
+
+@router.get('/api/m3u/{short_code}')
+async def download_m3u_playlist(short_code: str, request: Request):
+    from fastapi.responses import Response
+    from urllib.parse import quote
+    file_data = await files_col.find_one({'short_code': short_code})
+    fname = (file_data or {}).get('filename') or f'{short_code}.mkv'
+    base = str(request.base_url).rstrip('/')
+    stream_url = f"{base}/stream/{short_code}/{quote(str(fname))}"
+    m3u = f"#EXTM3U\n#EXTINF:-1,{fname}\n{stream_url}\n"
+    safe_name = re.sub(r'[^A-Za-z0-9._-]+', '_', str(fname).rsplit('.', 1)[0]) or short_code
+    return Response(
+        content=m3u,
+        media_type='audio/x-mpegurl',
+        headers={'Content-Disposition': f'attachment; filename="{safe_name}.m3u"'},
+    )

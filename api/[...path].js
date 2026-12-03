@@ -385,6 +385,8 @@ async function getSettingsState(db, req = null) {
     auto_player_redirect: runtime.auto_player_redirect === true,
     access_mode: runtime.access_mode || 'all',
     filestore_bot_username: fsUser,
+    miniapp_force: runtime.miniapp_force === true,
+    miniapp_bot_username: String(runtime.miniapp_bot_username || '').trim().replace(/^@+/, ''),
     base_url: cloudflareUrl || validPublicUrl(map.base_url) || vercelUrl || '',
     backend_url: cloudflareUrl || validPublicUrl(map.backend_url) || '',
     ngrok_url: cloudflareUrl,
@@ -971,6 +973,7 @@ function renderBaseLayout({ title = 'HITLER YT', headExtra = '', content = '' })
   .audio-track-select:focus,.audio-track-select:hover{border-color:#60a5fa}
 </style>
   ${headExtra}
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
 <div id="bg-portrait-wrap" aria-hidden="true">
@@ -1159,6 +1162,143 @@ function renderBaseLayout({ title = 'HITLER YT', headExtra = '', content = '' })
 })();
 </script>
 
+<script>
+(function initTelegramMiniApp(){
+  try {
+    const tg = window.Telegram && window.Telegram.WebApp;
+    const inTelegram = !!(tg && tg.initData && String(tg.initData).length > 0);
+    if (inTelegram) {
+      tg.ready();
+      tg.expand();
+      try { tg.setHeaderColor('#07090e'); } catch (_) {}
+      try { tg.setBackgroundColor('#07090e'); } catch (_) {}
+      if (tg.BackButton) {
+        if (location.pathname !== '/' && location.pathname !== '') {
+          tg.BackButton.show();
+          tg.BackButton.onClick(() => {
+            if (history.length > 1) history.back();
+            else location.href = '/';
+          });
+        } else {
+          tg.BackButton.hide();
+        }
+      }
+      document.addEventListener('click', (e) => {
+        const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+        if (!a) return;
+        const href = a.getAttribute('href') || '';
+        if (/^https?:\/\/t\.me\//i.test(href) && typeof tg.openTelegramLink === 'function') {
+          e.preventDefault();
+          tg.openTelegramLink(href);
+        }
+      });
+
+      let gateEl = null;
+      function esc(s) {
+        return String(s || '').replace(/[<>&"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
+      }
+      function showFsubGate(missing, isLoading) {
+        if (!gateEl) {
+          gateEl = document.createElement('div');
+          gateEl.id = 'miniapp-fsub-gate';
+          gateEl.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#07090e;color:#f8fafc;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;font-family:system-ui,-apple-system,sans-serif';
+          document.body.appendChild(gateEl);
+        }
+        if (isLoading) {
+          gateEl.innerHTML = '<div style="font-size:18px;font-weight:800">Checking Channel Membership…</div><div style="font-size:13px;color:#9aa3b5">Please wait a moment</div>';
+          return;
+        }
+        const linksHtml = (missing || []).map(m => {
+          const t = esc(m.title || 'Join Channel');
+          const u = esc(m.url || '');
+          return u ? '<a href="' + u + '" class="ma-join-link" style="display:block;width:100%;max-width:320px;padding:12px 18px;border-radius:12px;background:rgba(59,130,246,.16);border:1px solid rgba(59,130,246,.45);color:#e0f2fe;font-weight:800;text-decoration:none">📢 Join ' + t + '</a>' : '';
+        }).join('');
+        gateEl.innerHTML =
+          '<div style="font-size:21px;font-weight:900">🔒 Join Required</div>' +
+          '<div style="font-size:13.5px;color:#9aa3b5;max-width:340px;line-height:1.5">You must join the required channel(s)/group(s) below to use this website.</div>' +
+          '<div style="display:flex;flex-direction:column;gap:10px;width:100%;align-items:center;margin-top:4px">' + linksHtml + '</div>' +
+          '<button type="button" id="maFsubRetryBtn" style="margin-top:6px;padding:12px 24px;border-radius:999px;border:0;background:linear-gradient(125deg,#3b82f6,#8b5cf6);color:#fff;font-weight:800;cursor:pointer">🔄 I Joined — Check Again</button>';
+        gateEl.querySelectorAll('.ma-join-link').forEach(a => {
+          a.onclick = (e) => {
+            e.preventDefault();
+            const href = a.getAttribute('href');
+            if (href && typeof tg.openTelegramLink === 'function') tg.openTelegramLink(href);
+            else if (href) window.open(href, '_blank');
+          };
+        });
+        const retryBtn = document.getElementById('maFsubRetryBtn');
+        if (retryBtn) retryBtn.onclick = () => verifyMiniAppFsub(false);
+      }
+
+      async function verifyMiniAppFsub(silentFirst) {
+        try {
+          if (!silentFirst) showFsubGate([], true);
+          const sr = await fetch('/api/site-settings', { cache: 'no-store' });
+          const st = sr.ok ? await sr.json() : null;
+          if (!st || !st.miniapp_fsub_enabled) {
+            if (gateEl) { gateEl.remove(); gateEl = null; }
+            return;
+          }
+          showFsubGate([], true);
+          const r = await fetch('/api/miniapp/check-fsub', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ initData: tg.initData }),
+          });
+          const data = r.ok ? await r.json() : null;
+          if (data && data.ok === true) {
+            if (gateEl) { gateEl.remove(); gateEl = null; }
+          } else {
+            showFsubGate((data && data.missing) || [], false);
+          }
+        } catch (_) {
+          showFsubGate([], false);
+        }
+      }
+
+      verifyMiniAppFsub(true);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && gateEl) verifyMiniAppFsub(false);
+      });
+      return;
+    }
+
+    if (location.pathname.startsWith('/panel') || location.pathname.startsWith('/admin') || new URLSearchParams(location.search).has('ext')) return;
+    fetch('/api/site-settings', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(async (s) => {
+        if (!s || !s.miniapp_force || !s.miniapp_bot_username) return;
+        const bot = String(s.miniapp_bot_username).replace(/^@+/, '').trim();
+        if (!bot) return;
+        const fullPath = (location.pathname || '/') + (location.search || '');
+        let payload = 'web';
+        if (fullPath && fullPath !== '/') {
+          try {
+            const b64 = btoa(unescape(encodeURIComponent(fullPath))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+            if (b64.length <= 60) {
+              payload = 'p_' + b64;
+            } else {
+              const hr = await fetch('/api/miniapp/handoff', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ path: fullPath }),
+              });
+              const hd = hr.ok ? await hr.json() : null;
+              if (hd && hd.code) payload = 'h_' + hd.code;
+            }
+          } catch (_) {}
+        }
+        const targetUrl = 'https://t.me/' + encodeURIComponent(bot) + '?start=' + encodeURIComponent(payload);
+        const overlay = document.createElement('div');
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#07090e;color:#f8fafc;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;font-family:system-ui,-apple-system,sans-serif';
+        overlay.innerHTML = '<div style="font-size:20px;font-weight:800">Opening in Telegram Mini App…</div><div style="font-size:13px;color:#9aa3b5;max-width:340px">This website is available inside Telegram. Tap below if you are not redirected automatically.</div><a href="' + targetUrl + '" style="padding:12px 22px;border-radius:999px;background:linear-gradient(125deg,#3b82f6,#8b5cf6);color:#fff;font-weight:800;text-decoration:none">Open in Telegram</a>';
+        document.body.appendChild(overlay);
+        window.location.replace(targetUrl);
+      })
+      .catch(() => {});
+  } catch (_) {}
+})();
+</script>
 </body>
 </html>`;
 }
@@ -3034,7 +3174,7 @@ function renderWatchHtml(file, settings, streamBaseUrl, extra = {}) {
   .audio-track-select{transition:border-color .15s}
   .audio-track-select:focus,.audio-track-select:hover{border-color:#60a5fa}
   .p4u-stage .p4u-center-play { display: none !important; }
-  .p4u-pop { z-index: 50 !important; }
+  .p4u-pop { z-index: 80 !important; max-height: 72%; overflow-y: auto; -webkit-overflow-scrolling: touch; }
   .ext-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   @media(min-width:961px){.watch-side{position:sticky;top:88px}}
   .p4u-speed-sel {
@@ -3098,8 +3238,8 @@ function renderWatchHtml(file, settings, streamBaseUrl, extra = {}) {
       <div class="watch-tools">
         ${downloadsEnabled ? `<a class="btn btn-accent" id="infoDlBtn" href="${escapeHtml(dlHref)}" download>⬇ Download</a>` : ''}
         ${fsUser ? `<a class="btn" id="tgBotBtn" href="https://t.me/${encodeURIComponent(fsUser)}?start=file_${encodeURIComponent(file.short_code)}" target="_blank" rel="noopener" style="background:linear-gradient(135deg,#0ea5e9,#2563eb);color:#fff;border:0">✈ Get in Telegram</a>` : (!downloadsEnabled ? `<a class="btn btn-accent" id="infoDlBtn" href="${escapeHtml(dlHref)}" target="_blank" rel="noopener">⬇ Download</a>` : '')}
-        <button type="button" class="btn" onclick="navigator.clipboard?.writeText(location.href).then(()=>showToast('Watch link copied!'))">Copy Watch Link</button>
-        <button type="button" class="btn" onclick="navigator.clipboard?.writeText(STREAM_URL).then(()=>showToast('Stream URL copied!'))">Copy Stream URL</button>
+        <button type="button" class="btn" onclick="copyTextSafe(location.href,'Watch link copied!')">Copy Watch Link</button>
+        <button type="button" class="btn" onclick="copyTextSafe(STREAM_URL,'Stream URL copied!')">Copy Stream URL</button>
       </div>
     </div>
   </div>
@@ -3233,7 +3373,7 @@ function loadStreamOnActive(url, resumeAt, toastMsg) {
 
 
 
-// Hide / Show Controls (both tap on empty video area AND explicit Hide/Show Controls buttons)
+// Hide / Show Controls (explicit Hide/Show buttons + tap to restore when hidden)
 (function setupTapToggle(){
   let visible = true;
   const belowHideBtn = document.getElementById('pcHideCtrlBtn');
@@ -3282,31 +3422,15 @@ function loadStreamOnActive(url, resumeAt, toastMsg) {
     return visible;
   };
 
-  belowHideBtn?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    setVisible(!visible);
-  });
-  topHideBtn?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    setVisible(!visible);
-  });
+  belowHideBtn?.addEventListener('click', (e) => { e.stopPropagation(); setVisible(!visible); });
+  topHideBtn?.addEventListener('click', (e) => { e.stopPropagation(); setVisible(!visible); });
 
   wrapper.addEventListener('pointerdown', () => { forceUnmuteActive(); }, { once: true, capture: true });
   wrapper.addEventListener('click', (e) => {
     if (!visible) {
       e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
       setVisible(true);
-      return;
     }
-    const path = (typeof e.composedPath === 'function') ? e.composedPath() : [e.target];
-    const hitControl = path.some(node => {
-      if (!node || node.nodeType !== 1 || !node.matches) return false;
-      return node.matches('button, a, input, select, [role="button"], [role="menuitem"], [role="option"], [role="slider"], [role="menu"], [role="listbox"], [part*="control"], [part*="bar"], [part*="progress"], [part*="menu"], [part*="slider"], .p4u-pop, .p4u-top, .p4u-bottom');
-    });
-    if (hitControl) return;
-    const rect = wrapper.getBoundingClientRect();
-    if (e.clientY && rect.height > 140 && (e.clientY > rect.bottom - 88 || e.clientY < rect.top + 64)) return;
-    setVisible(false);
   }, true);
 })();
 
@@ -3422,6 +3546,8 @@ function toggleSwitchPop(e) {
   renderSwitchMenu();
   swPop?.classList.toggle('open');
 }
+swPop?.addEventListener('click', (e) => e.stopPropagation());
+lpPop?.addEventListener('click', (e) => e.stopPropagation());
 swBtn?.addEventListener('click', toggleSwitchPop);
 topSwBtn?.addEventListener('click', toggleSwitchPop);
 renderSwitchMenu();
@@ -3431,66 +3557,136 @@ function androidIntent(url, pkg, mime) {
   return \`intent://\${u.host}\${u.pathname}\${u.search}#Intent;scheme=\${u.protocol.replace(':','')};action=android.intent.action.VIEW;type=\${mime||'video/*'};package=\${pkg};S.title=\${encodeURIComponent(FILE_NAME || 'Video')};S.browser_fallback_url=\${encodeURIComponent(url)};end\`;
 }
 
+function copyTextSafe(text, msg) {
+  const val = String(text || '');
+  if (!val) return;
+  const fallback = () => {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = val;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, val.length);
+      document.execCommand('copy');
+      ta.remove();
+      showToast(msg || 'Copied!');
+    } catch (_) {
+      showToast('Copy failed — long press URL to copy');
+    }
+  };
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    navigator.clipboard.writeText(val).then(() => showToast(msg || 'Copied!')).catch(fallback);
+  } else {
+    fallback();
+  }
+}
+
 (function initExternalPlayers(){
   const ua = navigator.userAgent || '';
   const isAndroid = /Android/i.test(ua);
   const isIOS = /iPhone|iPad|iPod/i.test(ua);
   const encodedUrl = encodeURIComponent(EXTERNAL_STREAM_URL);
+  const tg = window.Telegram && window.Telegram.WebApp;
+  const inTgMiniApp = !!(tg && tg.initData && String(tg.initData).length > 0);
   const players = [];
 
   if (isAndroid) {
     players.push(
-      ['VLC', androidIntent(EXTERNAL_STREAM_URL, 'org.videolan.vlc', INTENT_MIME)],
-      ['MX Player', androidIntent(EXTERNAL_STREAM_URL, 'com.mxtech.videoplayer.ad', INTENT_MIME)],
-      ['MX Player Pro', androidIntent(EXTERNAL_STREAM_URL, 'com.mxtech.videoplayer.pro', INTENT_MIME)],
-      ['PLAYit', androidIntent(EXTERNAL_STREAM_URL, 'com.playit.videoplayer', INTENT_MIME)],
-      ['nPlayer', androidIntent(EXTERNAL_STREAM_URL, 'com.newin.nplayer.pro', INTENT_MIME)]
+      ['vlc', 'VLC', androidIntent(EXTERNAL_STREAM_URL, 'org.videolan.vlc', INTENT_MIME)],
+      ['mx', 'MX Player', androidIntent(EXTERNAL_STREAM_URL, 'com.mxtech.videoplayer.ad', INTENT_MIME)],
+      ['mxpro', 'MX Player Pro', androidIntent(EXTERNAL_STREAM_URL, 'com.mxtech.videoplayer.pro', INTENT_MIME)],
+      ['playit', 'PLAYit', androidIntent(EXTERNAL_STREAM_URL, 'com.playit.videoplayer', INTENT_MIME)],
+      ['nplayer', 'nPlayer', androidIntent(EXTERNAL_STREAM_URL, 'com.newin.nplayer.pro', INTENT_MIME)],
+      ['mpv', 'MPV', androidIntent(EXTERNAL_STREAM_URL, 'is.xyz.mpv', INTENT_MIME)]
     );
   } else if (isIOS) {
     players.push(
-      ['VLC (iOS)', 'vlc-x-callback://x-callback-url/stream?url=' + encodedUrl],
-      ['nPlayer', 'nplayer-' + EXTERNAL_STREAM_URL],
-      ['Infuse', 'infuse://x-callback-url/play?url=' + encodedUrl]
+      ['vlc', 'VLC (iOS)', 'vlc-x-callback://x-callback-url/stream?url=' + encodedUrl],
+      ['outplayer', 'Outplayer', 'outplayer://' + EXTERNAL_STREAM_URL],
+      ['nplayer', 'nPlayer', 'nplayer-' + EXTERNAL_STREAM_URL],
+      ['infuse', 'Infuse', 'infuse://x-callback-url/play?url=' + encodedUrl]
     );
   } else {
     players.push(
-      ['VLC Desktop', 'vlc://' + EXTERNAL_STREAM_URL],
-      ['MPV Player', 'mpv://' + EXTERNAL_STREAM_URL],
-      ['PotPlayer', 'potplayer://' + EXTERNAL_STREAM_URL],
-      ['IINA (Mac)', 'iina://weblink?url=' + encodedUrl]
+      ['vlc', 'VLC Desktop', 'vlc://' + EXTERNAL_STREAM_URL],
+      ['mpv', 'MPV Player', 'mpv://' + EXTERNAL_STREAM_URL],
+      ['potplayer', 'PotPlayer', 'potplayer://' + EXTERNAL_STREAM_URL],
+      ['iina', 'IINA (Mac)', 'iina://weblink?url=' + encodedUrl]
     );
   }
 
   function addExtItem(label, href, onClick) {
     const a = document.createElement('a');
-    a.href = href || '#';
-    a.textContent = label;
+    a.href = href || '#'; a.textContent = label;
     if (onClick) a.onclick = (e) => { e.preventDefault(); onClick(); };
     lpList?.appendChild(a);
 
     const b = document.createElement('a');
-    b.className = 'ext-btn';
-    b.href = href || '#';
-    b.textContent = label;
+    b.className = 'ext-btn'; b.href = href || '#'; b.textContent = label;
     if (onClick) b.onclick = (e) => { e.preventDefault(); onClick(); };
     document.getElementById('sideExtGrid')?.appendChild(b);
   }
 
-  players.forEach(([label, href]) => addExtItem(label, href));
-  addExtItem('Download .M3U', '#m3u', () => {
-    const m3u = \`#EXTM3U\\n#EXTINF:-1,\${FILE_NAME || 'Stream'}\\n\${EXTERNAL_STREAM_URL}\\n\`;
+  players.forEach(([id, label, href]) => {
+    if (inTgMiniApp && typeof tg.openLink === 'function') {
+      const extLaunchUrl = PLAY_ORIGIN + '/watch/' + encodeURIComponent(SHORT_CODE)
+        + '?ext=' + encodeURIComponent(id)
+        + (TITLE_SLUG ? '&title=' + encodeURIComponent(TITLE_SLUG) : '')
+        + '&g=' + encodeURIComponent(String(GROUP_INDEX))
+        + '&b=' + encodeURIComponent(String(BUTTON_INDEX));
+      addExtItem(label, extLaunchUrl, () => {
+        lpPop?.classList.remove('open');
+        tg.openLink(extLaunchUrl, { try_instant_view: false });
+      });
+    } else {
+      addExtItem(label, href);
+    }
+  });
+
+  addExtItem('Download .M3U', PLAY_ORIGIN + '/api/m3u/' + encodeURIComponent(SHORT_CODE), () => {
+    lpPop?.classList.remove('open');
+    if (inTgMiniApp && typeof tg.openLink === 'function') {
+      tg.openLink(PLAY_ORIGIN + '/api/m3u/' + encodeURIComponent(SHORT_CODE), { try_instant_view: false });
+      showToast('Opening .M3U download in browser…');
+      return;
+    }
+    const m3u = '#EXTM3U\n#EXTINF:-1,' + (FILE_NAME || 'Stream') + '\n' + EXTERNAL_STREAM_URL + '\n';
     const blob = new Blob([m3u], { type: 'audio/x-mpegurl' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url;
-    a.download = (FILE_NAME || 'stream').replace(/\\.[^/.]+$/, '') + '.m3u';
+    a.href = url; a.download = (FILE_NAME || 'stream').replace(/\.[^/.]+$/, '') + '.m3u';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
     showToast('M3U playlist downloaded — open with VLC/MPV');
   });
   addExtItem('Copy Stream URL', '#copy', () => {
-    navigator.clipboard?.writeText(EXTERNAL_STREAM_URL).then(() => showToast('External Stream URL copied!'));
+    lpPop?.classList.remove('open');
+    copyTextSafe(EXTERNAL_STREAM_URL, 'External Stream URL copied!');
   });
+
+  // If opened in system browser via ?ext=<playerId>, auto-launch & show direct tap button
+  try {
+    const extId = new URLSearchParams(window.location.search).get('ext');
+    if (extId) {
+      const match = players.find(p => p[0] === extId);
+      if (match) {
+        const [, pLabel, pHref] = match;
+        const bar = document.createElement('div');
+        bar.style.cssText = 'margin:12px 0;padding:14px 16px;border-radius:14px;background:linear-gradient(135deg,rgba(59,130,246,.22),rgba(139,92,246,.2));border:1px solid rgba(59,130,246,.45);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap';
+        const txt = document.createElement('div');
+        txt.innerHTML = '<strong>Opening in ' + pLabel + '…</strong><div style="font-size:12px;color:#cbd5e1">Tap the button if your player did not open automatically.</div>';
+        const btn = document.createElement('a');
+        btn.href = pHref;
+        btn.className = 'btn btn-accent';
+        btn.textContent = '🚀 Launch ' + pLabel;
+        bar.append(txt, btn);
+        wrapper?.parentNode?.insertBefore(bar, wrapper);
+        setTimeout(() => { try { window.location.href = pHref; } catch (_) {} }, 250);
+      }
+    }
+  } catch (_) {}
 })();
 
 lpBtn?.addEventListener('click', (e) => {
@@ -3501,10 +3697,24 @@ lpBtn?.addEventListener('click', (e) => {
 
 document.getElementById('pcDownloadBtn')?.addEventListener('click', (e) => {
   e.stopPropagation();
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if (tg && tg.initData && typeof tg.openLink === 'function') {
+    tg.openLink(DL_URL, { try_instant_view: false });
+    showToast(DOWNLOADS_ENABLED ? 'Opening download in browser…' : 'Opening Telegram bot…');
+    return;
+  }
   const a = document.createElement('a'); a.href = DL_URL;
   if (DOWNLOADS_ENABLED) a.setAttribute('download', ''); else a.target = '_blank';
   a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove();
   showToast(DOWNLOADS_ENABLED ? 'Download started' : 'Opening Telegram bot…');
+});
+document.getElementById('infoDlBtn')?.addEventListener('click', (e) => {
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if (tg && tg.initData && typeof tg.openLink === 'function') {
+    e.preventDefault();
+    tg.openLink(DL_URL, { try_instant_view: false });
+    showToast('Opening download in browser…');
+  }
 });
 
 document.getElementById('pcFitBtn')?.addEventListener('click', (e) => {
@@ -3536,13 +3746,18 @@ document.getElementById('pcRetryBtn')?.addEventListener('click', (e) => {
 
 document.getElementById('pcShareBtn')?.addEventListener('click', (e) => {
   e.stopPropagation();
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if (tg && tg.initData && typeof tg.openTelegramLink === 'function') {
+    tg.openTelegramLink('https://t.me/share/url?url=' + encodeURIComponent(location.href) + '&text=' + encodeURIComponent(document.title || 'Watch'));
+    return;
+  }
   if (navigator.share) {
     navigator.share({ title: document.title, url: location.href }).catch((err) => {
       if (err && err.name === 'AbortError') return;
-      navigator.clipboard?.writeText(location.href).then(() => showToast('Link copied!'));
+      copyTextSafe(location.href, 'Link copied!');
     });
-  } else if (navigator.clipboard) {
-    navigator.clipboard.writeText(location.href).then(() => showToast('Link copied!'));
+  } else {
+    copyTextSafe(location.href, 'Link copied!');
   }
 });
 
@@ -3564,14 +3779,31 @@ function syncFullscreenUI() {
 function enterPseudoFullscreen() {
   wrapper.classList.add('is-pseudo-fs');
   document.body.classList.add('p4u-fs-lock');
+  try {
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (tg && tg.initData) {
+      if (typeof tg.requestFullscreen === 'function') tg.requestFullscreen();
+      else if (typeof tg.expand === 'function') tg.expand();
+    }
+  } catch (_) {}
   syncFullscreenUI();
 }
 function exitPseudoFullscreen() {
   wrapper.classList.remove('is-pseudo-fs');
   document.body.classList.remove('p4u-fs-lock');
+  try {
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (tg && tg.initData && typeof tg.exitFullscreen === 'function') tg.exitFullscreen();
+  } catch (_) {}
   syncFullscreenUI();
 }
 function toggleFullscreen() {
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if (tg && tg.initData) {
+    if (wrapper.classList.contains('is-pseudo-fs')) exitPseudoFullscreen();
+    else enterPseudoFullscreen();
+    return;
+  }
   const nativeActive = document.fullscreenElement || document.webkitFullscreenElement;
   if (nativeActive) {
     const exitFn = document.exitFullscreen || document.webkitExitFullscreen;

@@ -216,7 +216,7 @@
     }
   }
   .p4u-stage .p4u-center-play{display:none!important}
-  .p4u-pop{z-index:50!important}
+  .p4u-pop{z-index:80!important;max-height:72%;overflow-y:auto;-webkit-overflow-scrolling:touch}
   .ext-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
   @media(min-width:961px){.watch-side{position:sticky;top:88px}}
   .ext-btn{display:inline-flex;align-items:center;justify-content:center;text-align:center;padding:9px 10px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid var(--line);font-size:12px;font-weight:700;transition:all .16s ease}
@@ -538,7 +538,7 @@ function bindPlayerEvents(el) {
   }, { once: true });
 }
 
-// Hide / Show Controls
+// Hide / Show Controls (explicit Hide/Show buttons + tap to restore when hidden)
 (function setupTapToggle(){
   let visible = true;
   const belowHideBtn = document.getElementById('pcHideCtrlBtn');
@@ -595,17 +595,7 @@ function bindPlayerEvents(el) {
     if (!visible) {
       e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
       setVisible(true);
-      return;
     }
-    const path = (typeof e.composedPath === 'function') ? e.composedPath() : [e.target];
-    const hitControl = path.some(node => {
-      if (!node || node.nodeType !== 1 || !node.matches) return false;
-      return node.matches('button, a, input, select, [role="button"], [role="menuitem"], [role="option"], [role="slider"], [role="menu"], [role="listbox"], [part*="control"], [part*="bar"], [part*="progress"], [part*="menu"], [part*="slider"], .p4u-pop, .p4u-top');
-    });
-    if (hitControl) return;
-    const rect = wrapper.getBoundingClientRect();
-    if (e.clientY && rect.height > 140 && (e.clientY > rect.bottom - 88 || e.clientY < rect.top + 64)) return;
-    setVisible(false);
   }, true);
 })();
 
@@ -634,12 +624,21 @@ function syncPlayUI() {
 
 // Below-bar Skip & Speed controls
 document.getElementById('pcSeekBackBtn')?.addEventListener('click', () => {
-  const el = getMediaEl();
-  if (el) try { el.currentTime = Math.max(0, (Number(el.currentTime) || 0) - 10); } catch (_) {}
+  const el = activeEl(); const m = getMediaEl();
+  const cur = Number((el && el.currentTime) || (m && m.currentTime) || 0);
+  const next = Math.max(0, cur - 10);
+  try { if (el) el.currentTime = next; } catch (_) {}
+  try { if (m && m !== el) m.currentTime = next; } catch (_) {}
+  showToast('-10s');
 });
 document.getElementById('pcSeekFwdBtn')?.addEventListener('click', () => {
-  const el = getMediaEl();
-  if (el) try { el.currentTime = Math.min(Number(el.duration) || 1e9, (Number(el.currentTime) || 0) + 10); } catch (_) {}
+  const el = activeEl(); const m = getMediaEl();
+  const cur = Number((el && el.currentTime) || (m && m.currentTime) || 0);
+  const dur = Number((el && el.duration) || (m && m.duration) || 1e9);
+  const next = Math.min(dur, cur + 10);
+  try { if (el) el.currentTime = next; } catch (_) {}
+  try { if (m && m !== el) m.currentTime = next; } catch (_) {}
+  showToast('+10s');
 });
 document.getElementById('pcSpeedSelect')?.addEventListener('change', (e) => {
   setPlaybackSpeed(e.target.value);
@@ -647,10 +646,10 @@ document.getElementById('pcSpeedSelect')?.addEventListener('change', (e) => {
 });
 
 document.getElementById('copyWatchLinkBtn')?.addEventListener('click', () => {
-  navigator.clipboard?.writeText(location.href).then(() => showToast('Watch link copied!'));
+  copyTextSafe(location.href, 'Watch link copied!');
 });
 document.getElementById('copyStreamUrlBtn')?.addEventListener('click', () => {
-  navigator.clipboard?.writeText(STREAM_URL).then(() => showToast('Stream URL copied!'));
+  copyTextSafe(STREAM_URL, 'Stream URL copied!');
 });
 
 // Keyboard shortcuts
@@ -733,6 +732,8 @@ function toggleSwitchPop(e) {
   renderSwitchMenu();
   swPop?.classList.toggle('open');
 }
+swPop?.addEventListener('click', (e) => e.stopPropagation());
+lpPop?.addEventListener('click', (e) => e.stopPropagation());
 swBtn?.addEventListener('click', toggleSwitchPop);
 topSwBtn?.addEventListener('click', toggleSwitchPop);
 renderSwitchMenu();
@@ -744,33 +745,63 @@ function androidIntent(url, pkg, mime) {
   } catch (_) { return url; }
 }
 
+function copyTextSafe(text, msg) {
+  const val = String(text || '');
+  if (!val) return;
+  const fallback = () => {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = val;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, val.length);
+      document.execCommand('copy');
+      ta.remove();
+      showToast(msg || 'Copied!');
+    } catch (_) {
+      showToast('Copy failed — long press URL to copy');
+    }
+  };
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    navigator.clipboard.writeText(val).then(() => showToast(msg || 'Copied!')).catch(fallback);
+  } else {
+    fallback();
+  }
+}
+
 (function initExternalPlayers(){
   const ua = navigator.userAgent || '';
   const isAndroid = /Android/i.test(ua);
   const isIOS = /iPhone|iPad|iPod/i.test(ua);
   const encodedUrl = encodeURIComponent(EXTERNAL_STREAM_URL);
+  const tg = window.Telegram && window.Telegram.WebApp;
+  const inTgMiniApp = !!(tg && tg.initData && String(tg.initData).length > 0);
   const players = [];
 
   if (isAndroid) {
     players.push(
-      ['VLC', androidIntent(EXTERNAL_STREAM_URL, 'org.videolan.vlc', INTENT_MIME)],
-      ['MX Player', androidIntent(EXTERNAL_STREAM_URL, 'com.mxtech.videoplayer.ad', INTENT_MIME)],
-      ['MX Player Pro', androidIntent(EXTERNAL_STREAM_URL, 'com.mxtech.videoplayer.pro', INTENT_MIME)],
-      ['PLAYit', androidIntent(EXTERNAL_STREAM_URL, 'com.playit.videoplayer', INTENT_MIME)],
-      ['nPlayer', androidIntent(EXTERNAL_STREAM_URL, 'com.newin.nplayer.pro', INTENT_MIME)]
+      ['vlc', 'VLC', androidIntent(EXTERNAL_STREAM_URL, 'org.videolan.vlc', INTENT_MIME)],
+      ['mx', 'MX Player', androidIntent(EXTERNAL_STREAM_URL, 'com.mxtech.videoplayer.ad', INTENT_MIME)],
+      ['mxpro', 'MX Player Pro', androidIntent(EXTERNAL_STREAM_URL, 'com.mxtech.videoplayer.pro', INTENT_MIME)],
+      ['playit', 'PLAYit', androidIntent(EXTERNAL_STREAM_URL, 'com.playit.videoplayer', INTENT_MIME)],
+      ['nplayer', 'nPlayer', androidIntent(EXTERNAL_STREAM_URL, 'com.newin.nplayer.pro', INTENT_MIME)],
+      ['mpv', 'MPV', androidIntent(EXTERNAL_STREAM_URL, 'is.xyz.mpv', INTENT_MIME)]
     );
   } else if (isIOS) {
     players.push(
-      ['VLC (iOS)', 'vlc-x-callback://x-callback-url/stream?url=' + encodedUrl],
-      ['nPlayer', 'nplayer-' + EXTERNAL_STREAM_URL],
-      ['Infuse', 'infuse://x-callback-url/play?url=' + encodedUrl]
+      ['vlc', 'VLC (iOS)', 'vlc-x-callback://x-callback-url/stream?url=' + encodedUrl],
+      ['outplayer', 'Outplayer', 'outplayer://' + EXTERNAL_STREAM_URL],
+      ['nplayer', 'nPlayer', 'nplayer-' + EXTERNAL_STREAM_URL],
+      ['infuse', 'Infuse', 'infuse://x-callback-url/play?url=' + encodedUrl]
     );
   } else {
     players.push(
-      ['VLC Desktop', 'vlc://' + EXTERNAL_STREAM_URL],
-      ['MPV Player', 'mpv://' + EXTERNAL_STREAM_URL],
-      ['PotPlayer', 'potplayer://' + EXTERNAL_STREAM_URL],
-      ['IINA (Mac)', 'iina://weblink?url=' + encodedUrl]
+      ['vlc', 'VLC Desktop', 'vlc://' + EXTERNAL_STREAM_URL],
+      ['mpv', 'MPV Player', 'mpv://' + EXTERNAL_STREAM_URL],
+      ['potplayer', 'PotPlayer', 'potplayer://' + EXTERNAL_STREAM_URL],
+      ['iina', 'IINA (Mac)', 'iina://weblink?url=' + encodedUrl]
     );
   }
 
@@ -786,9 +817,30 @@ function androidIntent(url, pkg, mime) {
     document.getElementById('sideExtGrid')?.appendChild(b);
   }
 
-  players.forEach(([label, href]) => addExtItem(label, href));
-  addExtItem('Download .M3U', '#m3u', () => {
-    const m3u = `#EXTM3U\n#EXTINF:-1,${FILE_NAME || 'Stream'}\n${EXTERNAL_STREAM_URL}\n`;
+  players.forEach(([id, label, href]) => {
+    if (inTgMiniApp && typeof tg.openLink === 'function') {
+      const extLaunchUrl = PLAY_ORIGIN + '/watch/' + encodeURIComponent(SHORT_CODE)
+        + '?ext=' + encodeURIComponent(id)
+        + (TITLE_SLUG ? '&title=' + encodeURIComponent(TITLE_SLUG) : '')
+        + '&g=' + encodeURIComponent(String(GROUP_INDEX))
+        + '&b=' + encodeURIComponent(String(BUTTON_INDEX));
+      addExtItem(label, extLaunchUrl, () => {
+        lpPop?.classList.remove('open');
+        tg.openLink(extLaunchUrl, { try_instant_view: false });
+      });
+    } else {
+      addExtItem(label, href);
+    }
+  });
+
+  addExtItem('Download .M3U', PLAY_ORIGIN + '/api/m3u/' + encodeURIComponent(SHORT_CODE), () => {
+    lpPop?.classList.remove('open');
+    if (inTgMiniApp && typeof tg.openLink === 'function') {
+      tg.openLink(PLAY_ORIGIN + '/api/m3u/' + encodeURIComponent(SHORT_CODE), { try_instant_view: false });
+      showToast('Opening .M3U download in browser…');
+      return;
+    }
+    const m3u = '#EXTM3U\n#EXTINF:-1,' + (FILE_NAME || 'Stream') + '\n' + EXTERNAL_STREAM_URL + '\n';
     const blob = new Blob([m3u], { type: 'audio/x-mpegurl' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -798,8 +850,31 @@ function androidIntent(url, pkg, mime) {
     showToast('M3U playlist downloaded — open with VLC/MPV');
   });
   addExtItem('Copy Stream URL', '#copy', () => {
-    navigator.clipboard?.writeText(EXTERNAL_STREAM_URL).then(() => showToast('External Stream URL copied!'));
+    lpPop?.classList.remove('open');
+    copyTextSafe(EXTERNAL_STREAM_URL, 'External Stream URL copied!');
   });
+
+  // If opened in system browser via ?ext=<playerId>, auto-launch & show direct tap button
+  try {
+    const extId = new URLSearchParams(window.location.search).get('ext');
+    if (extId) {
+      const match = players.find(p => p[0] === extId);
+      if (match) {
+        const [, pLabel, pHref] = match;
+        const bar = document.createElement('div');
+        bar.style.cssText = 'margin:12px 0;padding:14px 16px;border-radius:14px;background:linear-gradient(135deg,rgba(59,130,246,.22),rgba(139,92,246,.2));border:1px solid rgba(59,130,246,.45);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap';
+        const txt = document.createElement('div');
+        txt.innerHTML = '<strong>Opening in ' + pLabel + '…</strong><div style="font-size:12px;color:#cbd5e1">Tap the button if your player did not open automatically.</div>';
+        const btn = document.createElement('a');
+        btn.href = pHref;
+        btn.className = 'btn btn-accent';
+        btn.textContent = '🚀 Launch ' + pLabel;
+        bar.append(txt, btn);
+        wrapper?.parentNode?.insertBefore(bar, wrapper);
+        setTimeout(() => { try { window.location.href = pHref; } catch (_) {} }, 250);
+      }
+    }
+  } catch (_) {}
 })();
 
 lpBtn?.addEventListener('click', (e) => {
@@ -808,10 +883,24 @@ lpBtn?.addEventListener('click', (e) => {
 
 document.getElementById('pcDownloadBtn')?.addEventListener('click', (e) => {
   e.stopPropagation();
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if (tg && tg.initData && typeof tg.openLink === 'function') {
+    tg.openLink(DL_URL, { try_instant_view: false });
+    showToast(DOWNLOADS_ENABLED ? 'Opening download in browser…' : 'Opening Telegram bot…');
+    return;
+  }
   const a = document.createElement('a'); a.href = DL_URL;
   if (DOWNLOADS_ENABLED) a.setAttribute('download', ''); else a.target = '_blank';
   a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove();
   showToast(DOWNLOADS_ENABLED ? 'Download started' : 'Opening Telegram bot…');
+});
+document.getElementById('infoDlBtn')?.addEventListener('click', (e) => {
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if (tg && tg.initData && typeof tg.openLink === 'function') {
+    e.preventDefault();
+    tg.openLink(DL_URL, { try_instant_view: false });
+    showToast('Opening download in browser…');
+  }
 });
 
 document.getElementById('pcFitBtn')?.addEventListener('click', (e) => {
@@ -841,13 +930,18 @@ document.getElementById('pcRetryBtn')?.addEventListener('click', (e) => {
 
 document.getElementById('pcShareBtn')?.addEventListener('click', (e) => {
   e.stopPropagation();
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if (tg && tg.initData && typeof tg.openTelegramLink === 'function') {
+    tg.openTelegramLink('https://t.me/share/url?url=' + encodeURIComponent(location.href) + '&text=' + encodeURIComponent(document.title || 'Watch'));
+    return;
+  }
   if (navigator.share) {
     navigator.share({ title: document.title, url: location.href }).catch((err) => {
       if (err && err.name === 'AbortError') return;
-      navigator.clipboard?.writeText(location.href).then(() => showToast('Link copied!'));
+      copyTextSafe(location.href, 'Link copied!');
     });
-  } else if (navigator.clipboard) {
-    navigator.clipboard.writeText(location.href).then(() => showToast('Link copied!'));
+  } else {
+    copyTextSafe(location.href, 'Link copied!');
   }
 });
 
@@ -865,9 +959,34 @@ function syncFullscreenUI() {
   if (topFsIcon) topFsIcon.innerHTML = path;
   if (topFsBtn) topFsBtn.title = isFull ? 'Exit Fullscreen' : 'Fullscreen';
 }
-function enterPseudoFullscreen() { wrapper.classList.add('is-pseudo-fs'); document.body.classList.add('p4u-fs-lock'); syncFullscreenUI(); }
-function exitPseudoFullscreen() { wrapper.classList.remove('is-pseudo-fs'); document.body.classList.remove('p4u-fs-lock'); syncFullscreenUI(); }
+function enterPseudoFullscreen() {
+  wrapper.classList.add('is-pseudo-fs');
+  document.body.classList.add('p4u-fs-lock');
+  try {
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (tg && tg.initData) {
+      if (typeof tg.requestFullscreen === 'function') tg.requestFullscreen();
+      else if (typeof tg.expand === 'function') tg.expand();
+    }
+  } catch (_) {}
+  syncFullscreenUI();
+}
+function exitPseudoFullscreen() {
+  wrapper.classList.remove('is-pseudo-fs');
+  document.body.classList.remove('p4u-fs-lock');
+  try {
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (tg && tg.initData && typeof tg.exitFullscreen === 'function') tg.exitFullscreen();
+  } catch (_) {}
+  syncFullscreenUI();
+}
 function toggleFullscreen() {
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if (tg && tg.initData) {
+    if (wrapper.classList.contains('is-pseudo-fs')) exitPseudoFullscreen();
+    else enterPseudoFullscreen();
+    return;
+  }
   const nativeActive = document.fullscreenElement || document.webkitFullscreenElement;
   if (nativeActive) {
     const exitFn = document.exitFullscreen || document.webkitExitFullscreen;

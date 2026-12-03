@@ -246,3 +246,45 @@ async def fsub_restriction_text(client, user_id: int) -> str:
     if not body:
         return "🔒 **Access Restricted**\n\n> Join the required channel(s), then tap **Try Again**."
     return body
+
+
+async def check_custom_fsub_status(client, user_id: int, raw_channels: list, callback_data: str = "miniapp:fsub:check") -> tuple[bool, list[list[InlineKeyboardButton]], str]:
+    """Check membership against a custom list of channel/group refs (for /miniapp FSub)."""
+    channels: list[int | str] = []
+    seen = set()
+    for cid in raw_channels or []:
+        ref = _chat_ref(cid)
+        if ref is not None and str(ref).lower() not in seen:
+            channels.append(ref)
+            seen.add(str(ref).lower())
+    if not channels:
+        return True, [], ""
+
+    fallback = _get_fallback_client(client)
+    results = await asyncio.gather(
+        *(_check_single_channel(client, fallback, cid, user_id) for cid in channels),
+        return_exceptions=True,
+    )
+    missing = [cid for cid, ok in zip(channels, results) if ok is not True]
+    if not missing:
+        return True, [], ""
+
+    metas = await asyncio.gather(
+        *(_resolve_chat_meta(client, cid) for cid in missing),
+        return_exceptions=True,
+    )
+    rows: list[list[InlineKeyboardButton]] = []
+    for cid, meta in zip(missing, metas):
+        if isinstance(meta, Exception):
+            title, link = f"Channel {cid}", settings.UPDATE_CHANNEL_URL or None
+        else:
+            title, link = meta
+        if link:
+            rows.append([InlineKeyboardButton(f"📢 Join {title}", url=link)])
+    rows.append([InlineKeyboardButton("🔄 Try Again / I Joined", callback_data=callback_data)])
+    body = (
+        "🔒 <b>Join Required to Open Website</b>\n\n"
+        f"Please join the {len(missing)} required channel/group(s) below first, "
+        "then tap <b>🔄 Try Again / I Joined</b> to unlock the Website Mini App."
+    )
+    return False, rows, body

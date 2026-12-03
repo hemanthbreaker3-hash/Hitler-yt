@@ -657,6 +657,225 @@ async def handle_genlink_command(client, message: Message, fallback_username: st
     await message.reply("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=kb, disable_web_page_preview=True)
 
 
+
+_miniapp_client = None
+_miniapp_client_token: str | None = None
+_miniapp_start_lock = asyncio.Lock()
+_awaiting_miniapp: dict[int, str] = {}
+
+
+async def _get_miniapp_website_url() -> str:
+    runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
+    candidates = []
+    if runtime.get("admin_base_url"):
+        candidates.append(str(runtime["admin_base_url"]))
+    for u in (runtime.get("website_urls") or []):
+        if u:
+            candidates.append(str(u))
+    if runtime.get("cloudflare_url"):
+        candidates.append(str(runtime["cloudflare_url"]))
+    if getattr(settings, "BASE_URL", None):
+        candidates.append(str(settings.BASE_URL))
+    for c in candidates:
+        c = c.strip().rstrip("/")
+        if c.startswith("https://"):
+            return c
+    for c in candidates:
+        c = c.strip().rstrip("/")
+        if c.startswith("http://"):
+            return c
+    return ""
+
+
+async def _set_miniapp_menu_button(token: str, site_url: str) -> None:
+    if not token or not site_url or not site_url.startswith("https://"):
+        return
+    try:
+        import httpx
+        async with httpx.AsyncClient(timeout=8.0) as hc:
+            await hc.post(
+                f"https://api.telegram.org/bot{token}/setChatMenuButton",
+                json={
+                    "menu_button": {
+                        "type": "web_app",
+                        "text": "Open Website",
+                        "web_app": {"url": site_url},
+                    }
+                },
+            )
+    except Exception as e:
+        logger.debug("setChatMenuButton failed: %s", e)
+
+
+async def stop_miniapp_client() -> None:
+    global _miniapp_client, _miniapp_client_token
+    if _miniapp_client is not None:
+        try:
+            await _miniapp_client.stop()
+        except Exception:
+            pass
+        _miniapp_client = None
+        _miniapp_client_token = None
+
+
+async def start_miniapp_client(token: str, username: str | None = None) -> dict:
+    """Start a dedicated bot that strictly serves the Website as a Telegram Mini App with FSub."""
+    global _miniapp_client, _miniapp_client_token
+    async with _miniapp_start_lock:
+        clean = (token or "").strip()
+        if not clean or ":" not in clean:
+            raise ValueError("Invalid bot token")
+        if clean == (settings.BOT_TOKEN or "").strip():
+            raise ValueError("Please use a dedicated bot token from @BotFather (different from the main bot).")
+
+        if _miniapp_client is not None and _miniapp_client_token == clean:
+            me = None
+            try:
+                me = await _miniapp_client.get_me()
+            except Exception:
+                pass
+            return {
+                "username": getattr(me, "username", None) or username or "",
+                "already_running": True,
+            }
+
+        await stop_miniapp_client()
+
+        client = Client(
+            name=f"miniapp_{clean.split(':', 1)[0]}",
+            api_id=settings.API_ID,
+            api_hash=settings.API_HASH,
+            bot_token=clean,
+            in_memory=True,
+            workers=8,
+            max_concurrent_transmissions=8,
+        )
+
+        from cbgram.types import WebAppInfo
+
+        async def _resolve_miniapp_target_path(payload: str) -> str:
+            p = (payload or "").strip()
+            if not p or p == "web":
+                return ""
+            if p.startswith("p_"):
+                try:
+                    import base64
+                    b = p[2:]
+                    b += "=" * ((4 - len(b) % 4) % 4)
+                    decoded = base64.urlsafe_b64decode(b.encode("ascii")).decode("utf-8", errors="ignore")
+                    if decoded.startswith("/") and not decoded.startswith("//"):
+                        return decoded
+                except Exception:
+                    return ""
+            if p.startswith("h_"):
+                code = p[2:].strip()
+                if code:
+                    try:
+                        doc = await db.miniapp_handoffs.find_one({"_id": code})
+                        dp = str((doc or {}).get("path") or "")
+                        if dp.startswith("/") and not dp.startswith("//"):
+                            return dp
+                    except Exception:
+                        pass
+            return ""
+
+        async def _send_miniapp_access(target_client, user_id: int, reply_target, is_edit: bool = False, payload: str = ""):
+            runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
+            fsub_list = runtime.get("miniapp_fsub") or runtime.get("runtime_fsub") or []
+            cb_data = f"miniapp:fsub:check:{payload}" if payload else "miniapp:fsub:check"
+            if fsub_list:
+                from app.utils.fsub import check_custom_fsub_status
+                ok, invite_rows, body = await check_custom_fsub_status(
+                    target_client, user_id, fsub_list, callback_data=cb_data
+                )
+                if not ok:
+                    kb = _kb(invite_rows) if invite_rows else None
+                    if is_edit:
+                        await reply_target.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=kb)
+                    else:
+                        await reply_target.reply(body, parse_mode=ParseMode.HTML, reply_markup=kb)
+                    return
+
+            site_url = await _get_miniapp_website_url()
+            if not site_url or not site_url.startswith("https://"):
+                msg = (
+                    "⚠️ <b>Website HTTPS URL is not configured yet.</b>\n\n"
+                    "Admin: set a public HTTPS URL with <code>/baseurl https://...</code> first."
+                )
+                if is_edit:
+                    await reply_target.edit_text(msg, parse_mode=ParseMode.HTML)
+                else:
+                    await reply_target.reply(msg, parse_mode=ParseMode.HTML)
+                return
+
+            target_path = await _resolve_miniapp_target_path(payload)
+            open_url = site_url.rstrip("/") + target_path if target_path else site_url
+            kb = _kb([[InlineKeyboardButton("🌐 Click to Open Website", web_app=WebAppInfo(url=open_url))]])
+            txt = (
+                f"🎬 <b>{html.escape(settings.BRANDING)} Mini App</b>\n\n"
+                "Click the button below to open the website inside Telegram:"
+            )
+            if is_edit:
+                await reply_target.edit_text(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+            else:
+                await reply_target.reply(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+
+        @client.on_message(filters.private)
+        async def miniapp_private_handler(c, message: Message):
+            user = message.from_user
+            if not user or user.is_bot:
+                return
+            payload = ""
+            parts = (message.text or "").split(maxsplit=1)
+            if len(parts) > 1 and parts[0].lower().startswith("/start"):
+                payload = parts[1].strip()
+            await _send_miniapp_access(c, user.id, message, is_edit=False, payload=payload)
+
+        @client.on_callback_query(filters.regex(r"^miniapp:fsub:check(?::(.+))?$"))
+        async def miniapp_fsub_check_cb(c, callback: CallbackQuery):
+            user = callback.from_user
+            if not user or user.is_bot:
+                return
+            payload = (callback.matches[0].group(1) or "").strip() if getattr(callback, "matches", None) else ""
+            cb_data = f"miniapp:fsub:check:{payload}" if payload else "miniapp:fsub:check"
+            runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
+            fsub_list = runtime.get("miniapp_fsub") or runtime.get("runtime_fsub") or []
+            if fsub_list:
+                from app.utils.fsub import check_custom_fsub_status
+                ok, invite_rows, body = await check_custom_fsub_status(
+                    c, user.id, fsub_list, callback_data=cb_data
+                )
+                if not ok:
+                    try:
+                        await callback.answer("Still missing a channel/group — join all, then Try Again.", show_alert=True)
+                    except Exception:
+                        pass
+                    try:
+                        await callback.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=_kb(invite_rows) if invite_rows else None)
+                    except Exception:
+                        pass
+                    return
+            try:
+                await callback.answer("✅ Verified!", show_alert=False)
+            except Exception:
+                pass
+            await _send_miniapp_access(c, user.id, callback.message, is_edit=True, payload=payload)
+
+        await client.start()
+        me = await client.get_me()
+        resolved_username = (getattr(me, "username", None) or username or "").strip().lstrip("@")
+        try:
+            await client.set_bot_commands([BotCommand("start", "Open Website Mini App")])
+        except Exception:
+            pass
+        site_url = await _get_miniapp_website_url()
+        await _set_miniapp_menu_button(clean, site_url)
+        _miniapp_client = client
+        _miniapp_client_token = clean
+        logger.info("Mini App bot @%s started (website=%s)", resolved_username, site_url)
+        return {"username": resolved_username, "already_running": False}
+
+
 async def start_filestore_client(token: str, username: str | None = None) -> dict:
     """
     Start a dedicated FileStore bot client with the given token so deep-link
@@ -1238,6 +1457,7 @@ async def setup_bot_commands(bot):
             BotCommand("dynupass", "Set Dynu DDNS password (admin)"),
             BotCommand("ip", "Get VPS public IP for DuckDNS (admin)"),
             BotCommand("filestore", "Set FileStore bot for deep-link downloads (admin)"),
+            BotCommand("miniapp", "Configure Website Mini App bot & force subscribe (admin)"),
             BotCommand("fspanel", "FileStore panel: admins, fsub, auto-delete (admin)"),
             BotCommand("genlink", "Reply to file/message for deep link (admin)"),
             BotCommand("stats", "FileStore & bot statistics (admin)"),
@@ -1936,6 +2156,9 @@ def register_handlers(bot):
             return
         # FSpanel admin text inputs (add/remove fsub, admins, autodel) — must run here
         # because a separate handler on the same filter is swallowed by this one.
+        if raw_override is None and user.id in _awaiting_miniapp and _is_admin_user(user.id):
+            await _handle_miniapp_text_input(client, message, user)
+            return
         if raw_override is None and user.id in _awaiting_fspanel and _is_admin_user(user.id):
             await _handle_fspanel_text_input(client, message, user)
             return
@@ -3214,6 +3437,219 @@ def register_handlers(bot):
         except Exception as e:
             logger.error("Error updating baseurl: %s", e)
             await message.reply(f"❌ **Error updating Base URL:** `{e}`")
+
+
+
+    async def _miniapp_panel_text_and_kb():
+        runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
+        ma_user = (runtime.get("miniapp_bot_username") or "").strip().lstrip("@")
+        has_token = bool((runtime.get("miniapp_bot_token") or "").strip())
+        fsubs = runtime.get("miniapp_fsub") or []
+        force_ma = bool(runtime.get("miniapp_force", False))
+        site_url = await _get_miniapp_website_url()
+        fsub_txt = ", ".join(f"<code>{html.escape(str(x))}</code>" for x in fsubs) if fsubs else "<i>(none)</i>"
+        txt = (
+            "📱 <b>Website Mini App Bot</b>\n\n"
+            f"• <b>Bot:</b> {('@' + html.escape(ma_user)) if ma_user else '<i>(not set)</i>'}"
+            f"{' · active' if has_token else ''}\n"
+            f"• <b>Website URL:</b> <code>{html.escape(site_url or 'not set')}</code>\n"
+            f"• <b>Force Mini App:</b> {'✅ ON (website redirects to Telegram)' if force_ma else '❌ OFF'}\n"
+            f"• <b>Force Subscribe:</b> {fsub_txt}\n\n"
+            "Users must join all Force Subscribe channels/groups before opening the Mini App."
+        )
+        rows = [
+            [
+                InlineKeyboardButton("🤖 Set / Change Bot Token", callback_data="miniapp_adm:token"),
+                InlineKeyboardButton("📢 Add Force Sub", callback_data="miniapp_adm:add_fsub"),
+            ],
+            [
+                InlineKeyboardButton(
+                    "🔒 Force Mini App: ON (tap to disable)" if force_ma else "🔓 Force Mini App: OFF (tap to enable)",
+                    callback_data="miniapp_adm:toggle_force",
+                )
+            ],
+        ]
+        if fsubs:
+            rows.append([InlineKeyboardButton("🗑 Clear Force Sub", callback_data="miniapp_adm:clear_fsub")])
+        if has_token:
+            rows.append([InlineKeyboardButton("🛑 Stop & Disable Bot", callback_data="miniapp_adm:off")])
+        rows.append([InlineKeyboardButton("❌ Close", callback_data="miniapp_adm:close")])
+        return txt, _kb(rows)
+
+    async def _activate_miniapp_token(token: str, reply_target):
+        token = (token or "").strip()
+        if not (":" in token and token.split(":", 1)[0].isdigit() and re.fullmatch(r"\d{6,16}:[A-Za-z0-9_-]{30,60}", token)):
+            return await reply_target.reply("❌ Invalid bot token format. Send a valid token from @BotFather (e.g. `123456:ABC...`).")
+        status_msg = await reply_target.reply("⏳ Starting Website Mini App bot…")
+        try:
+            info = await start_miniapp_client(token)
+            uname = info.get("username") or ""
+            await db.site_settings.update_one(
+                {"_id": "runtime"},
+                {"$set": {
+                    "miniapp_bot_token": token,
+                    "miniapp_bot_username": uname,
+                    "updated_at": datetime.datetime.utcnow(),
+                }},
+                upsert=True,
+            )
+            try:
+                await status_msg.delete()
+            except Exception:
+                pass
+            txt, kb = await _miniapp_panel_text_and_kb()
+            await reply_target.reply("✅ <b>Mini App Bot saved & started!</b>\n\n" + txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+        except Exception as e:
+            await status_msg.edit_text(f"❌ Failed to start Mini App bot:\n<code>{html.escape(str(e))}</code>", parse_mode=ParseMode.HTML)
+
+    async def _handle_miniapp_text_input(c, message: Message, user):
+        mode = _awaiting_miniapp.pop(user.id, None)
+        raw = (message.text or "").strip()
+        if not raw or raw.lower() in ("/cancel", "cancel"):
+            return await message.reply("Cancelled Mini App setup.")
+        if mode == "token":
+            await _activate_miniapp_token(raw, message)
+        elif mode == "fsub":
+            from app.utils.fsub import _chat_ref
+            parts = [p.strip() for p in re.split(r"[\s,]+", raw) if p.strip()]
+            added = []
+            runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
+            cur = list(runtime.get("miniapp_fsub") or [])
+            seen = {str(x).lower() for x in cur}
+            for p in parts:
+                ref = _chat_ref(p)
+                if ref is not None and str(ref).lower() not in seen:
+                    cur.append(ref)
+                    seen.add(str(ref).lower())
+                    added.append(str(ref))
+            if not added:
+                _awaiting_miniapp[user.id] = "fsub"
+                return await message.reply("❌ Could not parse a valid channel/group `@username` or `-100...` ID. Try again or send /cancel.")
+            await db.site_settings.update_one(
+                {"_id": "runtime"},
+                {"$set": {"miniapp_fsub": cur, "updated_at": datetime.datetime.utcnow()}},
+                upsert=True,
+            )
+            txt, kb = await _miniapp_panel_text_and_kb()
+            await message.reply(
+                f"✅ Added Force Subscribe: {', '.join(added)}\n\n" + txt,
+                parse_mode=ParseMode.HTML,
+                reply_markup=kb,
+            )
+
+    @bot.on_message(filters.command("miniapp") & filters.private)
+    async def miniapp_command(client, message: Message):
+        user = message.from_user
+        if not user or user.is_bot:
+            return
+        await refresh_runtime_admin_cache()
+        if not _is_admin_user(user.id):
+            return await message.reply("🚫 Only bot administrators can configure the Mini App bot.")
+        args = (message.text or "").split(maxsplit=1)
+        if len(args) > 1:
+            arg = args[1].strip()
+            if arg.lower() in ("force on", "force 1", "force enable"):
+                if not ((await db.site_settings.find_one({"_id": "runtime"}) or {}).get("miniapp_bot_username")):
+                    return await message.reply("❌ Set a Mini App bot token first using `/miniapp <bot_token>`.")
+                await db.site_settings.update_one(
+                    {"_id": "runtime"},
+                    {"$set": {"miniapp_force": True, "updated_at": datetime.datetime.utcnow()}},
+                    upsert=True,
+                )
+                txt, kb = await _miniapp_panel_text_and_kb()
+                return await message.reply("🔒 <b>Force Mini App enabled!</b>\n\n" + txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+            if arg.lower() in ("force off", "force 0", "force disable"):
+                await db.site_settings.update_one(
+                    {"_id": "runtime"},
+                    {"$set": {"miniapp_force": False, "updated_at": datetime.datetime.utcnow()}},
+                    upsert=True,
+                )
+                txt, kb = await _miniapp_panel_text_and_kb()
+                return await message.reply("🔓 <b>Force Mini App disabled.</b>\n\n" + txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+            if arg.lower() in ("off", "stop", "disable", "clear"):
+                await stop_miniapp_client()
+                await db.site_settings.update_one(
+                    {"_id": "runtime"},
+                    {"$unset": {"miniapp_bot_token": "", "miniapp_bot_username": ""}, "$set": {"miniapp_force": False, "updated_at": datetime.datetime.utcnow()}},
+                    upsert=True,
+                )
+                return await message.reply("✅ Mini App bot stopped and removed.")
+            return await _activate_miniapp_token(arg, message)
+
+        runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
+        if not (runtime.get("miniapp_bot_token") or "").strip():
+            _awaiting_miniapp[user.id] = "token"
+            _, kb = await _miniapp_panel_text_and_kb()
+            return await message.reply(
+                "📱 <b>Mini App Bot Setup</b>\n\n"
+                "Send me the <b>Bot Token</b> from @BotFather (e.g. <code>123456:ABC...</code>).\n\n"
+                "That bot will work <b>only for the Website Mini App</b> with Force Subscribe support.\n"
+                "Send /cancel to abort.",
+                parse_mode=ParseMode.HTML,
+                reply_markup=kb,
+            )
+        txt, kb = await _miniapp_panel_text_and_kb()
+        await message.reply(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+
+    @bot.on_callback_query(filters.regex(r"^miniapp_adm:(.+)$"))
+    async def miniapp_admin_cb(client, callback: CallbackQuery):
+        user = callback.from_user
+        if not user or not _is_admin_user(user.id):
+            return await callback.answer("Admins only.", show_alert=True)
+        action = callback.matches[0].group(1)
+        if action == "close":
+            _awaiting_miniapp.pop(user.id, None)
+            try:
+                await callback.message.delete()
+            except Exception:
+                pass
+            return await callback.answer()
+        if action == "token":
+            _awaiting_miniapp[user.id] = "token"
+            await callback.answer()
+            return await callback.message.reply(
+                "🤖 Send the <b>Bot Token</b> from @BotFather now (or /cancel):",
+                parse_mode=ParseMode.HTML,
+            )
+        if action == "add_fsub":
+            _awaiting_miniapp[user.id] = "fsub"
+            await callback.answer()
+            return await callback.message.reply(
+                "📢 Send the channel/group <code>@username</code>, <code>https://t.me/...</code> link, or <code>-100...</code> ID to add to Force Subscribe (make sure the bot is admin in that channel/group):",
+                parse_mode=ParseMode.HTML,
+            )
+        if action == "toggle_force":
+            runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
+            if not (runtime.get("miniapp_bot_username") or "").strip():
+                return await callback.answer("Set a Mini App bot token first!", show_alert=True)
+            new_val = not bool(runtime.get("miniapp_force", False))
+            await db.site_settings.update_one(
+                {"_id": "runtime"},
+                {"$set": {"miniapp_force": new_val, "updated_at": datetime.datetime.utcnow()}},
+                upsert=True,
+            )
+            await callback.answer("Force Mini App: " + ("ON" if new_val else "OFF"))
+            txt, kb = await _miniapp_panel_text_and_kb()
+            return await callback.message.edit_text(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+        if action == "clear_fsub":
+            await db.site_settings.update_one(
+                {"_id": "runtime"},
+                {"$unset": {"miniapp_fsub": ""}, "$set": {"updated_at": datetime.datetime.utcnow()}},
+                upsert=True,
+            )
+            await callback.answer("Force Subscribe cleared!")
+            txt, kb = await _miniapp_panel_text_and_kb()
+            return await callback.message.edit_text(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+        if action == "off":
+            await stop_miniapp_client()
+            await db.site_settings.update_one(
+                {"_id": "runtime"},
+                {"$unset": {"miniapp_bot_token": "", "miniapp_bot_username": ""}, "$set": {"miniapp_force": False, "updated_at": datetime.datetime.utcnow()}},
+                upsert=True,
+            )
+            await callback.answer("Mini App bot stopped!")
+            txt, kb = await _miniapp_panel_text_and_kb()
+            return await callback.message.edit_text(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
 
 
     @bot.on_message(filters.command("filestore") & filters.private)
