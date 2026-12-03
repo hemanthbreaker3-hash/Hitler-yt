@@ -2726,6 +2726,7 @@ function renderWatchHtml(file, settings, streamBaseUrl, extra = {}) {
   .watch-side-card{background:var(--bg-card,#121722);border:1px solid var(--line,rgba(255,255,255,.08));border-radius:16px;padding:16px}
   .watch-side-card h3{font-size:14px;margin-bottom:10px;color:#fff}
   .ext-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  @media(min-width:961px){.watch-side{position:sticky;top:88px}}
   .ext-btn{display:flex;align-items:center;justify-content:center;padding:10px;border-radius:10px;background:#161d2c;border:1px solid rgba(255,255,255,.12);color:#fff;font-size:12px;font-weight:700;text-decoration:none}
   .ext-btn:hover{border-color:#3b82f6;background:#1c2538}
   .p4u-backdrop {
@@ -3035,6 +3036,7 @@ function renderWatchHtml(file, settings, streamBaseUrl, extra = {}) {
   .p4u-stage .p4u-center-play { display: none !important; }
   .p4u-pop { z-index: 50 !important; }
   .ext-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  @media(min-width:961px){.watch-side{position:sticky;top:88px}}
   .p4u-speed-sel {
     background: rgba(15,18,28,.85); color: #fff; border: 1px solid rgba(255,255,255,.18);
     border-radius: 8px; padding: 4px 8px; font-size: 11px; font-weight: 700; cursor: pointer; outline: none;
@@ -3128,7 +3130,7 @@ const DL_URL = DOWNLOADS_ENABLED
   : (FILESTORE_BOT ? ('https://t.me/' + FILESTORE_BOT + '?start=file_' + SHORT_CODE) : (PLAY_ORIGIN + '/dl/' + SHORT_CODE));
 const REMUX_URL = (IS_SAME_VPS_HOST ? PLAY_ORIGIN : (HAS_DIRECT_TUNNEL ? STREAM_ORIGIN : PLAY_ORIGIN)) + '/remux/' + SHORT_CODE;
 const PLAYER_MIME = ${safeJsonForScript(file.mime_type || 'video/mp4')};
-const INTENT_MIME = (!PLAYER_MIME || PLAYER_MIME === 'application/octet-stream') ? 'video/*' : PLAYER_MIME;
+const INTENT_MIME = 'video/*';
 const WATCH_GROUPS = ${safeJsonForScript(watchGroups)};
 const TITLE_SLUG = ${safeJsonForScript(titleSlug)};
 const GROUP_INDEX = ${safeJsonForScript(groupIndex)};
@@ -3453,6 +3455,7 @@ function androidIntent(url, pkg, mime) {
   } else {
     players.push(
       ['VLC Desktop', 'vlc://' + EXTERNAL_STREAM_URL],
+      ['MPV Player', 'mpv://' + EXTERNAL_STREAM_URL],
       ['PotPlayer', 'potplayer://' + EXTERNAL_STREAM_URL],
       ['IINA (Mac)', 'iina://weblink?url=' + encodedUrl]
     );
@@ -3745,12 +3748,37 @@ document.addEventListener('click', (e) => {
 })();
 
 
-// Smooth Movi-Player v0.4.1 + Built-in HTML5 fallback playback, resume position & stall recovery
-let stallRetries = 0, lastProgressAt = Date.now(), recoveryInFlight = false, stallTimer = null, usedBackendFallback = false, triedNativeRemux = false;
+// Movi-Player v0.4.1 Buffering & Format-Unsupported Auto-Remux Recovery
+let stallRetries = 0, lastProgressAt = Date.now(), lastTimeVal = -1, recoveryInFlight = false, stallTimer = null, usedBackendFallback = false, triedNativeRemux = false, isBuffering = false;
 const BACKEND_STREAM_URL = (DIRECT_STREAM_URL !== STREAM_URL) ? DIRECT_STREAM_URL : PROXY_STREAM_URL;
 const RESUME_KEY = 'ddstream:pos:' + SHORT_CODE;
 let pendingResume = 0;
 try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch (_) {}
+
+function switchToRemuxFallback(reasonMsg) {
+  if (triedNativeRemux) return false;
+  triedNativeRemux = true;
+  isRemuxMode = true;
+  stallRetries = 0;
+  recoveryInFlight = false;
+  showToast(reasonMsg || 'Optimizing stream (AAC Remux) for smooth playback…');
+  try { if (typeof renderSwitchMenu === 'function') renderSwitchMenu(); } catch (_) {}
+  recoverStream(REMUX_URL + '?audio=' + currentAudioTrackIdx + '&aac=1');
+  return true;
+}
+
+function checkMoviUnsupported() {
+  try {
+    const txt = (mp && mp.shadowRoot && mp.shadowRoot.textContent) || '';
+    if (/format unsupported|not supported by your browser/i.test(txt)) {
+      return switchToRemuxFallback('Codec unsupported in browser — switching to AAC Remux…');
+    }
+  } catch (_) {}
+  return false;
+}
+setInterval(() => {
+  if (!triedNativeRemux && !recoveryInFlight) checkMoviUnsupported();
+}, 1500);
 
 function savePosition() {
   try {
@@ -3766,14 +3794,18 @@ function clearStallWatch() { if (stallTimer) { clearTimeout(stallTimer); stallTi
 function scheduleStallRecovery() {
   clearStallWatch();
   const el = activeEl();
-  if (!el || el.paused || el.ended || recoveryInFlight) return;
+  if (!el || el.ended || recoveryInFlight || (el.paused === true && !isBuffering)) return;
   const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
   const eff = String((conn && conn.effectiveType) || '').toLowerCase();
-  const waitMs = (conn && conn.saveData) || eff === '2g' || eff === 'slow-2g' ? 22000 : 15000;
+  const waitMs = (conn && conn.saveData) || eff === '2g' || eff === 'slow-2g' ? 14000 : 8500;
   stallTimer = setTimeout(() => {
     const curEl = activeEl();
-    if (!curEl || curEl.paused || curEl.ended) return;
+    if (!curEl || curEl.ended || (curEl.paused === true && !isBuffering)) return;
     if (Date.now() - lastProgressAt < waitMs) { scheduleStallRecovery(); return; }
+    if (!triedNativeRemux && (stallRetries >= 1 || checkMoviUnsupported())) {
+      switchToRemuxFallback('Buffering slow — switching to AAC Remux stream…');
+      return;
+    }
     if (stallRetries >= 2) {
       if (!usedBackendFallback && BACKEND_STREAM_URL !== STREAM_URL) {
         usedBackendFallback = true;
@@ -3822,10 +3854,10 @@ function recoverStream(url) {
 
 [mp].forEach(el => {
   if (!el) return;
-  el.addEventListener('timeupdate', () => { if (el === activeEl()) { lastProgressAt = Date.now(); if (!el.paused && !recoveryInFlight) scheduleStallRecovery(); } });
-  el.addEventListener('playing', () => { if (el === activeEl()) { stallRetries = 0; lastProgressAt = Date.now(); hideLoading(); scheduleStallRecovery(); } });
-  el.addEventListener('waiting', () => { if (el === activeEl()) { showLoading(); if (!recoveryInFlight) scheduleStallRecovery(); } });
-  el.addEventListener('stalled', () => { if (el === activeEl()) { showLoading(); if (!recoveryInFlight) scheduleStallRecovery(); } });
+  el.addEventListener('timeupdate', () => { if (el === activeEl()) { const ct = Number(el.currentTime) || 0; if (Math.abs(ct - lastTimeVal) > 0.1) { lastTimeVal = ct; lastProgressAt = Date.now(); isBuffering = false; hideLoading(); } if (el.paused === false && !recoveryInFlight) scheduleStallRecovery(); } });
+  el.addEventListener('playing', () => { if (el === activeEl()) { stallRetries = 0; isBuffering = false; lastProgressAt = Date.now(); hideLoading(); scheduleStallRecovery(); } });
+  el.addEventListener('waiting', () => { if (el === activeEl()) { isBuffering = true; showLoading(); if (!recoveryInFlight) scheduleStallRecovery(); } });
+  el.addEventListener('stalled', () => { if (el === activeEl()) { isBuffering = true; showLoading(); if (!recoveryInFlight) scheduleStallRecovery(); } });
   el.addEventListener('pause', () => { if (el === activeEl()) clearStallWatch(); });
   el.addEventListener('ended', () => { if (el === activeEl()) clearStallWatch(); });
   el.addEventListener('error', () => {
@@ -3908,7 +3940,8 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
           hideLoading();
         }
       }
-    }, 6500);
+    if (!gotMeta && !triedNativeRemux) { switchToRemuxFallback('Loading slow — switching to AAC Remux stream…'); }
+    }, 8000);
     (typeof mp.play === 'function' ? mp.play() : null)?.catch(() => {
       try {
         mp.muted = true;
