@@ -84,6 +84,54 @@ _awaiting_restore: set[int] = set()
 _awaiting_fspanel: dict[int, str] = {}
 _awaiting_autoupdate: dict[int, dict] = {}
 
+_awaiting_languages: dict[int, dict] = {}
+_LANG_ABBR_MAP = {
+    "tel": "Telugu", "te": "Telugu", "telugu": "Telugu",
+    "tam": "Tamil", "ta": "Tamil", "tamil": "Tamil",
+    "hin": "Hindi", "hi": "Hindi", "hindi": "Hindi",
+    "eng": "English", "en": "English", "english": "English",
+    "mal": "Malayalam", "ml": "Malayalam", "malayalam": "Malayalam",
+    "kan": "Kannada", "kn": "Kannada", "kannada": "Kannada",
+    "jap": "Japanese", "jpn": "Japanese", "ja": "Japanese", "japanese": "Japanese",
+    "kor": "Korean", "ko": "Korean", "korean": "Korean",
+    "spa": "Spanish", "es": "Spanish", "spanish": "Spanish",
+    "fre": "French", "fr": "French", "french": "French",
+    "ger": "German", "de": "German", "german": "German",
+    "chi": "Chinese", "zh": "Chinese", "chinese": "Chinese",
+    "ara": "Arabic", "ar": "Arabic", "arabic": "Arabic",
+    "ben": "Bengali", "bn": "Bengali", "bengali": "Bengali",
+    "mar": "Marathi", "mr": "Marathi", "marathi": "Marathi",
+    "pun": "Punjabi", "pa": "Punjabi", "punjabi": "Punjabi",
+    "multi": "Multi Audio", "multiaudio": "Multi Audio",
+}
+
+
+def _parse_languages_input(raw: str) -> list[str]:
+    parts = [p.strip() for p in re.split(r"[,;/|]+", str(raw or "")) if p.strip()]
+    out: list[str] = []
+    seen = set()
+    for p in parts:
+        key = re.sub(r"\s+", "", p).lower()
+        norm = _LANG_ABBR_MAP.get(key) or p.title()
+        nk = norm.lower()
+        if nk not in seen:
+            seen.add(nk)
+            out.append(norm)
+    return out
+
+
+def _extract_page_slug_from_ref(ref: str) -> str:
+    s = str(ref or "").strip()
+    if not s:
+        return ""
+    m = re.search(r"/title/([^/?#\s]+)", s)
+    if m:
+        return m.group(1).strip()
+    if s.startswith("http"):
+        return s.rstrip("/").split("/")[-1].split("?")[0].strip()
+    return s.strip("/").split("?")[0].strip()
+
+
 # FileStore secondary bot (when admin sets a different bot token via /filestore)
 _filestore_client: Optional[Client] = None
 _filestore_client_token: Optional[str] = None
@@ -1214,6 +1262,7 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
                 BotCommand("help", "Show help & commands"),
                 BotCommand("genlink", "Reply to file/message for deep link (admin)"),
             BotCommand("autoubdate", "Auto-post new/updated pages to channels (admin)"),
+            BotCommand("languages", "Set languages for a catalog page (admin)"),
                 BotCommand("stats", "FileStore users & stats (admin)"),
                 BotCommand("fspanel", "genlink", "stats", "autoubdate", "autoupdate", "Manage admins, fsub, auto-delete (admin)"),
                 BotCommand("ping", "Check bot latency"),
@@ -1702,6 +1751,21 @@ def register_handlers(bot):
                 logger.info("Admin %s deleted configured shortener %s", user.id, removed.get("url", "<unknown>"))
             await _show_shortener_settings(callback.message)
             return
+        if action in ("img_series", "img_movie"):
+            s_mode = cfg.get("series_image_mode", "landscape")
+            m_mode = cfg.get("movie_image_mode", "landscape")
+            if action == "img_series":
+                s_mode = "portrait" if s_mode == "landscape" else "landscape"
+            else:
+                m_mode = "portrait" if m_mode == "landscape" else "landscape"
+            await save_autoupdate_config(cfg["enabled"], cfg["channels"], series_image_mode=s_mode, movie_image_mode=m_mode)
+            text, kb = await _autoupdate_panel_text_kb()
+            try:
+                await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+            except Exception:
+                pass
+            return await callback.answer(f"Series: {s_mode.title()} | Movies: {m_mode.title()}")
+
         if action == "toggle":
             new_enabled = not bool(cfg.get("enabled", False))
             await db.site_settings.update_one(
@@ -2267,6 +2331,9 @@ def register_handlers(bot):
             return
         if raw_override is None and user.id in _awaiting_fspanel and _is_admin_user(user.id):
             await _handle_fspanel_text_input(client, message, user)
+            return
+        if raw_override is None and user.id in _awaiting_languages and _is_admin_user(user.id):
+            await _handle_languages_text_input(client, message, user)
             return
         if raw_override is None and user.id in _awaiting_autoupdate and _is_admin_user(user.id):
             await _handle_autoupdate_text_input(client, message, user)
@@ -3990,6 +4057,8 @@ def register_handlers(bot):
         cfg = await get_autoupdate_config()
         enabled = cfg["enabled"]
         channels = cfg["channels"]
+        s_img = cfg.get("series_image_mode", "landscape")
+        m_img = cfg.get("movie_image_mode", "landscape")
         st_txt = "✅ Enabled" if enabled else "❌ Disabled"
         if channels:
             ch_lines = "\n".join(
@@ -4002,6 +4071,7 @@ def register_handlers(bot):
         text = (
             "📣 <b>Auto-Update Channel Settings</b>\n\n"
             f"<b>Status:</b> {st_txt}\n"
+            f"<b>Series Image:</b> {s_img.title()} · <b>Movies Image:</b> {m_img.title()}\n"
             f"<b>Channels ({len(channels)}):</b>\n{ch_lines}\n\n"
             "<i>When enabled, creating or updating groups/pages on the website automatically posts the formatted update to all added channels.</i>"
         )
@@ -4011,6 +4081,10 @@ def register_handlers(bot):
         )
         rows = [
             [toggle_btn, InlineKeyboardButton("➕ Add Channel", callback_data="autoub:add")],
+            [
+                InlineKeyboardButton(f"📺 Series: {s_img.title()}", callback_data="autoub:img_series"),
+                InlineKeyboardButton(f"🎬 Movies: {m_img.title()}", callback_data="autoub:img_movie"),
+            ],
         ]
         if channels:
             rows.append([
@@ -4068,6 +4142,88 @@ def register_handlers(bot):
         await status.edit_text(
             f"✅ <b>Saved channel:</b> {html.escape(info['title'])} (<code>{info['chat_id']}</code>)\n\n" + text,
             reply_markup=kb,
+            parse_mode=ParseMode.HTML,
+        )
+
+
+    async def _handle_languages_text_input(client, message: Message, user):
+        state = _awaiting_languages.pop(user.id, None)
+        if not state:
+            return
+        raw = (message.text or "").strip()
+        if not raw or raw.lower() in ("/cancel", "cancel"):
+            return await message.reply("Cancelled language update.")
+        step = state.get("step")
+        if step == "page":
+            slug = _extract_page_slug_from_ref(raw)
+            page = await db.catalog_pages.find_one({"slug": slug}) if slug else None
+            if not page:
+                _awaiting_languages[user.id] = state
+                return await message.reply("❌ Page not found. Send a valid `/title/<slug>` URL or slug (or /cancel):")
+            _awaiting_languages[user.id] = {"step": "langs", "slug": slug, "title": page.get("title") or slug}
+            cur = ", ".join(page.get("languages") or []) or "Multi Audio (default)"
+            return await message.reply(
+                f"🌐 <b>Set Languages for {html.escape(str(page.get('title') or slug))}</b>\n\n"
+                f"• Current: <code>{html.escape(cur)}</code>\n\n"
+                "Send languages separated by commas (e.g. <code>telugu, tel, hi, english</code>).\n"
+                "Send <code>clear</code> to reset to Multi Audio, or /cancel to abort.",
+                parse_mode=ParseMode.HTML,
+            )
+        if step == "langs":
+            slug = state.get("slug") or ""
+            title = state.get("title") or slug
+            if raw.lower() in ("clear", "reset", "off", "none"):
+                await db.catalog_pages.update_one(
+                    {"slug": slug},
+                    {"$unset": {"languages": ""}, "$set": {"updated_at": datetime.datetime.utcnow()}},
+                )
+                return await message.reply(
+                    f"✅ Languages cleared for <b>{html.escape(str(title))}</b> (reverted to Multi Audio).",
+                    parse_mode=ParseMode.HTML,
+                )
+            langs = _parse_languages_input(raw)
+            if not langs:
+                _awaiting_languages[user.id] = state
+                return await message.reply("❌ Please send at least one language (comma-separated, e.g. `Telugu, Hindi`).")
+            await db.catalog_pages.update_one(
+                {"slug": slug},
+                {"$set": {"languages": langs, "updated_at": datetime.datetime.utcnow()}},
+            )
+            return await message.reply(
+                f"✅ <b>Languages saved for {html.escape(str(title))}</b>\n\n"
+                f"🌐 <code>{html.escape(', '.join(langs))}</code>\n\n"
+                "These languages will now appear on the Watch page, Title page, and Auto-Update posts.",
+                parse_mode=ParseMode.HTML,
+            )
+
+    @bot.on_message(filters.command("languages") & filters.private)
+    async def languages_command(client, message: Message):
+        user = message.from_user
+        if not user or not _is_admin_user(user.id):
+            return await message.reply("🚫 Admins only.")
+        args = (message.text or "").split(maxsplit=1)
+        ref = args[1].strip() if len(args) > 1 else ""
+        if not ref and message.reply_to_message:
+            rep = message.reply_to_message
+            ref = (getattr(rep, "text", None) or getattr(rep, "caption", None) or "").strip()
+        if not ref:
+            _awaiting_languages[user.id] = {"step": "page"}
+            return await message.reply(
+                "🌐 <b>Configure Page Languages</b>\n\n"
+                "Send the website page link (e.g. <code>https://.../title/slug</code>) or page slug now (or /cancel):",
+                parse_mode=ParseMode.HTML,
+            )
+        slug = _extract_page_slug_from_ref(ref)
+        page = await db.catalog_pages.find_one({"slug": slug}) if slug else None
+        if not page:
+            return await message.reply("❌ Page not found. Check the `/title/<slug>` link and try again.")
+        _awaiting_languages[user.id] = {"step": "langs", "slug": slug, "title": page.get("title") or slug}
+        cur = ", ".join(page.get("languages") or []) or "Multi Audio (default)"
+        await message.reply(
+            f"🌐 <b>Set Languages for {html.escape(str(page.get('title') or slug))}</b>\n\n"
+            f"• Current: <code>{html.escape(cur)}</code>\n\n"
+            "Send languages separated by commas (e.g. <code>telugu, hindi, english</code> or <code>tel, tam, hi</code>).\n"
+            "Send <code>clear</code> to reset to Multi Audio, or /cancel to abort.",
             parse_mode=ParseMode.HTML,
         )
 

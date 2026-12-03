@@ -1503,7 +1503,7 @@ window.__INITIAL_CATEGORIES__ = ${safeJsonForScript(initialCategories)};
         const g = document.createElement('span'); g.className = 'badge-genre'; g.textContent = String(p.genres[0]).toUpperCase();
         metaRow.appendChild(g);
       }
-      info.append(t, metaRow);
+      if (Array.isArray(p.languages) && p.languages.length) { const lDiv = document.createElement('div'); lDiv.className = 'meta'; lDiv.style.fontSize = '11px'; lDiv.style.color = '#93c5fd'; lDiv.textContent = '🌐 ' + p.languages.slice(0, 3).join(', '); info.append(t, metaRow, lDiv); } else { info.append(t, metaRow); }
       a.append(media, info);
       el.append(a);
       }
@@ -2846,6 +2846,11 @@ function renderWatchHtml(file, settings, streamBaseUrl, extra = {}) {
   const buttonIndex = Number.isFinite(extra.buttonIndex) ? Math.max(0, extra.buttonIndex) : 0;
   const titleSlug = String(extra.titleSlug || '');
   const posterUrl = String(extra.posterUrl || '');
+  const titlePage = extra.titlePage || null;
+  const tpLangs = Array.isArray(titlePage && titlePage.languages) && titlePage.languages.length ? titlePage.languages.join(', ') : '';
+  const tpGenres = Array.isArray(titlePage && titlePage.genres) && titlePage.genres.length ? titlePage.genres.slice(0, 2).join(', ') : '';
+  const tpRating = titlePage && titlePage.rating ? Number(titlePage.rating).toFixed(1) : '';
+  const tpYear = String((titlePage && (titlePage.release_date || titlePage.first_air_date)) || '').slice(0, 4);
   const groupName = (watchGroups[groupIndex] && watchGroups[groupIndex].name) || '';
   const curBtnName = (watchGroups[groupIndex] && watchGroups[groupIndex].buttons && watchGroups[groupIndex].buttons[buttonIndex] && watchGroups[groupIndex].buttons[buttonIndex].name) || 'Auto';
 
@@ -3253,6 +3258,10 @@ function renderWatchHtml(file, settings, streamBaseUrl, extra = {}) {
         <span>${escapeHtml(sizeMb)} MB</span>
         <span>${escapeHtml(file.access_count || 0)} views</span>
         ${groupName ? `<span>${escapeHtml(groupName)}</span>` : ''}
+        ${tpYear ? `<span>${escapeHtml(tpYear)}</span>` : ''}
+        ${tpRating ? `<span>★ ${escapeHtml(tpRating)}</span>` : ''}
+        ${tpLangs ? `<span>🌐 Languages: ${escapeHtml(tpLangs)}</span>` : ''}
+        ${tpGenres ? `<span>🎭 ${escapeHtml(tpGenres)}</span>` : ''}
       </div>
       <div class="watch-tools">
         ${downloadsEnabled ? `<a class="btn btn-accent" id="infoDlBtn" href="${escapeHtml(dlHref)}" download>⬇ Download</a>` : ''}
@@ -5423,6 +5432,7 @@ export default async function handler(req, res) {
           buttonIndex,
           watchGroups,
           posterUrl,
+          titlePage: resolvedPage || null,
           filestoreUsername: fsUser,
         }),
         'public, s-maxage=30, stale-while-revalidate=180',

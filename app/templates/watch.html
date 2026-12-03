@@ -356,6 +356,8 @@
         {% if title_page and title_page.release_date %}<span>{{ title_page.release_date[:4] }}</span>{% endif %}
         {% if title_page and title_page.rating %}<span>★ {{ title_page.rating }}</span>{% endif %}
         {% if _cur_group_name %}<span>{{ _cur_group_name }}</span>{% endif %}
+        {% if title_page and title_page.languages %}<span>🌐 Languages: {{ title_page.languages|join(', ') }}</span>{% endif %}
+        {% if title_page and title_page.genres %}<span>🎭 {{ title_page.genres[:2]|join(', ') }}</span>{% endif %}
       </div>
       {% if title_page and title_page.overview %}<p class="muted" style="font-size:13px;line-height:1.55">{{ title_page.overview }}</p>{% endif %}
 

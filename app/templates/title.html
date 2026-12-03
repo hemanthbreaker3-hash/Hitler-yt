@@ -80,6 +80,7 @@
           <span>★ {{ page.rating or 'N/A' }}</span>
           <span>▶ {{ (page.view_count or 0)|int }} verified views</span>
           {% if page.genres %}{% for genre in page.genres %}<span>{{ genre }}</span>{% endfor %}{% endif %}
+          {% if page.languages %}<span>🌐 {{ page.languages|join(', ') }}</span>{% endif %}
         </div>
         <p class="muted" style="margin:10px 0 0;line-height:1.55;max-width:70ch">{{ page.overview }}</p>
         {% if page.imdb_id %}<p class="muted" style="margin-top:8px">IMDb: {{ page.imdb_id }}</p>{% endif %}

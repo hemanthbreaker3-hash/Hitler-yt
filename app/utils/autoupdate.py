@@ -28,16 +28,10 @@ _SEASON_EP_PATTERNS = (
 )
 _EP_ONLY_RE = re.compile(r"(?:Episode|Ep)[ ._\-]*0*([0-9]{1,4})", re.I)
 
-_LANG_MAP = [
-    (re.compile(r"\b(tel|telugu)\b", re.I), "TEL"),
-    (re.compile(r"\b(tam|tamil)\b", re.I), "TAM"),
-    (re.compile(r"\b(hin|hindi)\b", re.I), "HIN"),
-    (re.compile(r"\b(eng|english)\b", re.I), "ENG"),
-    (re.compile(r"\b(jpn|jap|japanese)\b", re.I), "JPN"),
-    (re.compile(r"\b(kan|kannada)\b", re.I), "KAN"),
-    (re.compile(r"\b(mal|malayalam)\b", re.I), "MAL"),
-    (re.compile(r"\b(kor|korean)\b", re.I), "KOR"),
-]
+
+def _normalize_image_mode(val: Any) -> str:
+    s = str(val or "").strip().lower()
+    return "portrait" if s == "portrait" else "landscape"
 
 
 async def get_autoupdate_config() -> dict[str, Any]:
@@ -60,13 +54,29 @@ async def get_autoupdate_config() -> dict[str, Any]:
     return {
         "enabled": bool(doc.get("enabled", False)),
         "channels": clean_channels,
+        "series_image_mode": _normalize_image_mode(doc.get("series_image_mode")),
+        "movie_image_mode": _normalize_image_mode(doc.get("movie_image_mode")),
     }
 
 
-async def save_autoupdate_config(enabled: bool, channels: list[dict]) -> None:
+async def save_autoupdate_config(
+    enabled: bool,
+    channels: list[dict],
+    series_image_mode: str | None = None,
+    movie_image_mode: str | None = None,
+) -> None:
+    patch: dict[str, Any] = {
+        "enabled": bool(enabled),
+        "channels": channels,
+        "updated_at": datetime.datetime.utcnow(),
+    }
+    if series_image_mode is not None:
+        patch["series_image_mode"] = _normalize_image_mode(series_image_mode)
+    if movie_image_mode is not None:
+        patch["movie_image_mode"] = _normalize_image_mode(movie_image_mode)
     await db.site_settings.update_one(
         {"_id": _SETTINGS_ID},
-        {"$set": {"enabled": bool(enabled), "channels": channels, "updated_at": datetime.datetime.utcnow()}},
+        {"$set": patch},
         upsert=True,
     )
 
@@ -139,31 +149,77 @@ def _parse_seasons_and_episodes(groups: list[dict]) -> tuple[dict[int, int], int
     return season_counts, unnumbered
 
 
-def _detect_languages(page_doc: dict, groups: list[dict]) -> str:
-    parts = [str(page_doc.get("title") or ""), str(page_doc.get("overview") or "")]
+def _extract_genres(page_doc: dict) -> str:
+    raw = page_doc.get("genres")
+    items: list[str] = []
+    if isinstance(raw, str):
+        items = [x.strip() for x in raw.split(",") if x.strip()]
+    elif isinstance(raw, list):
+        for g in raw:
+            if isinstance(g, dict):
+                n = str(g.get("name") or "").strip()
+                if n:
+                    items.append(n)
+            elif g is not None:
+                n = str(g).strip()
+                if n:
+                    items.append(n)
+    if not items and page_doc.get("genre"):
+        items = [x.strip() for x in str(page_doc["genre"]).split(",") if x.strip()]
+    deduped = []
+    seen = set()
+    for it in items:
+        k = it.lower()
+        if k not in seen:
+            seen.add(k)
+            deduped.append(it)
+    return ", ".join(deduped) if deduped else "Anime / Action"
+
+
+def _extract_languages(page_doc: dict) -> str:
+    raw = page_doc.get("languages")
+    items: list[str] = []
+    if isinstance(raw, str):
+        items = [x.strip() for x in raw.split(",") if x.strip()]
+    elif isinstance(raw, list):
+        items = [str(x).strip() for x in raw if str(x).strip()]
+    if items:
+        return ", ".join(items)
+    return "Multi Audio"
+
+
+def _extract_qualities(groups: list[dict]) -> str:
+    quals: list[str] = []
+    seen = set()
     for g in groups:
         if not isinstance(g, dict):
             continue
-        parts.append(str(g.get("name") or ""))
         for b in (g.get("buttons") or []):
-            if isinstance(b, dict):
-                parts.append(str(b.get("name") or b.get("text") or ""))
-    blob = " ".join(parts)
-    found: list[str] = []
-    for pat, code in _LANG_MAP:
-        if pat.search(blob) and code not in found:
-            found.append(code)
-    if found:
-        if len(found) > 1:
-            return f"Multi-Audio ({'+'.join(found)})"
-        return found[0]
-    return "Multi-Audio (TEL+TAM+HIN)"
+            if not isinstance(b, dict):
+                continue
+            q = str(b.get("name") or b.get("text") or "").strip()
+            if not q:
+                continue
+            k = q.lower()
+            if k not in seen:
+                seen.add(k)
+                quals.append(q)
+    return ", ".join(quals) if quals else "HD"
+
+
+def _is_movie_doc(page_doc: dict, seasons_sorted: list[int]) -> bool:
+    mt = str(page_doc.get("media_type") or "").strip().lower()
+    if mt == "movie":
+        return True
+    if mt == "tv":
+        return False
+    return len(seasons_sorted) == 0
 
 
 def format_autoupdate_post(page_doc: dict, base_url: str) -> str:
     title = str(page_doc.get("title") or page_doc.get("name") or page_doc.get("slug") or "Untitled").strip()
     slug = str(page_doc.get("slug") or "").strip()
-    raw_date = str(page_doc.get("release_date") or page_doc.get("first_air_date") or "").strip()
+    raw_date = str(page_doc.get("release_date") or page_doc.get("first_air_date") or page_doc.get("year") or "").strip()
     today_year = datetime.datetime.now().year
     start_year = raw_date[:4] if len(raw_date) >= 4 and raw_date[:4].isdigit() else str(today_year)
     today_2d = str(today_year)[-2:]
@@ -180,12 +236,29 @@ def format_autoupdate_post(page_doc: dict, base_url: str) -> str:
 
     season_counts, unnumbered = _parse_seasons_and_episodes(target_groups)
     seasons_sorted = sorted(season_counts.keys())
+    genres_line = _extract_genres(page_doc)
+    langs_line = _extract_languages(page_doc)
+    page_url = f"{base_url.rstrip('/')}/title/{slug}" if slug else base_url.rstrip("/")
+
+    if _is_movie_doc(page_doc, seasons_sorted):
+        qualities_line = _extract_qualities(target_groups)
+        return (
+            f"<b>🎬 {html.escape(title.upper())} ({start_year})\n\n"
+            f"🍿 Name: {html.escape(title)}\n"
+            f"🎭 Genre: {html.escape(genres_line)}\n"
+            f"📅 Year: {html.escape(start_year)}\n"
+            f"🔊 Languages: {html.escape(langs_line)}\n"
+            f"🎞️ Qualities: {html.escape(qualities_line)}\n\n"
+            f"📥 Watch &amp; Download:</b>\n"
+            f"🌐 {html.escape(page_url)}"
+        )
+
     if len(seasons_sorted) == 1:
         season_line = f"Season {seasons_sorted[0]}"
     elif len(seasons_sorted) > 1:
         season_line = "Season " + ", ".join(str(s) for s in seasons_sorted[:-1]) + f" and {seasons_sorted[-1]}"
     else:
-        season_line = "Movie / Special"
+        season_line = "Season 1"
 
     if seasons_sorted:
         ep_parts = [f"S{s:02d} - {season_counts[s]} EPISODES" for s in seasons_sorted]
@@ -195,11 +268,6 @@ def format_autoupdate_post(page_doc: dict, base_url: str) -> str:
             episodes_line = ", ".join(ep_parts[:-1]) + " AND " + ep_parts[-1]
     else:
         episodes_line = f"{max(1, len(target_groups))} Link Group(s)"
-
-    genres_list = [str(g).strip() for g in (page_doc.get("genres") or []) if str(g).strip()]
-    genres_line = ", ".join(genres_list) if genres_list else "Anime"
-    langs_line = "Multi Audio"
-    page_url = f"{base_url.rstrip('/')}/title/{slug}" if slug else base_url.rstrip("/")
 
     return (
         f"<b>{html.escape(title.upper())} ({header_year})\n\n"
@@ -254,9 +322,20 @@ async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None) -> int
     page_url = f"{base_url}/title/{slug}" if slug else base_url
     kb = InlineKeyboardMarkup([[InlineKeyboardButton("📥 Watch & Download", url=page_url)]])
 
-    img = page_doc.get("backdrop_path") or page_doc.get("poster_path") or ""
+    all_groups = [g for g in (page_doc.get("groups") or []) if isinstance(g, dict)]
+    season_counts, _ = _parse_seasons_and_episodes(all_groups)
+    is_movie = _is_movie_doc(page_doc, sorted(season_counts.keys()))
+    img_mode = cfg.get("movie_image_mode" if is_movie else "series_image_mode", "landscape")
+
+    if img_mode == "portrait":
+        img = page_doc.get("poster_path") or page_doc.get("backdrop_path") or ""
+        tmdb_size = "w780"
+    else:
+        img = page_doc.get("backdrop_path") or page_doc.get("poster_path") or ""
+        tmdb_size = "w1280"
+
     if img and not str(img).startswith("http"):
-        img = f"https://image.tmdb.org/t/p/w1280{img}"
+        img = f"https://image.tmdb.org/t/p/{tmdb_size}{img}"
 
     sent = 0
     for ch in cfg["channels"]:
