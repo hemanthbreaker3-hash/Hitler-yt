@@ -10,7 +10,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800;900&display=swap" rel="stylesheet">
   <title>{% block title %}{{ BRANDING or 'HITLER YT' }}{% endblock %}</title>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css"></noscript>
   <style>
     :root{
       color-scheme:dark;
@@ -378,7 +379,6 @@
     .search-bar button{border-radius:999px!important;padding:10px 20px!important}
   </style>
   {% block head %}{% endblock %}
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
   <div id="bg-portrait-wrap" aria-hidden="true">
@@ -612,6 +612,7 @@
 </script>
 
   <div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-message"></span></div>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script>
 (function initTelegramMiniApp(){
   try {

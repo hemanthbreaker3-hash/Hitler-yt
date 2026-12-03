@@ -698,7 +698,7 @@ function renderBaseLayout({ title = 'HITLER YT', headExtra = '', content = '' })
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Outfit:wght@500;600;700;800;900&display=swap" rel="stylesheet">
   <title>${escapeHtml(title)}</title>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" media="print" onload="this.media=\'all\'"><noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css"></noscript>
   <style>
     :root{
       color-scheme:dark;
@@ -996,7 +996,6 @@ function renderBaseLayout({ title = 'HITLER YT', headExtra = '', content = '' })
   .audio-track-select:focus,.audio-track-select:hover{border-color:#60a5fa}
 </style>
   ${headExtra}
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
 <div id="bg-portrait-wrap" aria-hidden="true">
@@ -1185,6 +1184,7 @@ function renderBaseLayout({ title = 'HITLER YT', headExtra = '', content = '' })
 })();
 </script>
 
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script>
 (function initTelegramMiniApp(){
   try {
@@ -4719,7 +4719,7 @@ export default async function handler(req, res) {
       }
       const rawItems = await db
         .collection('catalog_pages')
-        .find(query, { projection: { _id: 0 } })
+        .find(query, { projection: { _id: 0, overview: 0, groups: 0 } })
         .sort({ updated_at: -1, created_at: -1 })
         .limit(100)
         .toArray();
@@ -4991,7 +4991,7 @@ export default async function handler(req, res) {
               ],
             }
           : {};
-        const rows = await db.collection('catalog_pages').find(query, { projection: { _id: 0 } }).sort({ updated_at: -1, created_at: -1 }).limit(300).toArray();
+        const rows = await db.collection('catalog_pages').find(query, { projection: { _id: 0, overview: 0, groups: 0 } }).sort({ updated_at: -1, created_at: -1 }).limit(300).toArray();
         sendJson(res, 200, { items: rows.map((r) => serializeCatalogDoc(r, cloudflareUrl)) });
         return;
       }
@@ -5079,7 +5079,7 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET' && pathname === '/') {
       const [rawItems, rawCats] = await Promise.all([
-        db.collection('catalog_pages').find({ published: true }, { projection: { _id: 0, overview: 0 } }).sort({ updated_at: -1, created_at: -1 }).limit(1000).toArray(),
+        db.collection('catalog_pages').find({ published: true }, { projection: { _id: 0, overview: 0, groups: 0 } }).sort({ updated_at: -1, created_at: -1 }).limit(1000).toArray(),
         db.collection('catalog_categories').find({}, { projection: { _id: 0 } }).sort({ name: 1 }).toArray(),
       ]);
       const initialItems = rawItems.map((item) => { const s = serializeCatalogDoc(item, cloudflareUrl); delete s.groups; return s; });
@@ -5117,7 +5117,7 @@ export default async function handler(req, res) {
       }
 
       const [rawRows, cats, genreDocs] = await Promise.all([
-        db.collection('catalog_pages').find(query, { projection: { _id: 0 } }).sort({ updated_at: -1, created_at: -1 }).limit(1000).toArray(),
+        db.collection('catalog_pages').find(query, { projection: { _id: 0, overview: 0, groups: 0 } }).sort({ updated_at: -1, created_at: -1 }).limit(1000).toArray(),
         db.collection('catalog_categories').find({}, { projection: { _id: 0 } }).sort({ name: 1 }).toArray(),
         db.collection('catalog_pages').find({ published: true, genres: { $exists: true } }, { projection: { genres: 1 } }).toArray(),
       ]);

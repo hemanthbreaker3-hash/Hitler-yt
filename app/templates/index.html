@@ -390,7 +390,7 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
     catalogPage = Math.min(Math.max(1, catalogPage), pages);
     grid.innerHTML = '';
     catalogItems.slice((catalogPage - 1) * CATALOG_PER_PAGE, catalogPage * CATALOG_PER_PAGE).forEach((p, idx) => grid.appendChild(card(p, idx)));
-    fillMissingBackdrops();
+    setTimeout(fillMissingBackdrops, 350);
     const pager = document.getElementById('catalog-pagination');
     if (pager) {
       pager.hidden = pages <= 1;
@@ -493,6 +493,7 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
     nav.appendChild(chip('All', '', !category));
     window.__INITIAL_CATEGORIES__.forEach(c => nav.appendChild(chip(c.name || c.slug, c.slug, category === c.slug)));
   }
+  let renderedInitial = false;
   if (Array.isArray(window.__INITIAL_CATALOG__) && window.__INITIAL_CATALOG__.length && !category && !q) {
     catalogItems = window.__INITIAL_CATALOG__;
     renderSpotlight(catalogItems);
@@ -500,8 +501,22 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
     countEl.textContent = catalogItems.length + (catalogItems.length === 1 ? ' title' : ' titles');
     catalogPage = 1;
     renderCatalogPage();
+    renderedInitial = true;
+    try { sessionStorage.setItem('amz_catalog_cache_v1', JSON.stringify(catalogItems.slice(0, 120))); } catch (_) {}
+  } else if (!category && !q) {
+    try {
+      const cached = JSON.parse(sessionStorage.getItem('amz_catalog_cache_v1') || '[]');
+      if (Array.isArray(cached) && cached.length) {
+        catalogItems = cached;
+        renderSpotlight(catalogItems);
+        renderTrending(catalogItems);
+        countEl.textContent = catalogItems.length + (catalogItems.length === 1 ? ' title' : ' titles');
+        catalogPage = 1;
+        renderCatalogPage();
+      }
+    } catch (_) {}
   }
-  load();
+  if (!renderedInitial) load();
 })();
 </script>
 {% endblock %}
