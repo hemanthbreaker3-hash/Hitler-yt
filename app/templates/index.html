@@ -286,20 +286,18 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
     play.className = 'play-hint';
     play.innerHTML = '<span>▶</span>';
 
-    const topBadges = document.createElement('div');
-    topBadges.className = 'card-top-badges';
-    const qPill = document.createElement('span');
-    qPill.className = 'badge-quality';
-    qPill.textContent = '1080P';
-    topBadges.appendChild(qPill);
     const rVal = Number(p && p.rating);
     if (Number.isFinite(rVal) && rVal > 0) {
+      const topBadges = document.createElement('div');
+      topBadges.className = 'card-top-badges';
       const rPill = document.createElement('span');
       rPill.className = 'badge-rating';
       rPill.textContent = '★ ' + rVal.toFixed(1);
       topBadges.appendChild(rPill);
+      media.append(img, play, topBadges);
+    } else {
+      media.append(img, play);
     }
-    media.append(img, play, topBadges);
 
     const info = document.createElement('div');
     info.className = 'info';

@@ -662,6 +662,8 @@ _miniapp_client = None
 _miniapp_client_token: str | None = None
 _miniapp_start_lock = asyncio.Lock()
 _awaiting_miniapp: dict[int, str] = {}
+_miniapp_pending_fsub: dict[int, dict] = {}
+_miniapp_keepalive_task = None
 
 
 async def _get_miniapp_website_url() -> str:
@@ -707,8 +709,117 @@ async def _set_miniapp_menu_button(token: str, site_url: str) -> None:
         logger.debug("setChatMenuButton failed: %s", e)
 
 
+async def _resolve_miniapp_target_path(payload: str) -> str:
+    p = (payload or "").strip()
+    if not p or p == "web":
+        return ""
+    if p.startswith("p_"):
+        try:
+            import base64
+            b = p[2:]
+            b += "=" * ((4 - len(b) % 4) % 4)
+            decoded = base64.urlsafe_b64decode(b.encode("ascii")).decode("utf-8", errors="ignore")
+            if decoded.startswith("/") and not decoded.startswith("//"):
+                return decoded
+        except Exception:
+            return ""
+    if p.startswith("h_"):
+        code = p[2:].strip()
+        if code:
+            try:
+                doc = await db.miniapp_handoffs.find_one({"_id": code})
+                dp = str((doc or {}).get("path") or "")
+                if dp.startswith("/") and not dp.startswith("//"):
+                    return dp
+            except Exception:
+                pass
+    return ""
+
+
+async def _deliver_miniapp_open_button(target_client, user_id: int, payload: str = "", reply_target=None, is_edit: bool = False, verified_banner: bool = False):
+    from cbgram.types import WebAppInfo
+    site_url = await _get_miniapp_website_url()
+    if not site_url or not site_url.startswith("https://"):
+        msg = (
+            "⚠️ <b>Website HTTPS URL is not configured yet.</b>\n\n"
+            "Admin: set a public HTTPS URL with <code>/baseurl https://...</code> first."
+        )
+        if reply_target and is_edit:
+            await reply_target.edit_text(msg, parse_mode=ParseMode.HTML)
+        elif reply_target:
+            await reply_target.reply(msg, parse_mode=ParseMode.HTML)
+        else:
+            await target_client.send_message(user_id, msg, parse_mode=ParseMode.HTML)
+        return
+
+    target_path = await _resolve_miniapp_target_path(payload)
+    open_url = site_url.rstrip("/") + target_path if target_path else site_url
+    kb = _kb([[InlineKeyboardButton("🌐 Click to Open Website", web_app=WebAppInfo(url=open_url))]])
+    header = "✅ <b>Joined &amp; Verified!</b>\n\n" if verified_banner else f"🎬 <b>{html.escape(settings.BRANDING)} Mini App</b>\n\n"
+    txt = header + "Click the button below to open the website inside Telegram:"
+    if reply_target and is_edit:
+        await reply_target.edit_text(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+    elif reply_target:
+        await reply_target.reply(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+    else:
+        await target_client.send_message(user_id, txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+
+
+async def _ensure_miniapp_keepalive():
+    """Gentle FloodWait-safe background FSub watcher (no unnecessary bot restarts)."""
+    global _miniapp_keepalive_task
+    if _miniapp_keepalive_task is not None and not _miniapp_keepalive_task.done():
+        return
+
+    async def _loop():
+        import time as _t
+        from cbgram.errors import FloodWait
+        while True:
+            try:
+                await asyncio.sleep(12)
+                if _miniapp_client is None or not _miniapp_pending_fsub:
+                    continue
+                now = _t.monotonic()
+                for uid in [u for u, info in list(_miniapp_pending_fsub.items()) if now > info.get("expires", 0)]:
+                    _miniapp_pending_fsub.pop(uid, None)
+                if not _miniapp_pending_fsub:
+                    continue
+                runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
+                fsub_list = runtime.get("miniapp_fsub") or runtime.get("runtime_fsub") or []
+                if not fsub_list:
+                    _miniapp_pending_fsub.clear()
+                    continue
+                from app.utils.fsub import check_custom_fsub_status
+                for uid, info in list(_miniapp_pending_fsub.items())[:25]:
+                    try:
+                        ok, _, _ = await check_custom_fsub_status(_miniapp_client, uid, fsub_list)
+                        if ok:
+                            _miniapp_pending_fsub.pop(uid, None)
+                            await _deliver_miniapp_open_button(
+                                _miniapp_client, uid, payload=info.get("payload", ""), verified_banner=True
+                            )
+                        await asyncio.sleep(0.4)
+                    except FloodWait as fw:
+                        await asyncio.sleep(min(int(getattr(fw, "value", 5)) + 1, 60))
+                        break
+                    except Exception:
+                        pass
+            except asyncio.CancelledError:
+                break
+            except FloodWait as fw:
+                await asyncio.sleep(min(int(getattr(fw, "value", 5)) + 1, 60))
+            except Exception as exc:
+                logger.debug("Mini App watcher error: %s", exc)
+
+    _miniapp_keepalive_task = asyncio.create_task(_loop())
+
+
 async def stop_miniapp_client() -> None:
-    global _miniapp_client, _miniapp_client_token
+    global _miniapp_client, _miniapp_client_token, _miniapp_keepalive_task
+    if _miniapp_keepalive_task is not None and not _miniapp_keepalive_task.done():
+        _miniapp_keepalive_task.cancel()
+        _miniapp_keepalive_task = None
+    _miniapp_pending_fsub.clear()
     if _miniapp_client is not None:
         try:
             await _miniapp_client.stop()
@@ -719,7 +830,7 @@ async def stop_miniapp_client() -> None:
 
 
 async def start_miniapp_client(token: str, username: str | None = None) -> dict:
-    """Start a dedicated bot that strictly serves the Website as a Telegram Mini App with FSub."""
+    """Start a dedicated 24/7 bot that strictly serves the Website as a Telegram Mini App with FSub."""
     global _miniapp_client, _miniapp_client_token
     async with _miniapp_start_lock:
         clean = (token or "").strip()
@@ -734,12 +845,19 @@ async def start_miniapp_client(token: str, username: str | None = None) -> dict:
                 me = await _miniapp_client.get_me()
             except Exception:
                 pass
+            await _ensure_miniapp_keepalive()
             return {
                 "username": getattr(me, "username", None) or username or "",
                 "already_running": True,
             }
 
-        await stop_miniapp_client()
+        if _miniapp_client is not None:
+            try:
+                await _miniapp_client.stop()
+            except Exception:
+                pass
+            _miniapp_client = None
+            _miniapp_client_token = None
 
         client = Client(
             name=f"miniapp_{clean.split(':', 1)[0]}",
@@ -751,35 +869,8 @@ async def start_miniapp_client(token: str, username: str | None = None) -> dict:
             max_concurrent_transmissions=8,
         )
 
-        from cbgram.types import WebAppInfo
-
-        async def _resolve_miniapp_target_path(payload: str) -> str:
-            p = (payload or "").strip()
-            if not p or p == "web":
-                return ""
-            if p.startswith("p_"):
-                try:
-                    import base64
-                    b = p[2:]
-                    b += "=" * ((4 - len(b) % 4) % 4)
-                    decoded = base64.urlsafe_b64decode(b.encode("ascii")).decode("utf-8", errors="ignore")
-                    if decoded.startswith("/") and not decoded.startswith("//"):
-                        return decoded
-                except Exception:
-                    return ""
-            if p.startswith("h_"):
-                code = p[2:].strip()
-                if code:
-                    try:
-                        doc = await db.miniapp_handoffs.find_one({"_id": code})
-                        dp = str((doc or {}).get("path") or "")
-                        if dp.startswith("/") and not dp.startswith("//"):
-                            return dp
-                    except Exception:
-                        pass
-            return ""
-
         async def _send_miniapp_access(target_client, user_id: int, reply_target, is_edit: bool = False, payload: str = ""):
+            import time as _t
             runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
             fsub_list = runtime.get("miniapp_fsub") or runtime.get("runtime_fsub") or []
             cb_data = f"miniapp:fsub:check:{payload}" if payload else "miniapp:fsub:check"
@@ -789,6 +880,10 @@ async def start_miniapp_client(token: str, username: str | None = None) -> dict:
                     target_client, user_id, fsub_list, callback_data=cb_data
                 )
                 if not ok:
+                    _miniapp_pending_fsub[user_id] = {
+                        "payload": payload,
+                        "expires": _t.monotonic() + 900.0,
+                    }
                     kb = _kb(invite_rows) if invite_rows else None
                     if is_edit:
                         await reply_target.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=kb)
@@ -796,70 +891,80 @@ async def start_miniapp_client(token: str, username: str | None = None) -> dict:
                         await reply_target.reply(body, parse_mode=ParseMode.HTML, reply_markup=kb)
                     return
 
-            site_url = await _get_miniapp_website_url()
-            if not site_url or not site_url.startswith("https://"):
-                msg = (
-                    "⚠️ <b>Website HTTPS URL is not configured yet.</b>\n\n"
-                    "Admin: set a public HTTPS URL with <code>/baseurl https://...</code> first."
-                )
-                if is_edit:
-                    await reply_target.edit_text(msg, parse_mode=ParseMode.HTML)
-                else:
-                    await reply_target.reply(msg, parse_mode=ParseMode.HTML)
-                return
-
-            target_path = await _resolve_miniapp_target_path(payload)
-            open_url = site_url.rstrip("/") + target_path if target_path else site_url
-            kb = _kb([[InlineKeyboardButton("🌐 Click to Open Website", web_app=WebAppInfo(url=open_url))]])
-            txt = (
-                f"🎬 <b>{html.escape(settings.BRANDING)} Mini App</b>\n\n"
-                "Click the button below to open the website inside Telegram:"
+            _miniapp_pending_fsub.pop(user_id, None)
+            await _deliver_miniapp_open_button(
+                target_client, user_id, payload=payload, reply_target=reply_target, is_edit=is_edit, verified_banner=is_edit
             )
-            if is_edit:
-                await reply_target.edit_text(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
-            else:
-                await reply_target.reply(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
 
         @client.on_message(filters.private)
         async def miniapp_private_handler(c, message: Message):
-            user = message.from_user
-            if not user or user.is_bot:
-                return
-            payload = ""
-            parts = (message.text or "").split(maxsplit=1)
-            if len(parts) > 1 and parts[0].lower().startswith("/start"):
-                payload = parts[1].strip()
-            await _send_miniapp_access(c, user.id, message, is_edit=False, payload=payload)
+            try:
+                user = message.from_user
+                if not user or user.is_bot:
+                    return
+                payload = ""
+                parts = (message.text or "").split(maxsplit=1)
+                if len(parts) > 1 and parts[0].lower().startswith("/start"):
+                    payload = parts[1].strip()
+                await _send_miniapp_access(c, user.id, message, is_edit=False, payload=payload)
+            except Exception as exc:
+                logger.warning("miniapp_private_handler error: %s", exc)
 
         @client.on_callback_query(filters.regex(r"^miniapp:fsub:check(?::(.+))?$"))
         async def miniapp_fsub_check_cb(c, callback: CallbackQuery):
-            user = callback.from_user
-            if not user or user.is_bot:
-                return
-            payload = (callback.matches[0].group(1) or "").strip() if getattr(callback, "matches", None) else ""
-            cb_data = f"miniapp:fsub:check:{payload}" if payload else "miniapp:fsub:check"
-            runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
-            fsub_list = runtime.get("miniapp_fsub") or runtime.get("runtime_fsub") or []
-            if fsub_list:
-                from app.utils.fsub import check_custom_fsub_status
-                ok, invite_rows, body = await check_custom_fsub_status(
-                    c, user.id, fsub_list, callback_data=cb_data
-                )
-                if not ok:
-                    try:
-                        await callback.answer("Still missing a channel/group — join all, then Try Again.", show_alert=True)
-                    except Exception:
-                        pass
-                    try:
-                        await callback.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=_kb(invite_rows) if invite_rows else None)
-                    except Exception:
-                        pass
-                    return
             try:
-                await callback.answer("✅ Verified!", show_alert=False)
+                user = callback.from_user
+                if not user or user.is_bot:
+                    return
+                payload = (callback.matches[0].group(1) or "").strip() if getattr(callback, "matches", None) else ""
+                cb_data = f"miniapp:fsub:check:{payload}" if payload else "miniapp:fsub:check"
+                runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
+                fsub_list = runtime.get("miniapp_fsub") or runtime.get("runtime_fsub") or []
+                if fsub_list:
+                    from app.utils.fsub import check_custom_fsub_status
+                    ok, invite_rows, body = await check_custom_fsub_status(
+                        c, user.id, fsub_list, callback_data=cb_data
+                    )
+                    if not ok:
+                        try:
+                            await callback.answer("Still missing a channel/group — join all, then Try Again.", show_alert=True)
+                        except Exception:
+                            pass
+                        try:
+                            await callback.message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=_kb(invite_rows) if invite_rows else None)
+                        except Exception:
+                            pass
+                        return
+                _miniapp_pending_fsub.pop(user.id, None)
+                try:
+                    await callback.answer("✅ Verified!", show_alert=False)
+                except Exception:
+                    pass
+                await _send_miniapp_access(c, user.id, callback.message, is_edit=True, payload=payload)
+            except Exception as exc:
+                logger.warning("miniapp_fsub_check_cb error: %s", exc)
+
+        @client.on_chat_member_updated()
+        async def miniapp_member_joined_event(c, update):
+            try:
+                u = getattr(update, "new_chat_member", None) and getattr(update.new_chat_member, "user", None)
+                if not u or u.is_bot:
+                    return
+                uid = int(u.id)
+                info = _miniapp_pending_fsub.get(uid)
+                if not info:
+                    return
+                runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
+                fsub_list = runtime.get("miniapp_fsub") or runtime.get("runtime_fsub") or []
+                if fsub_list:
+                    from app.utils.fsub import check_custom_fsub_status
+                    ok, _, _ = await check_custom_fsub_status(c, uid, fsub_list)
+                    if not ok:
+                        return
+                _miniapp_pending_fsub.pop(uid, None)
+                await _deliver_miniapp_open_button(c, uid, payload=info.get("payload", ""), verified_banner=True)
             except Exception:
                 pass
-            await _send_miniapp_access(c, user.id, callback.message, is_edit=True, payload=payload)
 
         await client.start()
         me = await client.get_me()
@@ -872,7 +977,8 @@ async def start_miniapp_client(token: str, username: str | None = None) -> dict:
         await _set_miniapp_menu_button(clean, site_url)
         _miniapp_client = client
         _miniapp_client_token = clean
-        logger.info("Mini App bot @%s started (website=%s)", resolved_username, site_url)
+        await _ensure_miniapp_keepalive()
+        logger.info("Mini App bot @%s started 24/7 (website=%s)", resolved_username, site_url)
         return {"username": resolved_username, "already_running": False}
 
 

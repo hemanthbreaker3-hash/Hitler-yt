@@ -85,7 +85,6 @@
              alt="{{ p.title }} backdrop" loading="lazy" decoding="async">
         <div class="play-hint"><span>▶</span></div>
         <div class="card-top-badges">
-          <span class="badge-quality">1080P</span>
           {% if p.rating is not none and p.rating > 0 %}<span class="badge-rating">★ {{ '%.1f'|format(p.rating|float) }}</span>{% endif %}
         </div>
       </div>
