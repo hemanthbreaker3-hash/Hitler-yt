@@ -1187,9 +1187,21 @@ function renderBaseLayout({ title = 'HITLER YT', headExtra = '', content = '' })
         const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
         if (!a) return;
         const href = a.getAttribute('href') || '';
+        if (!href || href === '#') return;
         if (/^https?:\/\/t\.me\//i.test(href) && typeof tg.openTelegramLink === 'function') {
           e.preventDefault();
           tg.openTelegramLink(href);
+          return;
+        }
+        const isDl = a.hasAttribute('download') || /\/dl\//i.test(href) || (a.classList && a.classList.contains('cf-media-btn') && !a.classList.contains('watch-btn'));
+        if (isDl && typeof tg.openLink === 'function') {
+          e.preventDefault();
+          try {
+            const abs = new URL(href, location.origin).toString();
+            tg.openLink(abs, { try_instant_view: false });
+          } catch (_) {
+            tg.openLink(href, { try_instant_view: false });
+          }
         }
       });
 
@@ -3174,6 +3186,15 @@ function renderWatchHtml(file, settings, streamBaseUrl, extra = {}) {
   .audio-track-select{transition:border-color .15s}
   .audio-track-select:focus,.audio-track-select:hover{border-color:#60a5fa}
   .p4u-stage .p4u-center-play { display: none !important; }
+  
+  /* Enhanced Watch UI & Mobile Mini-App Polish */
+  .p4u-stage{border:1px solid rgba(139,92,246,.32)!important;box-shadow:0 24px 64px rgba(0,0,0,.75),0 0 28px rgba(59,130,246,.12)!important}
+  .p4u-below-bar{backdrop-filter:blur(14px);box-shadow:0 10px 28px rgba(0,0,0,.35)}
+  .p4u-up-btn,.p4u-ep-pill{transition:transform .16s ease,border-color .16s ease,background .16s ease,box-shadow .16s ease}
+  .p4u-up-btn:hover,.p4u-ep-pill:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 6px 16px rgba(59,130,246,.2)}
+  .side-ep-btn.active{box-shadow:0 6px 18px rgba(255,42,75,.22)}
+  body{padding-bottom:env(safe-area-inset-bottom,0px)}
+
   .p4u-pop { z-index: 80 !important; max-height: 72%; overflow-y: auto; -webkit-overflow-scrolling: touch; }
   .ext-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   @media(min-width:961px){.watch-side{position:sticky;top:88px}}
@@ -3221,13 +3242,13 @@ function renderWatchHtml(file, settings, streamBaseUrl, extra = {}) {
     <div class="p4u-below-bar">
       <button type="button" class="p4u-ep-pill" id="prevGroupBtn" disabled>← Previous</button>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        ${watchGroups.length > 1 ? '<button type="button" class="p4u-up-btn" id="episodesDrawerBtn">^ EPISODES</button>' : ''}
+        ${watchGroups.length >= 1 ? '<button type="button" class="p4u-up-btn" id="episodesDrawerBtn">^ EPISODES</button>' : ''}
         <button type="button" class="p4u-up-btn" id="pcSwitchBtn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg> Switch</button>
         <button type="button" class="p4u-up-btn" id="pcHideCtrlBtn" aria-pressed="false" title="Hide or show player overlay controls">👁 Hide Controls</button>
       </div>
       <button type="button" class="p4u-ep-pill" id="nextGroupBtn" disabled>Next Episode →</button>
     </div>
-    ${watchGroups.length > 1 ? `<div class="watch-side-card side-eps" id="sideEpsCard" style="margin-top:14px"><h3>Episodes / Seasons</h3><div class="side-season-bar" id="sideSeasonBar"></div><div class="side-ep-tools"><select id="seasonFilter" aria-label="Select season"><option value="all">All Seasons</option></select><input id="episodeSearch" type="search" placeholder="Search EP…"></div><div class="side-ep-list" id="sideEpList"></div><div class="side-ep-count" id="episodeCount"></div></div>` : ''}
+    ${watchGroups.length >= 1 ? `<div class="watch-side-card side-eps" id="sideEpsCard" style="margin-top:14px"><h3>Episodes / Seasons</h3><div class="side-season-bar" id="sideSeasonBar"></div><div class="side-ep-tools"><select id="seasonFilter" aria-label="Select season"><option value="all">All Seasons</option></select><input id="episodeSearch" type="search" placeholder="Search EP…"></div><div class="side-ep-list" id="sideEpList"></div><div class="side-ep-count" id="episodeCount"></div></div>` : ''}
     <div class="watch-info-card">
       <h1>${escapeHtml(file.filename || 'Media')}</h1>
       <div class="watch-meta-pills">
@@ -3683,7 +3704,7 @@ function copyTextSafe(text, msg) {
         btn.textContent = '🚀 Launch ' + pLabel;
         bar.append(txt, btn);
         wrapper?.parentNode?.insertBefore(bar, wrapper);
-        setTimeout(() => { try { window.location.href = pHref; } catch (_) {} }, 250);
+        setTimeout(() => { try { window.location.href = pHref; } catch (_) {} }, 150);
       }
     }
   } catch (_) {}
@@ -3699,7 +3720,7 @@ document.getElementById('pcDownloadBtn')?.addEventListener('click', (e) => {
   e.stopPropagation();
   const tg = window.Telegram && window.Telegram.WebApp;
   if (tg && tg.initData && typeof tg.openLink === 'function') {
-    tg.openLink(DL_URL, { try_instant_view: false });
+    tg.openLink(new URL(DL_URL, window.location.origin).toString(), { try_instant_view: false });
     showToast(DOWNLOADS_ENABLED ? 'Opening download in browser…' : 'Opening Telegram bot…');
     return;
   }
@@ -3712,7 +3733,7 @@ document.getElementById('infoDlBtn')?.addEventListener('click', (e) => {
   const tg = window.Telegram && window.Telegram.WebApp;
   if (tg && tg.initData && typeof tg.openLink === 'function') {
     e.preventDefault();
-    tg.openLink(DL_URL, { try_instant_view: false });
+    tg.openLink(new URL(DL_URL, window.location.origin).toString(), { try_instant_view: false });
     showToast('Opening download in browser…');
   }
 });
@@ -3877,7 +3898,7 @@ document.addEventListener('click', (e) => {
   const count = document.getElementById('episodeCount');
   const seasonBar = document.getElementById('sideSeasonBar');
   const card = document.getElementById('sideEpsCard');
-  if (!list || !Array.isArray(WATCH_GROUPS) || WATCH_GROUPS.length <= 1) {
+  if (!list || !Array.isArray(WATCH_GROUPS) || WATCH_GROUPS.length === 0) {
     if (card) card.style.display = 'none';
     return;
   }
@@ -3906,7 +3927,7 @@ document.addEventListener('click', (e) => {
   const seasons = [...new Set(parsedRows.map(r => r.p.s))].sort((a, b) => a - b);
   const useSeasons = seasons.length > 0;
   const curRow = parsedRows.find(r => r.idx === GROUP_INDEX);
-  let selected = useSeasons ? (curRow ? String(curRow.p.s) : String(seasons[0])) : 'extra';
+  let selected = useSeasons ? ((extraRows.length > 0 && !curRow) ? 'all' : (curRow ? String(curRow.p.s) : String(seasons[0]))) : 'extra';
 
   if (seasonSelect) {
     seasonSelect.innerHTML = '';
@@ -3938,6 +3959,12 @@ document.addEventListener('click', (e) => {
 
   if (seasonBar) {
     seasonBar.innerHTML = '';
+    if (useSeasons && (seasons.length > 1 || extraRows.length > 0)) {
+      const ab = document.createElement('button'); ab.type = 'button'; ab.dataset.season = 'all';
+      ab.textContent = 'All (' + (parsedRows.length + extraRows.length) + ')';
+      ab.onclick = () => { setSeasonUI('all'); render(); };
+      seasonBar.appendChild(ab);
+    }
     if (useSeasons) {
       seasons.forEach(s => {
         const n = parsedRows.filter(r => r.p.s === s).length;
@@ -4197,7 +4224,7 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
     });
   } catch (_) {
     hideLoading();
-    showToast('Movi-Player failed to load — tap Retry or use External Player');
+    showToast('HITLER YT Player failed to load — tap Retry or use External Player');
   }
 };
 window.__bootMoviPlayer();

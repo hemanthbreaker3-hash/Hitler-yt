@@ -461,6 +461,7 @@
   </div>
 <script>
 (function initUpdateChannelPopup(){
+  try { const tg = window.Telegram && window.Telegram.WebApp; if (tg && tg.initData && String(tg.initData).length > 0) return; } catch (_) {}
   const modal = document.getElementById('ucJoinModal');
   const closeBtn = document.getElementById('ucCloseBtn');
   const laterBtn = document.getElementById('ucLaterBtn');
@@ -615,9 +616,21 @@
         const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
         if (!a) return;
         const href = a.getAttribute('href') || '';
+        if (!href || href === '#') return;
         if (/^https?:\/\/t\.me\//i.test(href) && typeof tg.openTelegramLink === 'function') {
           e.preventDefault();
           tg.openTelegramLink(href);
+          return;
+        }
+        const isDl = a.hasAttribute('download') || /\/dl\//i.test(href) || (a.classList && a.classList.contains('cf-media-btn') && !a.classList.contains('watch-btn'));
+        if (isDl && typeof tg.openLink === 'function') {
+          e.preventDefault();
+          try {
+            const abs = new URL(href, location.origin).toString();
+            tg.openLink(abs, { try_instant_view: false });
+          } catch (_) {
+            tg.openLink(href, { try_instant_view: false });
+          }
         }
       });
 
