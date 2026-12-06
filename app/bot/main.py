@@ -296,24 +296,28 @@ async def deliver_filestore_file(client, user_id: int, file_data: dict, reply_to
         asyncio.create_task(_auto_delete_messages(client, user_id, ids_to_delete, delay_sec))
     return True
 
-async def deliver_filestore_bundle(client, user_id: int, bundle_token: str, reply_to_message: Message | None = None) -> int:
+async def deliver_filestore_bundle(client, user_id: int, bundle_token: str, reply_to_message: Message | None = None) -> tuple[int, str | None]:
     """Deliver all files in a combined grp_<token> bundle sequentially, each with buttons attached directly."""
-    doc = await db.filestore_bundles.find_one({"_id": f"grp:{bundle_token}"})
+    tok = (bundle_token or "").strip()
+    doc = await db.filestore_bundles.find_one({"_id": f"grp:{tok}"}) or await db.filestore_bundles.find_one({"_id": tok})
     codes = list((doc or {}).get("codes") or [])
     if not codes:
-        return 0
+        return -1, "Bundle not found or expired."
     delivered = 0
+    last_err = None
     for code in codes:
         fdata = await files_col.find_one({"short_code": str(code)})
         if not fdata:
+            last_err = f"File {code} missing from database"
             continue
         try:
             await deliver_filestore_file(client, user_id, fdata, reply_to_message=reply_to_message)
             delivered += 1
             await asyncio.sleep(0.15)
         except Exception as exc:
+            last_err = str(exc)
             logger.warning("Bundle delivery failed for code=%s: %s", code, exc)
-    return delivered
+    return delivered, last_err
 
 
 
@@ -945,11 +949,13 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
                         reply_markup=_kb(invite_rows) if invite_rows else None,
                     )
                     return
-                cnt = await deliver_filestore_bundle(c, uid, gtok, message)
+                cnt, b_err = await deliver_filestore_bundle(c, uid, gtok, message)
                 if cnt > 0:
                     await record_filestore_user(user, delivered=True)
-                else:
+                elif cnt == -1:
                     await message.reply("❌ Files not found or bundle expired.")
+                else:
+                    await message.reply(f"❌ <b>Could not deliver files:</b> <code>{html.escape(str(b_err or 'Unknown error')[:200])}</code>", parse_mode=ParseMode.HTML)
                 return
             code = payload[5:] if payload.lower().startswith("file_") else payload
             code = code.strip()
@@ -1007,9 +1013,13 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
             except Exception:
                 pass
             if code and code.startswith("grp_") and not _is_duplicate_fs_delivery(uid, code):
-                cnt = await deliver_filestore_bundle(c, uid, code[4:], callback.message)
+                cnt, b_err = await deliver_filestore_bundle(c, uid, code[4:], callback.message)
                 if cnt > 0:
                     await record_filestore_user(user, delivered=True)
+                elif cnt == -1:
+                    await callback.message.reply("❌ Files not found or bundle expired.")
+                else:
+                    await callback.message.reply(f"❌ <b>Could not deliver files:</b> <code>{html.escape(str(b_err or 'Unknown error')[:200])}</code>", parse_mode=ParseMode.HTML)
                 return
             if code and not _is_duplicate_fs_delivery(uid, code):
                 file_data = await files_col.find_one({"short_code": code})
@@ -1125,7 +1135,7 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
             BotCommand("autoubdate", "Auto-post new/updated pages to channels (admin)"),
             BotCommand("languages", "Set languages for a catalog page (admin)"),
                 BotCommand("stats", "FileStore users & stats (admin)"),
-                BotCommand("fspanel", "genlink", "stats", "autoubdate", "autoupdate", "Manage admins, fsub, auto-delete (admin)"),
+                BotCommand("fspanel", "Manage admins, fsub, auto-delete (admin)"),
                 BotCommand("ping", "Check bot latency"),
             ])
         except Exception as e:
@@ -1478,7 +1488,8 @@ async def setup_bot_commands(bot):
             BotCommand("password", "Set website panel password (admin)"),
             BotCommand("backendurl", "Set backend / ngrok URL (admin)"),
             BotCommand("baseurl", "Set primary / ngrok URL (admin)"),
-            BotCommand("duckdns", "dyn6", "dynv6", "Configure DuckDNS dynamic DNS (admin)"),
+            BotCommand("duckdns", "Configure DuckDNS dynamic DNS (admin)"),
+            BotCommand("dynv6", "Configure Dynv6 dynamic DNS (admin)"),
             BotCommand("dynu", "Dynu DDNS/API status, guide, test & off (admin)"),
             BotCommand("dynuhost", "Set Dynu hostname (admin)"),
             BotCommand("dynukey", "Set Dynu API Key auth (admin)"),
@@ -4257,13 +4268,7 @@ def register_handlers(bot):
     @bot.on_message(
         filters.private
         & filters.text
-        & ~filters.command([
-            "start", "fspanel", "panel", "filestore",
-            "batch", "ss", "sv", "mi", "stats", "broadcast", "ban", "unban",
-            "autodel", "del", "addgroups", "done", "changeposter", "save", "link", "addbots", "shorteners",
-            "search", "username", "password", "backendurl", "baseurl",
-            "categories", "edit", "manage", "button", "miniapp", "languages", "autoubdate", "autoupdate",
-        ])
+        & ~filters.regex(r"^/(?!cancel\b)")
     )
     async def fspanel_text_input(client, message: Message):
         """Decorator entry — delegates to helper so main text handler can also call it."""
@@ -5733,8 +5738,11 @@ def register_handlers(bot):
                     await message.reply(chunk, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
         except Exception as e:
+            import traceback as _tb_mod
             logger.exception("batch_command failed: %s", e)
-            err = f"❌ <b>Batch failed</b>\n\n<code>{html.escape(type(e).__name__)}: {html.escape(str(e)[:300])}</code>"
+            _frames = _tb_mod.extract_tb(e.__traceback__) if e.__traceback__ else []
+            _loc = f" ({html.escape(Path(_frames[-1].filename).name)}:{_frames[-1].lineno})" if _frames else ""
+            err = f"❌ <b>Batch failed</b>\n\n<code>{html.escape(type(e).__name__)}: {html.escape(str(e)[:300])}{_loc}</code>"
             try:
                 if status:
                     await status.edit_text(err, parse_mode=ParseMode.HTML)
