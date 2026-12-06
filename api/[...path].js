@@ -3426,28 +3426,28 @@ function renderWatchHtml(file, settings, streamBaseUrl, extra = {}) {
 </div>
 <div class="toast" id="toast"><span id="toast-message">Done</span></div>
 <script>
-const SHORT_CODE = ${safeJsonForScript(file.short_code)};
+let SHORT_CODE = ${safeJsonForScript(file.short_code)};
 let STREAM_ORIGIN = (${safeJsonForScript(cfOrigin)} || window.location.origin).replace(/\\/+$/, '');
 const PLAY_ORIGIN = window.location.origin;
-const PROXY_STREAM_URL = PLAY_ORIGIN + '/stream/' + SHORT_CODE;
-const DIRECT_STREAM_URL = STREAM_ORIGIN + '/stream/' + SHORT_CODE;
+let PROXY_STREAM_URL = PLAY_ORIGIN + '/stream/' + SHORT_CODE;
+let DIRECT_STREAM_URL = STREAM_ORIGIN + '/stream/' + SHORT_CODE;
 const HAS_DIRECT_TUNNEL = /^https:\\/\\//i.test(STREAM_ORIGIN) && !STREAM_ORIGIN.includes('vercel.app') && !STREAM_ORIGIN.includes('pages.dev');
 const IS_SAME_VPS_HOST = !PLAY_ORIGIN.includes('vercel.app') && !PLAY_ORIGIN.includes('pages.dev');
-const STREAM_URL = IS_SAME_VPS_HOST ? PROXY_STREAM_URL : (HAS_DIRECT_TUNNEL ? DIRECT_STREAM_URL : PROXY_STREAM_URL);
+let STREAM_URL = IS_SAME_VPS_HOST ? PROXY_STREAM_URL : (HAS_DIRECT_TUNNEL ? DIRECT_STREAM_URL : PROXY_STREAM_URL);
 const FILE_NAME = ${safeJsonForScript(file.filename || 'video.mkv')};
 const EXT_FILE_PART = '/' + encodeURIComponent(FILE_NAME || 'video.mkv');
-const EXTERNAL_STREAM_URL = (IS_SAME_VPS_HOST ? PROXY_STREAM_URL : DIRECT_STREAM_URL) + EXT_FILE_PART;
+let EXTERNAL_STREAM_URL = (IS_SAME_VPS_HOST ? PROXY_STREAM_URL : DIRECT_STREAM_URL) + EXT_FILE_PART;
 const DOWNLOADS_ENABLED = ${safeJsonForScript(downloadsEnabled)};
 const FILESTORE_BOT = ${safeJsonForScript(fsUser)};
-const DL_URL = DOWNLOADS_ENABLED
+let DL_URL = DOWNLOADS_ENABLED
   ? (PLAY_ORIGIN + '/dl/' + SHORT_CODE)
   : (FILESTORE_BOT ? ('https://t.me/' + FILESTORE_BOT + '?start=file_' + SHORT_CODE) : (PLAY_ORIGIN + '/dl/' + SHORT_CODE));
 const PLAYER_MIME = ${safeJsonForScript(file.mime_type || 'video/mp4')};
 const INTENT_MIME = 'video/*';
 const WATCH_GROUPS = ${safeJsonForScript(watchGroups)};
 const TITLE_SLUG = ${safeJsonForScript(titleSlug)};
-const GROUP_INDEX = ${safeJsonForScript(groupIndex)};
-const BUTTON_INDEX = ${safeJsonForScript(buttonIndex)};
+let GROUP_INDEX = ${safeJsonForScript(groupIndex)};
+let BUTTON_INDEX = ${safeJsonForScript(buttonIndex)};
 
 const wrapper = document.getElementById('playerWrapper');
 const mp = document.getElementById('moviPlayer');
@@ -3502,8 +3502,59 @@ function watchHrefFor(gi, bi) {
   return '/watch/' + code + '?' + p.toString();
 }
 function goToGroupButton(gi, bi) {
+  const g = WATCH_GROUPS[gi];
+  const btn = g && g.buttons && g.buttons[bi];
   const href = watchHrefFor(gi, bi);
-  if (href) window.location.href = href;
+  if (!btn || !href) return;
+  const newCode = extractWatchCode(btn.url);
+  if (!newCode) {
+    window.location.href = href;
+    return;
+  }
+  const sameGroup = (gi === GROUP_INDEX);
+  let resumePos = 0;
+  if (sameGroup) {
+    try { resumePos = Math.max(Number(activeEl() && activeEl().currentTime) || 0, Number(getMediaEl() && getMediaEl().currentTime) || 0); } catch (_) {}
+  } else {
+    try { resumePos = parseFloat(localStorage.getItem('ddstream:pos:' + newCode)) || 0; } catch (_) {}
+  }
+
+  SHORT_CODE = newCode;
+  GROUP_INDEX = gi;
+  BUTTON_INDEX = bi;
+  PROXY_STREAM_URL = PLAY_ORIGIN + '/stream/' + SHORT_CODE;
+  DIRECT_STREAM_URL = STREAM_ORIGIN + '/stream/' + SHORT_CODE;
+  STREAM_URL = IS_SAME_VPS_HOST ? PROXY_STREAM_URL : (HAS_DIRECT_TUNNEL ? DIRECT_STREAM_URL : PROXY_STREAM_URL);
+  BACKEND_STREAM_URL = (DIRECT_STREAM_URL !== STREAM_URL) ? DIRECT_STREAM_URL : PROXY_STREAM_URL;
+  EXTERNAL_STREAM_URL = (IS_SAME_VPS_HOST ? PROXY_STREAM_URL : DIRECT_STREAM_URL) + EXT_FILE_PART;
+  DL_URL = DOWNLOADS_ENABLED
+    ? (PLAY_ORIGIN + '/dl/' + SHORT_CODE)
+    : (FILESTORE_BOT ? ('https://t.me/' + FILESTORE_BOT + '?start=file_' + SHORT_CODE) : (PLAY_ORIGIN + '/dl/' + SHORT_CODE));
+  RESUME_KEY = 'ddstream:pos:' + SHORT_CODE;
+
+  triedSoftDecode = false;
+  usedBackendFallback = false;
+  stallRetries = 0;
+  recoveryInFlight = false;
+  clearStallWatch();
+
+  try { history.replaceState(null, '', href); } catch (_) {}
+  try {
+    const dlEl = document.getElementById('infoDlBtn');
+    if (dlEl) dlEl.href = DL_URL;
+    const prevEl = document.getElementById('prevGroupBtn');
+    const nextEl = document.getElementById('nextGroupBtn');
+    if (prevEl) prevEl.disabled = GROUP_INDEX <= 0;
+    if (nextEl) nextEl.disabled = GROUP_INDEX >= WATCH_GROUPS.length - 1;
+    document.querySelectorAll('#sideEpList .side-ep-btn').forEach((el) => {
+      el.classList.toggle('active', Number(el.dataset.gidx) === GROUP_INDEX);
+    });
+    if (typeof renderSwitchMenu === 'function') renderSwitchMenu();
+    if (typeof window.__refreshWatchBundleButtons === 'function') window.__refreshWatchBundleButtons();
+  } catch (_) {}
+
+  const label = [g.name, btn.name].filter(Boolean).join(' · ') || 'Source';
+  loadStreamOnActive(STREAM_URL, resumePos, 'Switched to ' + label);
 }
 
 function forceUnmuteActive() {
@@ -3527,16 +3578,36 @@ function forceUnmuteMovi() { forceUnmuteActive(); }
 function loadStreamOnActive(url, resumeAt, toastMsg) {
   const el = activeEl();
   if (!el) return;
-  const t = Number.isFinite(resumeAt) ? resumeAt : (Number(el.currentTime) || 0);
+  const targetSeek = (typeof resumeAt === 'number' && isFinite(resumeAt) && resumeAt > 0.2) ? resumeAt : 0;
+  let seekApplied = targetSeek <= 0;
   showLoading();
+  const applySeek = () => {
+    if (seekApplied || targetSeek <= 0) return;
+    try {
+      const m = getMediaEl();
+      const cur = Number((m && m.currentTime) || el.currentTime || 0);
+      if (Math.abs(cur - targetSeek) > 1.0) {
+        try { el.currentTime = targetSeek; } catch (_) {}
+        try { if (m && m !== el) m.currentTime = targetSeek; } catch (_) {}
+      }
+      const after = Number((m && m.currentTime) || el.currentTime || 0);
+      if (Math.abs(after - targetSeek) <= 1.5) seekApplied = true;
+    } catch (_) {}
+  };
   const onReady = () => {
-    if (t > 1) { try { el.currentTime = t; } catch (_) {} }
+    applySeek();
     forceUnmuteActive();
+    setPlaybackSpeed(document.getElementById('pcSpeedSelect')?.value || 1);
     hideLoading();
     const p = el.play && el.play();
-    if (p && p.catch) p.catch(() => { syncPlayUI(); hideLoading(); });
+    if (p && p.then) {
+      p.then(() => { setTimeout(applySeek, 120); }).catch(() => { syncPlayUI(); hideLoading(); });
+    }
   };
   el.addEventListener('loadedmetadata', onReady, { once: true });
+  el.addEventListener('loadeddata', applySeek, { once: true });
+  el.addEventListener('canplay', applySeek, { once: true });
+  el.addEventListener('playing', () => { applySeek(); seekApplied = true; }, { once: true });
   el.addEventListener('error', () => { hideLoading(); }, { once: true });
   el.src = url;
   if (typeof el.load === 'function') el.load();
@@ -4144,7 +4215,13 @@ document.addEventListener('click', (e) => {
     rows.forEach(r => {
       const a = document.createElement('a');
       a.className = 'side-ep-btn' + (r.idx === GROUP_INDEX ? ' active' : '');
+      a.dataset.gidx = String(r.idx);
       a.href = watchHrefFor(r.idx, preferredButtonForGroup(r.idx)) || '#';
+      a.onclick = (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault();
+        goToGroupButton(r.idx, preferredButtonForGroup(r.idx));
+      };
       const tag = document.createElement('span'); tag.className = 'ep-tag';
       tag.textContent = r.p ? ('S' + String(r.p.s).padStart(2,'0') + ' · EP ' + String(r.p.e).padStart(2,'0')) : 'EXTRA';
       const nm = document.createElement('span'); nm.className = 'ep-name';
@@ -4159,7 +4236,8 @@ document.addEventListener('click', (e) => {
   render();
 
   // Get Full Season / Extra / All in FileStore Bot
-  (function renderWatchBundleButtons(){
+  function renderWatchBundleButtons(){
+    const curEpRow = parsedRows.find(r => r.idx === GROUP_INDEX);
     if (!FILESTORE_BOT || !TITLE_SLUG) return;
     let bar = document.getElementById('sideBundleBar');
     if (!bar) {
@@ -4252,27 +4330,29 @@ document.addEventListener('click', (e) => {
     }
 
     bar.innerHTML = '';
-    if (curRow && curRow.p && curRow.p.s) {
-      const sn = curRow.p.s;
+    if (curEpRow && curEpRow.p && curEpRow.p.s) {
+      const sn = curEpRow.p.s;
       bar.appendChild(mkBundleBtn('📦 Get Full Season ' + sn, 'season', sn, 'linear-gradient(135deg,#16a34a,#15803d)'));
     } else if (extraRows.length) {
       bar.appendChild(mkBundleBtn('📦 Get Full Extra', 'extra', null, 'linear-gradient(135deg,#16a34a,#15803d)'));
     }
-    if (useSeasons && extraRows.length && curRow && curRow.p) {
+    if (useSeasons && extraRows.length && curEpRow && curEpRow.p) {
       bar.appendChild(mkBundleBtn('📦 Get Full Extra', 'extra', null, 'linear-gradient(135deg,#0284c7,#1d4ed8)'));
     }
     if (WATCH_GROUPS.length > 1) {
       bar.appendChild(mkBundleBtn('📦 Get All (' + WATCH_GROUPS.length + ')', 'all', null, 'linear-gradient(135deg,#dc2626,#2563eb)'));
     }
-  })();
+  }
+  window.__refreshWatchBundleButtons = renderWatchBundleButtons;
+  renderWatchBundleButtons();
 
 })();
 
 
 // Strict Movi-Player v0.4.1 Only — Buffering & Software-Decode Recovery (No Fallback Engines)
 let stallRetries = 0, lastProgressAt = Date.now(), lastTimeVal = -1, recoveryInFlight = false, stallTimer = null, usedBackendFallback = false, isBuffering = false, triedSoftDecode = false;
-const BACKEND_STREAM_URL = (DIRECT_STREAM_URL !== STREAM_URL) ? DIRECT_STREAM_URL : PROXY_STREAM_URL;
-const RESUME_KEY = 'ddstream:pos:' + SHORT_CODE;
+let BACKEND_STREAM_URL = (DIRECT_STREAM_URL !== STREAM_URL) ? DIRECT_STREAM_URL : PROXY_STREAM_URL;
+let RESUME_KEY = 'ddstream:pos:' + SHORT_CODE;
 let pendingResume = 0;
 try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch (_) {}
 
