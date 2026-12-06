@@ -17,6 +17,136 @@ from cbgram import Client, filters
 from cbgram.enums import ParseMode
 from cbgram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, CallbackQuery, BotCommand
 
+# Native Telegram Colored Buttons (Bot API 9.4+: primary=blue, success=green, danger=red)
+import inspect as _inspect_mod
+import httpx as _httpx_mod
+
+_OrigInlineKeyboardButton = InlineKeyboardButton
+try:
+    _IKB_SUPPORTS_STYLE = "style" in _inspect_mod.signature(_OrigInlineKeyboardButton.__init__).parameters
+except Exception:
+    _IKB_SUPPORTS_STYLE = False
+
+_COLOR_TO_TG_STYLE = {
+    "blue": "primary",
+    "primary": "primary",
+    "green": "success",
+    "success": "success",
+    "red": "danger",
+    "danger": "danger",
+}
+
+
+def _normalize_btn_style(val: str | None) -> str | None:
+    if not val:
+        return None
+    return _COLOR_TO_TG_STYLE.get(str(val).strip().lower())
+
+
+def _infer_btn_style(text: str, cb: str | None = None) -> str | None:
+    t = (text or "").lower()
+    if any(k in t for k in ("delete", "remove", "cancel", "disable", "ban", "clear", "trash", "off", "🔴", "🗑", "❌")):
+        return "danger"
+    if any(k in t for k in ("add", "save", "enable", "download", "done", "confirm", "refresh", "bold: on", "🟢", "✅", "➕", "⚡", "📥")):
+        return "success"
+    if any(k in t for k in ("watch", "open", "channel", "font", "back", "help", "search", "panel", "settings", "edit", "🍿", "▶", "📢", "🔤", "⬅", "🌐", "🛠")):
+        return "primary"
+    return None
+
+
+def InlineKeyboardButton(*args, style: str | None = None, **kwargs):
+    norm_style = _normalize_btn_style(style)
+    if norm_style is None:
+        txt = args[0] if args else kwargs.get("text", "")
+        cb = kwargs.get("callback_data")
+        norm_style = _infer_btn_style(str(txt), str(cb) if cb else None)
+    if _IKB_SUPPORTS_STYLE and norm_style:
+        try:
+            btn = _OrigInlineKeyboardButton(*args, style=norm_style, **kwargs)
+            setattr(btn, "_tg_style", norm_style)
+            return btn
+        except TypeError:
+            pass
+    btn = _OrigInlineKeyboardButton(*args, **kwargs)
+    if norm_style:
+        setattr(btn, "_tg_style", norm_style)
+    return btn
+
+
+async def _send_bot_api_colored(
+    bot_token: str,
+    chat_id: int | str,
+    *,
+    text: str = "",
+    media_type: str | None = None,
+    file_id: str | None = None,
+    button_rows: list[list[dict]] | None = None,
+    parse_mode: str = "HTML",
+) -> tuple[bool, dict | None, str]:
+    """Send message or media via Telegram Bot API with native colored inline buttons (style: primary/success/danger)."""
+    if not bot_token:
+        return False, None, "Bot token missing."
+    inline_kb = []
+    for row in (button_rows or []):
+        r_out = []
+        for b in row:
+            item = {"text": str(b.get("text") or "Open")}
+            if b.get("url"):
+                item["url"] = str(b["url"])
+            elif b.get("callback_data"):
+                item["callback_data"] = str(b["callback_data"])
+            st = _normalize_btn_style(b.get("style"))
+            if st:
+                item["style"] = st
+            r_out.append(item)
+        if r_out:
+            inline_kb.append(r_out)
+
+    payload: dict = {"chat_id": chat_id}
+    if inline_kb:
+        payload["reply_markup"] = {"inline_keyboard": inline_kb}
+
+    mtype = (media_type or "").lower()
+    if mtype == "photo" and file_id:
+        method = "sendPhoto"
+        payload["photo"] = file_id
+        if text:
+            payload["caption"] = text
+            payload["parse_mode"] = parse_mode
+    elif mtype == "video" and file_id:
+        method = "sendVideo"
+        payload["video"] = file_id
+        if text:
+            payload["caption"] = text
+            payload["parse_mode"] = parse_mode
+    elif mtype == "document" and file_id:
+        method = "sendDocument"
+        payload["document"] = file_id
+        if text:
+            payload["caption"] = text
+            payload["parse_mode"] = parse_mode
+    elif mtype == "animation" and file_id:
+        method = "sendAnimation"
+        payload["animation"] = file_id
+        if text:
+            payload["caption"] = text
+            payload["parse_mode"] = parse_mode
+    else:
+        method = "sendMessage"
+        payload["text"] = text or "​"
+        payload["parse_mode"] = parse_mode
+
+    try:
+        async with _httpx_mod.AsyncClient(timeout=20.0) as hc:
+            resp = await hc.post(f"https://api.telegram.org/bot{bot_token}/{method}", json=payload)
+            data = resp.json()
+        if data.get("ok"):
+            return True, data.get("result") or {}, "OK"
+        return False, None, str(data.get("description") or f"HTTP {resp.status_code}")
+    except Exception as exc:
+        return False, None, f"{type(exc).__name__}: {exc}"
+
+
 from app.database.connection import (
     files_col,
     users_col,
@@ -83,6 +213,8 @@ _awaiting_restore: set[int] = set()
 # /fspanel await states: user_id -> action
 _awaiting_fspanel: dict[int, str] = {}
 _awaiting_autoupdate: dict[int, dict] = {}
+_awaiting_button: dict[int, dict] = {}
+_pending_button_posts: dict[str, dict] = {}
 
 _awaiting_languages: dict[int, dict] = {}
 _LANG_ABBR_MAP = {
@@ -1613,6 +1745,7 @@ async def setup_bot_commands(bot):
             BotCommand("ip", "Get VPS public IP for DuckDNS (admin)"),
             BotCommand("filestore", "Set FileStore bot for deep-link downloads (admin)"),
             BotCommand("miniapp", "Configure Website Mini App bot & force subscribe (admin)"),
+            BotCommand("button", "Post messages with colored URL buttons to channel (admin)"),
             BotCommand("fspanel", "FileStore panel: admins, fsub, auto-delete (admin)"),
             BotCommand("genlink", "Reply to file/message for deep link (admin)"),
             BotCommand("stats", "FileStore & bot statistics (admin)"),
@@ -2337,6 +2470,9 @@ def register_handlers(bot):
             return
         if raw_override is None and user.id in _awaiting_autoupdate and _is_admin_user(user.id):
             await _handle_autoupdate_text_input(client, message, user)
+            return
+        if raw_override is None and user.id in _awaiting_button and _is_admin_user(user.id):
+            await _handle_button_text_input(client, message, user)
             return
         raw = (raw_override if raw_override is not None else (message.text or "")).strip()
         pending = _awaiting_shortener.get(user.id) if raw_override is None else None
@@ -6147,3 +6283,451 @@ def register_handlers(bot):
                 pass
         finally:
             cleanup_dir(work)
+
+    # ------------------------------------------------------------------
+    # /button — Admin channel post builder with native Telegram colored buttons
+    # ------------------------------------------------------------------
+    _BTN_CFG_ID = "button_post_config"
+
+    async def _get_button_config() -> dict:
+        doc = await db.site_settings.find_one({"_id": _BTN_CFG_ID}) or {}
+        cid = doc.get("channel_id")
+        return {
+            "channel_id": int(cid) if cid is not None else None,
+            "channel_title": str(doc.get("channel_title") or (cid if cid is not None else "")),
+            "channel_username": doc.get("channel_username") or None,
+            "bold_enabled": bool(doc.get("bold_enabled", False)),
+        }
+
+    async def _save_button_config(
+        channel_id: int | None,
+        channel_title: str = "",
+        channel_username: str | None = None,
+        bold_enabled: bool | None = None,
+    ) -> dict:
+        cur = await _get_button_config()
+        new_bold = cur["bold_enabled"] if bold_enabled is None else bool(bold_enabled)
+        patch = {
+            "channel_id": int(channel_id) if channel_id is not None else None,
+            "channel_title": str(channel_title or ""),
+            "channel_username": channel_username or None,
+            "bold_enabled": new_bold,
+        }
+        await db.site_settings.update_one({"_id": _BTN_CFG_ID}, {"$set": patch}, upsert=True)
+        return patch
+
+    def _button_panel_text_kb(cfg: dict) -> tuple[str, InlineKeyboardMarkup]:
+        cid = cfg.get("channel_id")
+        if cid:
+            ch_label = html.escape(cfg.get("channel_title") or str(cid))
+            uname = f" (@{html.escape(cfg['channel_username'])})" if cfg.get("channel_username") else ""
+            ch_line = f"{ch_label}{uname} (<code>{cid}</code>)"
+        else:
+            ch_line = "<i>Not set</i>"
+        bold_on = bool(cfg.get("bold_enabled"))
+        text = (
+            "🎛️ <b>Button Post Settings</b>\n\n"
+            f"• <b>Post Channel:</b> {ch_line}\n"
+            f"• <b>Font Bold:</b> {'✅ ON' if bold_on else '❌ OFF'}\n\n"
+            "💡 <i>Reply to any photo or message with</i> <code>/button</code> <i>to attach colored URL buttons and post to your channel.</i>"
+        )
+        rows = [
+            [
+                InlineKeyboardButton("📢 Post Channel", callback_data="btnpanel:channel", style="primary"),
+                InlineKeyboardButton(
+                    "🔤 Font" + (" (Bold ✅)" if bold_on else ""),
+                    callback_data="btnpanel:font",
+                    style="success" if bold_on else "primary",
+                ),
+            ]
+        ]
+        if cid:
+            rows.append([InlineKeyboardButton("🗑️ Clear Post Channel", callback_data="btnpanel:clear_channel", style="danger")])
+        return text, _kb(rows)
+
+    def _button_font_text_kb(cfg: dict) -> tuple[str, InlineKeyboardMarkup]:
+        bold_on = bool(cfg.get("bold_enabled"))
+        text = (
+            "🔤 <b>Button Post Font Settings</b>\n\n"
+            f"• <b>Bold Text:</b> {'✅ Enabled' if bold_on else '❌ Disabled'}\n\n"
+            "When <b>Bold</b> is enabled, posted message text/captions are automatically formatted in <b>bold</b>."
+        )
+        rows = [
+            [
+                InlineKeyboardButton(
+                    "🅱️ Bold: ON ✅" if bold_on else "🅱️ Bold: OFF",
+                    callback_data="btnpanel:toggle_bold",
+                    style="success" if bold_on else "primary",
+                )
+            ],
+            [InlineKeyboardButton("⬅️ Back", callback_data="btnpanel:home", style="primary")],
+        ]
+        return text, _kb(rows)
+
+    def _parse_button_lines(raw_text: str) -> tuple[list[list[dict]], str | None]:
+        """Parse lines like: B1{blue}: BUTTON NAME : BUTTON URL -r1"""
+        lines = [ln.strip() for ln in (raw_text or "").splitlines() if ln.strip()]
+        if not lines:
+            return [], "No button lines found."
+
+        row_buckets: dict[int, list[dict]] = {}
+        auto_row = 1000
+        line_re = re.compile(
+            r"^(?:B\d+\s*)?(?:\{\s*([a-zA-Z]+)\s*\})?\s*:\s*(.+)$",
+            re.I,
+        )
+        row_flag_re = re.compile(r"(?:^|\s)-r\s*(\d+)\s*$", re.I)
+        url_split_re = re.compile(r"\s*:\s*(?=(?:https?|tg)://)", re.I)
+
+        for idx, orig_ln in enumerate(lines, start=1):
+            ln = orig_ln
+            row_num = None
+            m_row = row_flag_re.search(ln)
+            if m_row:
+                row_num = int(m_row.group(1))
+                ln = ln[:m_row.start()].strip()
+
+            style = None
+            rest = ln
+            m_prefix = line_re.match(ln)
+            if m_prefix:
+                color_raw = (m_prefix.group(1) or "").strip().lower()
+                if color_raw:
+                    style = _normalize_btn_style(color_raw)
+                    if not style:
+                        return [], f"Line {idx}: unsupported color <code>{{{html.escape(color_raw)}}}</code>. Use <code>{{blue}}</code>, <code>{{green}}</code>, or <code>{{red}}</code>."
+                rest = m_prefix.group(2).strip()
+
+            parts = url_split_re.split(rest, maxsplit=1)
+            if len(parts) != 2:
+                return [], f"Line {idx}: invalid format. Use:<br><code>B{idx}{{blue}}: BUTTON NAME : https://example.com</code>"
+            btn_name = parts[0].strip()
+            btn_url = parts[1].strip()
+            if not btn_name:
+                return [], f"Line {idx}: button name cannot be empty."
+            if not re.match(r"^(?:https?|tg)://\S+$", btn_url, re.I):
+                return [], f"Line {idx}: invalid URL <code>{html.escape(btn_url)}</code>."
+
+            if row_num is None:
+                auto_row += 1
+                target_row = auto_row
+            else:
+                target_row = row_num
+
+            row_buckets.setdefault(target_row, []).append({
+                "text": btn_name,
+                "url": btn_url,
+                "style": style,
+            })
+
+        ordered_rows = [row_buckets[k] for k in sorted(row_buckets.keys())]
+        return ordered_rows, None
+
+    @bot.on_message(filters.command("button") & filters.private)
+    async def button_cmd(client, message: Message):
+        user = message.from_user
+        if not user or not _is_admin_user(user.id):
+            return await message.reply("⛔ Admin only command.")
+
+        cfg = await _get_button_config()
+        replied = message.reply_to_message
+        if replied:
+            if not cfg.get("channel_id"):
+                _awaiting_button.pop(user.id, None)
+                return await message.reply(
+                    "⚠️ <b>Post Channel is not set!</b>\nPlease set a Post Channel first using the button below, then reply with <code>/button</code> again.",
+                    reply_markup=_kb([
+                        [
+                            InlineKeyboardButton("📢 Post Channel", callback_data="btnpanel:channel", style="primary"),
+                            InlineKeyboardButton("🔤 Font", callback_data="btnpanel:font", style="primary"),
+                        ]
+                    ]),
+                    parse_mode=ParseMode.HTML,
+                )
+
+            media_type = None
+            file_id = None
+            if getattr(replied, "photo", None):
+                media_type = "photo"
+                file_id = replied.photo.file_id
+            elif getattr(replied, "video", None):
+                media_type = "video"
+                file_id = replied.video.file_id
+            elif getattr(replied, "document", None):
+                media_type = "document"
+                file_id = replied.document.file_id
+            elif getattr(replied, "animation", None):
+                media_type = "animation"
+                file_id = replied.animation.file_id
+
+            raw_content = getattr(replied, "caption", None) or getattr(replied, "text", None) or ""
+            if not media_type and not raw_content.strip():
+                return await message.reply("❌ Replied message has no text or supported media (photo/video/document/animation).")
+
+            _awaiting_button[user.id] = {
+                "step": "buttons",
+                "media_type": media_type,
+                "file_id": file_id,
+                "text": raw_content,
+            }
+            return await message.reply(
+                "🔘 <b>Send Buttons &amp; URLs in this format:</b>\n\n"
+                "<code>B1{blue}: BUTTON NAME : https://example.com</code>\n"
+                "<code>B2{green}: BUTTON NAME : https://example.com</code>\n\n"
+                "<b>Row placement (optional):</b>\n"
+                "<code>B1{blue}: BUTTON 1 : https://example.com -r1</code>\n"
+                "<code>B2{green}: BUTTON 2 : https://example.com -r1</code>\n"
+                "<code>B3{red}: BUTTON 3 : https://example.com -r2</code>\n\n"
+                "• <b>Colors:</b> <code>{blue}</code>, <code>{green}</code>, <code>{red}</code> (or omit for default)\n"
+                "• Same <code>-r1</code> puts buttons side-by-side on Row 1; <code>-r2</code> goes below on Row 2.\n"
+                "• Send <code>/cancel</code> to abort.",
+                parse_mode=ParseMode.HTML,
+            )
+
+        text, kb = _button_panel_text_kb(cfg)
+        await message.reply(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+    @bot.on_callback_query(filters.regex(r"^btnpanel:"))
+    async def button_panel_cb(client, cq: CallbackQuery):
+        user = cq.from_user
+        if not user or not _is_admin_user(user.id):
+            return await cq.answer("⛔ Admin only.", show_alert=True)
+        action = (cq.data or "").split(":", 1)[1]
+        cfg = await _get_button_config()
+
+        if action == "home":
+            _awaiting_button.pop(user.id, None)
+            text, kb = _button_panel_text_kb(cfg)
+            await cq.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+            return await cq.answer()
+
+        if action == "font":
+            text, kb = _button_font_text_kb(cfg)
+            await cq.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+            return await cq.answer()
+
+        if action == "toggle_bold":
+            new_cfg = await _save_button_config(
+                cfg.get("channel_id"),
+                cfg.get("channel_title", ""),
+                cfg.get("channel_username"),
+                bold_enabled=not bool(cfg.get("bold_enabled")),
+            )
+            text, kb = _button_font_text_kb(new_cfg)
+            await cq.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+            return await cq.answer("Bold enabled ✅" if new_cfg["bold_enabled"] else "Bold disabled")
+
+        if action == "clear_channel":
+            new_cfg = await _save_button_config(None, "", None, bold_enabled=cfg.get("bold_enabled"))
+            text, kb = _button_panel_text_kb(new_cfg)
+            await cq.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+            return await cq.answer("Post channel cleared")
+
+        if action == "channel":
+            _awaiting_button[user.id] = {"step": "channel"}
+            await cq.message.reply(
+                "📢 <b>Set Post Channel</b>\n\n"
+                "Send the channel ID (e.g. <code>-1001234567890</code>), <code>@username</code>, <code>https://t.me/...</code>, or forward a message from the channel.\n"
+                "<i>Bot admin &amp; post permissions will be verified before saving.</i>\n\n"
+                "Send <code>/cancel</code> to abort.",
+                parse_mode=ParseMode.HTML,
+            )
+            return await cq.answer()
+
+        if action.startswith("confirm_post:"):
+            from app.utils.autoupdate import verify_channel_post_permission
+            tok = action.split(":", 1)[1]
+            draft = _pending_button_posts.get(tok)
+            if not draft or draft.get("user_id") != user.id:
+                return await cq.answer("⚠️ Draft expired. Reply to the message with /button again.", show_alert=True)
+            cid = cfg.get("channel_id")
+            if not cid:
+                return await cq.answer("⚠️ Post Channel is not configured. Run /button to set it first.", show_alert=True)
+
+            await cq.answer("Posting to channel…")
+            await cq.message.edit_text("📤 Verifying channel permissions &amp; posting…", parse_mode=ParseMode.HTML)
+            ok, info, perm_err = await verify_channel_post_permission(client, cid)
+            if not ok:
+                return await cq.message.edit_text(
+                    f"❌ <b>Cannot post to channel:</b> {html.escape(perm_err)}",
+                    reply_markup=_kb([
+                        [InlineKeyboardButton("🔄 Retry Post", callback_data=f"btnpanel:confirm_post:{tok}", style="success")],
+                        [InlineKeyboardButton("❌ Cancel", callback_data=f"btnpanel:cancel_post:{tok}", style="danger")],
+                    ]),
+                    parse_mode=ParseMode.HTML,
+                )
+
+            raw_txt = str(draft.get("text") or "")
+            escaped_txt = html.escape(raw_txt) if raw_txt else ""
+            post_text = f"<b>{escaped_txt}</b>" if (cfg.get("bold_enabled") and escaped_txt) else escaped_txt
+
+            sent_ok, res, send_err = await _send_bot_api_colored(
+                settings.BOT_TOKEN,
+                cid,
+                text=post_text,
+                media_type=draft.get("media_type"),
+                file_id=draft.get("file_id"),
+                button_rows=draft.get("rows") or [],
+                parse_mode="HTML",
+            )
+            if not sent_ok:
+                return await cq.message.edit_text(
+                    f"❌ <b>Failed to post:</b> {html.escape(send_err)}",
+                    reply_markup=_kb([
+                        [InlineKeyboardButton("🔄 Retry Post", callback_data=f"btnpanel:confirm_post:{tok}", style="success")],
+                        [InlineKeyboardButton("❌ Cancel", callback_data=f"btnpanel:cancel_post:{tok}", style="danger")],
+                    ]),
+                    parse_mode=ParseMode.HTML,
+                )
+
+            _pending_button_posts.pop(tok, None)
+            msg_id = (res or {}).get("message_id")
+            uname = cfg.get("channel_username")
+            link_line = ""
+            if msg_id and uname:
+                link_line = f"\n🔗 <a href=\"https://t.me/{html.escape(uname)}/{msg_id}\">View Channel Post</a>"
+            return await cq.message.edit_text(
+                f"✅ <b>Posted to {html.escape(cfg.get('channel_title') or str(cid))}!</b>{link_line}",
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True,
+            )
+
+        if action.startswith("edit_buttons:"):
+            tok = action.split(":", 1)[1]
+            draft = _pending_button_posts.pop(tok, None)
+            if not draft or draft.get("user_id") != user.id:
+                return await cq.answer("⚠️ Draft expired.", show_alert=True)
+            _awaiting_button[user.id] = {
+                "step": "buttons",
+                "media_type": draft.get("media_type"),
+                "file_id": draft.get("file_id"),
+                "text": draft.get("text") or "",
+            }
+            await cq.answer()
+            return await cq.message.edit_text(
+                "✏️ <b>Send updated Buttons &amp; URLs:</b>\n\n"
+                "<code>B1{blue}: BUTTON NAME : https://example.com -r1</code>\n"
+                "<code>B2{green}: BUTTON NAME : https://example.com -r1</code>\n"
+                "<code>B3{red}: BUTTON NAME : https://example.com -r2</code>\n\n"
+                "Send <code>/cancel</code> to abort.",
+                parse_mode=ParseMode.HTML,
+            )
+
+        if action.startswith("cancel_post:"):
+            tok = action.split(":", 1)[1]
+            _pending_button_posts.pop(tok, None)
+            await cq.answer("Cancelled")
+            return await cq.message.edit_text("❌ Post cancelled.", parse_mode=ParseMode.HTML)
+
+    async def _handle_button_text_input(client, message: Message, user):
+        from app.utils.autoupdate import verify_channel_post_permission
+        state = _awaiting_button.pop(user.id, None)
+        if not state:
+            return
+        raw = (message.text or "").strip()
+        if raw.lower() in ("/cancel", "cancel"):
+            return await message.reply("Cancelled.")
+
+        step = state.get("step")
+        if step == "channel":
+            fwd_chat = getattr(message, "forward_from_chat", None)
+            chat_ref = None
+            if fwd_chat and getattr(fwd_chat, "id", None):
+                chat_ref = int(fwd_chat.id)
+            else:
+                tok = raw.split()[0].strip() if raw else ""
+                if "t.me/" in tok:
+                    part = tok.split("t.me/", 1)[1].split("/", 1)[0].split("?", 1)[0]
+                    if part and not part.startswith("+"):
+                        tok = "@" + part.lstrip("@")
+                if tok.lstrip("-").isdigit():
+                    chat_ref = int(tok)
+                elif tok:
+                    chat_ref = tok if tok.startswith("@") else ("@" + tok)
+
+            if not chat_ref:
+                _awaiting_button[user.id] = state
+                return await message.reply("❌ Invalid channel. Send <code>-100...</code> ID, <code>@username</code>, or forward a channel message (or /cancel):", parse_mode=ParseMode.HTML)
+
+            status = await message.reply("🔍 Checking bot admin &amp; post permissions in channel…", parse_mode=ParseMode.HTML)
+            ok, info, err = await verify_channel_post_permission(client, chat_ref)
+            if not ok or not info:
+                _awaiting_button[user.id] = state
+                return await status.edit_text(
+                    f"❌ <b>Permission check failed — channel NOT saved</b>\n\n{html.escape(err)}\n\nMake sure the bot is an <b>Administrator</b> with <b>Post Messages</b> permission, then send the channel ID again (or /cancel).",
+                    parse_mode=ParseMode.HTML,
+                )
+
+            cfg = await _get_button_config()
+            new_cfg = await _save_button_config(
+                info["chat_id"],
+                info["title"],
+                info.get("username"),
+                bold_enabled=cfg.get("bold_enabled"),
+            )
+            text, kb = _button_panel_text_kb(new_cfg)
+            return await status.edit_text(
+                f"✅ <b>Post Channel Saved:</b> {html.escape(info['title'])} (<code>{info['chat_id']}</code>)\n\n" + text,
+                reply_markup=kb,
+                parse_mode=ParseMode.HTML,
+            )
+
+        if step == "buttons":
+            rows, err_msg = _parse_button_lines(raw)
+            if err_msg:
+                _awaiting_button[user.id] = state
+                return await message.reply(f"❌ {err_msg}\n\nPlease fix and send again (or /cancel):", parse_mode=ParseMode.HTML)
+
+            cfg = await _get_button_config()
+            cid = cfg.get("channel_id")
+            if not cid:
+                return await message.reply(
+                    "❌ Post Channel is not set. Run /button to set it first.",
+                    reply_markup=_kb([[InlineKeyboardButton("📢 Set Post Channel", callback_data="btnpanel:channel", style="primary")]]),
+                )
+
+            raw_txt = str(state.get("text") or "")
+            escaped_txt = html.escape(raw_txt) if raw_txt else ""
+            post_text = f"<b>{escaped_txt}</b>" if (cfg.get("bold_enabled") and escaped_txt) else escaped_txt
+
+            # 1. Send live preview with the actual colored buttons to the admin's chat
+            prev_ok, _, prev_err = await _send_bot_api_colored(
+                settings.BOT_TOKEN,
+                message.chat.id,
+                text=post_text,
+                media_type=state.get("media_type"),
+                file_id=state.get("file_id"),
+                button_rows=rows,
+                parse_mode="HTML",
+            )
+            if not prev_ok:
+                _awaiting_button[user.id] = state
+                return await message.reply(f"❌ <b>Preview failed:</b> {html.escape(prev_err)}", parse_mode=ParseMode.HTML)
+
+            # 2. Store draft and show Post / Edit / Cancel controls
+            tok = generate_short_code(10)
+            _pending_button_posts[tok] = {
+                "user_id": user.id,
+                "media_type": state.get("media_type"),
+                "file_id": state.get("file_id"),
+                "text": raw_txt,
+                "rows": rows,
+            }
+            ch_title = html.escape(cfg.get("channel_title") or str(cid))
+            font_lbl = "Bold ✅" if cfg.get("bold_enabled") else "Normal"
+            return await message.reply(
+                f"👀 <b>Post Preview Ready</b>\n"
+                f"• <b>Target Channel:</b> {ch_title} (<code>{cid}</code>)\n"
+                f"• <b>Font:</b> {font_lbl}\n"
+                f"• <b>Button Rows:</b> {len(rows)}\n\n"
+                f"Tap <b>Post to Channel</b> to publish it now.",
+                reply_markup=_kb([
+                    [InlineKeyboardButton("✅ Post to Channel", callback_data=f"btnpanel:confirm_post:{tok}", style="success")],
+                    [
+                        InlineKeyboardButton("✏️ Edit Buttons", callback_data=f"btnpanel:edit_buttons:{tok}", style="primary"),
+                        InlineKeyboardButton("❌ Cancel", callback_data=f"btnpanel:cancel_post:{tok}", style="danger"),
+                    ],
+                ]),
+                parse_mode=ParseMode.HTML,
+            )
+
