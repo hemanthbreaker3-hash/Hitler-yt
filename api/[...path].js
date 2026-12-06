@@ -1474,7 +1474,9 @@ function renderBaseLayout({ title = 'HITLER YT', headExtra = '', content = '' })
       })
       .catch(() => {});
   } catch (_) {}
-})();
+}
+window.__refreshExternalPlayers = initExternalPlayers;
+initExternalPlayers();
 </script>
 </body>
 </html>`;
@@ -3379,7 +3381,7 @@ function renderWatchHtml(file, settings, streamBaseUrl, extra = {}) {
   <div>
     <div class="p4u-stage" id="playerWrapper">
   ${posterUrl ? `<div class="p4u-backdrop" style="background-image:url('${escapeHtml(posterUrl)}')"></div>` : ''}
-  <movi-player id="moviPlayer" engine="wasm" playsinline controls preload="auto" spinnerdelay="500" subtitlepicker fastseek resume persist theme="dark" themecolor="#dc2626" tabindex="0"></movi-player>
+  <movi-player id="moviPlayer" engine="wasm" playsinline controls preload="auto" spinnerdelay="400" subtitlepicker fastseek resume persist theme="dark" themecolor="#dc2626" tabindex="0"></movi-player>
   <button type="button" class="p4u-center-play" id="centerPlayBtn" aria-label="Play or Pause">
     <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
   </button>
@@ -3487,7 +3489,7 @@ function showToast(msg) {
   clearTimeout(showToast._timer);
   showToast._timer = setTimeout(() => t?.classList.remove('active'), 2400);
 }
-function showLoading() { loadingEl?.classList.add('active'); clearTimeout(showLoading._t); showLoading._t = setTimeout(hideLoading, 4000); }
+function showLoading() { loadingEl?.classList.add('active'); clearTimeout(showLoading._t); showLoading._t = setTimeout(hideLoading, 3500); }
 function hideLoading() { clearTimeout(showLoading._t); loadingEl?.classList.remove('active'); }
 function fmtTime(sec) {
   sec = Math.max(0, Math.floor(Number(sec) || 0));
@@ -3572,6 +3574,7 @@ function goToGroupButton(gi, bi) {
     });
     if (typeof renderSwitchMenu === 'function') renderSwitchMenu();
     if (typeof window.__refreshWatchBundleButtons === 'function') window.__refreshWatchBundleButtons();
+    if (typeof window.__refreshExternalPlayers === 'function') window.__refreshExternalPlayers();
   } catch (_) {}
 
   const label = [g.name, btn.name].filter(Boolean).join(' · ') || 'Source';
@@ -3849,7 +3852,10 @@ function copyTextSafe(text, msg) {
   }
 }
 
-(function initExternalPlayers(){
+function initExternalPlayers(){
+  if (lpList) lpList.innerHTML = '';
+  const _seg = document.getElementById('sideExtGrid');
+  if (_seg) _seg.innerHTML = '';
   const ua = navigator.userAgent || '';
   const isAndroid = /Android/i.test(ua);
   const isIOS = /iPhone|iPad|iPod/i.test(ua);
@@ -4392,7 +4398,16 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
       }
     } catch (_) {}
   };
-  setInterval(scrub, 1500);
+  setInterval(scrub, 800);
+  const attachObs = setInterval(() => {
+    try {
+      const sr = mp && mp.shadowRoot;
+      if (!sr) return;
+      clearInterval(attachObs);
+      scrub();
+      new MutationObserver(scrub).observe(sr, { childList: true, subtree: true, characterData: true });
+    } catch (_) {}
+  }, 250);
 })();
 
 function forceMoviSoftwareAttributeReload() {
@@ -4460,7 +4475,7 @@ function scheduleStallRecovery() {
   if (!el || el.ended || recoveryInFlight || (el.paused === true && !isBuffering)) return;
   const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
   const eff = String((conn && conn.effectiveType) || '').toLowerCase();
-  const waitMs = (conn && conn.saveData) || eff === '2g' || eff === 'slow-2g' ? 14000 : 8500;
+  const waitMs = (conn && conn.saveData) || eff === '2g' || eff === 'slow-2g' ? 9500 : 5000;
   stallTimer = setTimeout(() => {
     const curEl = activeEl();
     if (!curEl || curEl.ended || (curEl.paused === true && !isBuffering)) return;
@@ -4500,7 +4515,7 @@ function recoverStream(url) {
       (typeof el.play === 'function' ? el.play() : null)?.catch(() => {});
     };
     el.addEventListener('loadedmetadata', restore, { once: true });
-    setTimeout(() => { if (recoveryInFlight) { recoveryInFlight = false; hideLoading(); } }, 12000);
+    setTimeout(() => { if (recoveryInFlight) { recoveryInFlight = false; hideLoading(); } }, 8000);
   } catch (_) {
     recoveryInFlight = false;
     hideLoading();
