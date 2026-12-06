@@ -282,212 +282,39 @@ async def deliver_filestore_file(client, user_id: int, file_data: dict, reply_to
     if settings.CHANNEL_ID and orig_msg is not None:
         _add(settings.CHANNEL_ID, orig_msg)
 
-    async def _send_by_file_id(fid: str, media_mime: str):
-        send_kwargs = {"chat_id": user_id, "caption": f"📂 {fname}"}
-        m = (media_mime or mime or "").lower()
-        if m.startswith("video/") or "video" in m:
-            return await client.send_video(video=fid, **send_kwargs)
-        if m.startswith("audio/") or "audio" in m:
-            return await client.send_audio(audio=fid, **send_kwargs)
-        if m.startswith("image/") or "photo" in m:
-            try:
-                return await client.send_photo(photo=fid, **send_kwargs)
-            except Exception:
-                return await client.send_document(document=fid, **send_kwargs)
-        return await client.send_document(document=fid, **send_kwargs)
-
-    copied = None
-    last_err: Exception | None = None
-
-    for from_chat, mid in candidates:
-        # 1) copy
+    if copied is not None and getattr(copied, "id", None) and kb is not None:
         try:
-            copied = await client.copy_message(
-                chat_id=user_id,
-                from_chat_id=from_chat,
-                message_id=mid,
-            )
-            if copied is not None:
-                logger.info(
-                    "FileStore delivered short_code=%s via copy from %s/%s",
-                    short_code, from_chat, mid,
-                )
-                break
-        except Exception as e:
-            last_err = e
-            logger.warning(
-                "FileStore copy failed short_code=%s from %s/%s: %s",
-                short_code, from_chat, mid, e,
-            )
+            await client.edit_message_reply_markup(user_id, copied.id, reply_markup=kb)
+        except Exception:
+            pass
 
-        # 2) forward
-        try:
-            if hasattr(client, "forward_messages"):
-                copied = await client.forward_messages(
-                    chat_id=user_id,
-                    from_chat_id=from_chat,
-                    message_ids=mid,
-                )
-                if isinstance(copied, list):
-                    copied = copied[0] if copied else None
-                if copied is not None:
-                    logger.info(
-                        "FileStore delivered short_code=%s via forward from %s/%s",
-                        short_code, from_chat, mid,
-                    )
-                    break
-        except Exception as e2:
-            last_err = e2
-            logger.warning(
-                "FileStore forward failed short_code=%s from %s/%s: %s",
-                short_code, from_chat, mid, e2,
-            )
-
-        # 3) get_messages → fresh file_id → send (works when bot can read the source)
-        try:
-            src = await client.get_messages(from_chat, mid)
-            if isinstance(src, list):
-                src = src[0] if src else None
-            if src and not getattr(src, "empty", False):
-                media = (
-                    src.document or src.video or src.audio or src.animation
-                    or src.voice or src.video_note or src.photo
-                )
-                if src.photo and isinstance(src.photo, (list, tuple)):
-                    media = src.photo[-1]
-                live_fid = getattr(media, "file_id", None) if media else None
-                live_mime = getattr(media, "mime_type", None) if media else None
-                if live_fid:
-                    copied = await _send_by_file_id(str(live_fid), live_mime or "")
-                    if copied is not None:
-                        logger.info(
-                            "FileStore delivered short_code=%s via live file_id from %s/%s",
-                            short_code, from_chat, mid,
-                        )
-                        # Persist fresher file_id for next time
-                        try:
-                            await files_col.update_one(
-                                {"short_code": short_code},
-                                {"$set": {
-                                    "file_id": str(live_fid),
-                                    "file_unique_id": str(getattr(media, "file_unique_id", "") or ""),
-                                    "mime_type": live_mime or file_data.get("mime_type"),
-                                    "chat_id": from_chat,
-                                    "message_id": mid,
-                                }},
-                            )
-                        except Exception:
-                            pass
-                        break
-        except Exception as e3:
-            last_err = e3
-            logger.warning(
-                "FileStore get_messages/send failed short_code=%s from %s/%s: %s",
-                short_code, from_chat, mid, e3,
-            )
-
-    # Last resort: stored file_id
-    if copied is None and file_id:
-        try:
-            copied = await _send_by_file_id(file_id, mime)
-            if copied is not None:
-                logger.info("FileStore delivered short_code=%s via stored file_id", short_code)
-        except Exception as e:
-            last_err = e
-            logger.warning("FileStore send by file_id failed short_code=%s: %s", short_code, e)
-            try:
-                copied = await client.send_document(
-                    chat_id=user_id,
-                    document=file_id,
-                    caption=f"📂 {fname}",
-                )
-            except Exception as e3:
-                last_err = e3
-                logger.warning("FileStore document fallback failed: %s", e3)
-
-    if copied is None and file_data.get("content_type") == "text" and file_data.get("text_content"):
-        try:
-            copied = await client.send_message(user_id, str(file_data["text_content"]))
-        except Exception as te:
-            last_err = te
-
-    if copied is None:
-        logger.error(
-            "FileStore delivery exhausted for short_code=%s candidates=%s last_err=%s",
-            short_code, candidates, last_err,
-        )
-        detail = str(last_err) if last_err else "no reachable source"
-        raise RuntimeError(
-            f"Could not deliver file (bot needs access to the source message). "
-            f"Tried: {candidates or 'none'}. Last error: {detail}"
-        )
-
-    button_rows = []
-    try:
-        # Prefer configured base_url in bot/DB first so watch & download links never use an old domain
-        base_doc, runtime, watch_fallback, media_base = await asyncio.gather(
-            settings_col.find_one({"key": "base_url"}, {"value": 1}),
-            db.site_settings.find_one({"_id": "runtime"}),
-            get_watch_page_base_url(),
-            get_active_cloudflare_url(),
-        )
-        runtime = runtime or {}
-        configured_base = ""
-        raw_cfg_base = str((base_doc or {}).get("value") or settings.BASE_URL or "").strip()
-        if raw_cfg_base and not raw_cfg_base.startswith(("http://localhost", "http://127.0.0.1")):
-            try:
-                configured_base = normalize_public_base_url(raw_cfg_base)
-            except Exception:
-                configured_base = raw_cfg_base.rstrip("/")
-        watch_base = configured_base or watch_fallback
-        dl_base = configured_base or watch_base or media_base
-        downloads_enabled = runtime.get("downloads_enabled", True)
-        streaming_enabled = runtime.get("streaming_enabled", True)
-        fs_username = (runtime.get("filestore_bot_username") or "").strip().lstrip("@")
-
-        if file_data.get("content_type") != "text" and streaming_enabled and watch_base and short_code:
-            watch_url = f"{watch_base.rstrip('/')}/watch/{short_code}"
-            button_rows.append(InlineKeyboardButton("🍿 Watch Online", url=watch_url))
-        if file_data.get("content_type") != "text" and dl_base and short_code:
-            if downloads_enabled:
-                dl_url = f"{dl_base.rstrip('/')}/dl/{short_code}"
-                button_rows.append(InlineKeyboardButton("⚡ Direct Download", url=dl_url))
-            elif fs_username:
-                dl_url = filestore_deep_link(fs_username, short_code)
-                button_rows.append(InlineKeyboardButton("📥 Get File in Bot", url=dl_url))
-    except Exception as e:
-        logger.debug("Could not build filestore buttons: %s", e)
-
-    if settings.UPDATE_CHANNEL_URL:
-        button_rows.append(InlineKeyboardButton("📢 Updates Channel", url=settings.UPDATE_CHANNEL_URL))
-
-    kb = _kb([button_rows]) if button_rows else None
     delay_sec = await get_filestore_auto_delete_seconds()
-    if delay_sec and delay_sec > 0:
-        if delay_sec % 60 == 0:
-            del_txt = f"{delay_sec // 60} minute(s)"
-        else:
-            del_txt = f"{delay_sec} second(s)"
-        auto_line = f"⏱ This message will auto-delete in <b>{del_txt}</b>.\nSave the file above before it disappears."
-    else:
-        auto_line = "Save the file from the message above."
-
-    info_msg = await client.send_message(
-        user_id,
-        f"✅ <b>File delivered</b>\n\n📂 <code>{html.escape(str(fname))}</code>\n\n{auto_line}",
-        parse_mode=ParseMode.HTML,
-        reply_markup=kb,
-        reply_to_message_id=getattr(copied, "id", None) if copied else None,
-    )
-
     ids_to_delete = []
     if copied is not None and getattr(copied, "id", None):
         ids_to_delete.append(copied.id)
-    if info_msg is not None and getattr(info_msg, "id", None):
-        ids_to_delete.append(info_msg.id)
     if ids_to_delete and delay_sec and delay_sec > 0:
         asyncio.create_task(_auto_delete_messages(client, user_id, ids_to_delete, delay_sec))
     return True
+
+async def deliver_filestore_bundle(client, user_id: int, bundle_token: str, reply_to_message: Message | None = None) -> int:
+    """Deliver all files in a combined grp_<token> bundle sequentially, each with buttons attached directly."""
+    doc = await db.filestore_bundles.find_one({"_id": f"grp:{bundle_token}"})
+    codes = list((doc or {}).get("codes") or [])
+    if not codes:
+        return 0
+    delivered = 0
+    for code in codes:
+        fdata = await files_col.find_one({"short_code": str(code)})
+        if not fdata:
+            continue
+        try:
+            await deliver_filestore_file(client, user_id, fdata, reply_to_message=reply_to_message)
+            delivered += 1
+            await asyncio.sleep(0.15)
+        except Exception as exc:
+            logger.warning("Bundle delivery failed for code=%s: %s", code, exc)
+    return delivered
+
 
 
 
@@ -1025,6 +852,7 @@ async def start_miniapp_client(token: str, username: str | None = None) -> dict:
             except Exception:
                 pass
 
+        install_bot_api_colored_buttons(client, clean)
         await client.start()
         me = await client.get_me()
         resolved_username = (getattr(me, "username", None) or username or "").strip().lstrip("@")
@@ -1106,6 +934,23 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
                     parse_mode=ParseMode.HTML,
                 )
                 return
+            if payload.lower().startswith("grp_"):
+                gtok = payload[4:].strip()
+                if not gtok or _is_duplicate_fs_delivery(uid, "grp_" + gtok):
+                    return
+                ok, invite_rows, body = await check_fsub_status(c, uid, payload_code=f"grp_{gtok}")
+                if not ok:
+                    await message.reply(
+                        body + "\n\n> Join all channels, then tap **🔄 Try Again** to get your files.",
+                        reply_markup=_kb(invite_rows) if invite_rows else None,
+                    )
+                    return
+                cnt = await deliver_filestore_bundle(c, uid, gtok, message)
+                if cnt > 0:
+                    await record_filestore_user(user, delivered=True)
+                else:
+                    await message.reply("❌ Files not found or bundle expired.")
+                return
             code = payload[5:] if payload.lower().startswith("file_") else payload
             code = code.strip()
             if not code:
@@ -1161,6 +1006,11 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
                 await callback.answer("✅ Verified!", show_alert=False)
             except Exception:
                 pass
+            if code and code.startswith("grp_") and not _is_duplicate_fs_delivery(uid, code):
+                cnt = await deliver_filestore_bundle(c, uid, code[4:], callback.message)
+                if cnt > 0:
+                    await record_filestore_user(user, delivered=True)
+                return
             if code and not _is_duplicate_fs_delivery(uid, code):
                 file_data = await files_col.find_one({"short_code": code})
                 if file_data:
@@ -4970,7 +4820,7 @@ def register_handlers(bot):
             updated_doc = await target_coll.find_one({"slug": page_slug}, {"_id": 0})
             if updated_doc:
                 from app.utils.autoupdate import broadcast_autoupdate
-                await broadcast_autoupdate(updated_doc, client=client)
+                await broadcast_autoupdate(updated_doc, client=client, new_groups=added_groups)
         except Exception as _au_err:
             logger.debug("autoupdate on /done failed: %s", _au_err)
         total_btns = sum(len(g.get("buttons") or []) for g in added_groups)

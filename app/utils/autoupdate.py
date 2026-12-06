@@ -330,16 +330,56 @@ def format_autoupdate_post(page_doc: dict, base_url: str) -> str:
     )
 
 
-async def broadcast_autoupdate(page_doc: dict | None, client=None) -> int:
+async def broadcast_autoupdate(page_doc: dict | None, client=None, new_groups: list[dict] | None = None) -> int:
     """Post the formatted update to all configured channels when Auto-Update is enabled."""
     try:
-        return await _broadcast_autoupdate_inner(page_doc, client=client)
+        return await _broadcast_autoupdate_inner(page_doc, client=client, new_groups=new_groups)
     except Exception as top_exc:
         logger.warning("broadcast_autoupdate error: %s", top_exc)
         return 0
 
 
-async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None) -> int:
+async def _build_autoupdate_get_files_url(page_doc: dict, target_groups: list[dict]) -> str | None:
+    import base64
+    from app.utils.helpers import extract_short_code_from_media_url, generate_short_code
+    runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
+    fs_user = str(runtime.get("filestore_bot_username") or "").strip().lstrip("@")
+    if not fs_user:
+        return None
+    codes: list[str] = []
+    seen: set[str] = set()
+    for g in (target_groups or []):
+        if not isinstance(g, dict):
+            continue
+        for b in (g.get("buttons") or []):
+            if not isinstance(b, dict):
+                continue
+            sc = extract_short_code_from_media_url(b.get("url") or "")
+            if sc and sc not in seen:
+                seen.add(sc)
+                codes.append(sc)
+    if not codes:
+        return None
+    if len(codes) == 1:
+        return f"https://t.me/{fs_user}?start=file_{codes[0]}"
+    tok = generate_short_code(10)
+    await db.filestore_bundles.update_one(
+        {"_id": f"grp:{tok}"},
+        {"$set": {
+            "codes": codes,
+            "slug": str(page_doc.get("slug") or ""),
+            "title": str(page_doc.get("title") or ""),
+            "created_at": datetime.datetime.utcnow(),
+        }},
+        upsert=True,
+    )
+    return f"https://t.me/{fs_user}?start=grp_{tok}"
+
+
+async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None, new_groups: list[dict] | None = None) -> int:
+    import base64
+    from app.utils.button_build import send_colored_message
+
     if not isinstance(page_doc, dict) or not page_doc.get("published"):
         return 0
     cfg = await get_autoupdate_config()
@@ -368,9 +408,29 @@ async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None) -> int
     text = format_autoupdate_post(page_doc, base_url)
     slug = str(page_doc.get("slug") or "").strip()
     page_url = f"{base_url}/title/{slug}" if slug else base_url
-    kb = build_markup([[build_button("📥 Watch & Download", url=page_url)]])
 
     all_groups = [g for g in (page_doc.get("groups") or []) if isinstance(g, dict)]
+    groups_for_link = [g for g in (new_groups or []) if isinstance(g, dict)] or all_groups
+    get_files_url = await _build_autoupdate_get_files_url(page_doc, groups_for_link)
+
+    # Check Force Mini App setting from runtime doc for Row 2 button
+    runtime_doc = await db.site_settings.find_one({"_id": "runtime"}) or {}
+    ma_bot = str(runtime_doc.get("miniapp_bot_username") or "").strip().lstrip("@")
+    if runtime_doc.get("miniapp_force") and ma_bot:
+        target_path = f"/title/{slug}" if slug else "/"
+        b64 = base64.urlsafe_b64encode(target_path.encode("utf-8")).decode("ascii").rstrip("=")
+        stream_dl_url = f"https://t.me/{ma_bot}?start=p_{b64}"
+        stream_btn_label = "🚀 𝗦𝗧𝗥𝗘𝗔𝗠 & 𝗗𝗢𝗪𝗡𝗟𝗢𝗔𝗗"
+    else:
+        stream_dl_url = page_url
+        stream_btn_label = "🎬 𝗦𝗧𝗥𝗘𝗔𝗠 & 𝗗𝗢𝗪𝗡𝗟𝗢𝗔𝗗"
+
+    kb_rows = []
+    if get_files_url:
+        kb_rows.append([build_button("📦 𝗚𝗘𝗧 𝗙𝗜𝗟𝗘𝗦", url=get_files_url, style="success")])
+    kb_rows.append([build_button(stream_btn_label, url=stream_dl_url, style="primary")])
+    kb = build_markup(kb_rows)
+
     season_counts, _ = _parse_seasons_and_episodes(all_groups)
     is_movie = _is_movie_doc(page_doc, sorted(season_counts.keys()))
     img_mode = cfg.get("movie_image_mode" if is_movie else "series_image_mode", "landscape")
@@ -390,12 +450,34 @@ async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None) -> int
         cid = ch["chat_id"]
         try:
             if img and len(text) <= 1024:
+                ok_api, _, _ = await send_colored_message(
+                    settings.BOT_TOKEN,
+                    cid,
+                    text=text,
+                    media_type="photo",
+                    file_id=str(img),
+                    button_rows=kb_rows,
+                    parse_mode="HTML",
+                )
+                if ok_api:
+                    sent += 1
+                    continue
                 try:
                     await client.send_photo(chat_id=cid, photo=str(img), caption=text, reply_markup=kb, parse_mode=ParseMode.HTML)
                     sent += 1
                     continue
                 except Exception:
                     pass
+            ok_api2, _, _ = await send_colored_message(
+                settings.BOT_TOKEN,
+                cid,
+                text=text,
+                button_rows=kb_rows,
+                parse_mode="HTML",
+            )
+            if ok_api2:
+                sent += 1
+                continue
             await client.send_message(chat_id=cid, text=text, reply_markup=kb, disable_web_page_preview=False, parse_mode=ParseMode.HTML)
             sent += 1
         except Exception as exc:

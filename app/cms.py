@@ -972,7 +972,7 @@ async def miniapp_check_fsub(request: Request):
             if not ok_one:
                 title, link = await _resolve_chat_meta(cli, cid)
                 missing.append({'title': title, 'url': link or ''})
-        return {'ok': len(missing) == 0, 'missing': missing}
+        return {'ok': len(missing) == 0, 'missing': missing, 'bot': (doc.get('miniapp_bot_username') or '').strip().lstrip('@')}
     except Exception as exc:
         return {'ok': False, 'missing': [], 'reason': str(exc)[:120]}
 
