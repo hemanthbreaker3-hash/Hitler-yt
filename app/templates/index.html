@@ -107,8 +107,8 @@
 <div id="catalog-pagination" class="pager-bar" hidden aria-label="Catalog pagination"></div>
 
 <script>
-window.__INITIAL_CATALOG__ = {{ initial_items|default([])|tojson }};
-window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
+window.__INITIAL_CATALOG__ = {{ initial_items|default([], true)|tojson }};
+window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([], true)|tojson }};
 (async () => {
   const grid = document.getElementById('catalog-grid');
   const nav = document.getElementById('category-nav');
@@ -501,11 +501,11 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
   let renderedInitial = false;
   if (Array.isArray(window.__INITIAL_CATALOG__) && window.__INITIAL_CATALOG__.length && !category && !q) {
     catalogItems = window.__INITIAL_CATALOG__;
-    renderSpotlight(catalogItems);
-    renderTrending(catalogItems);
+    try { renderSpotlight(catalogItems); } catch (e) { console.error(e); }
+    try { renderTrending(catalogItems); } catch (e) { console.error(e); }
     countEl.textContent = catalogItems.length + (catalogItems.length === 1 ? ' title' : ' titles');
     catalogPage = 1;
-    renderCatalogPage();
+    try { renderCatalogPage(); } catch (e) { console.error(e); }
     renderedInitial = true;
     try { sessionStorage.setItem('amz_catalog_cache_v1', JSON.stringify(catalogItems.slice(0, 120))); } catch (_) {}
   } else if (!category && !q) {
