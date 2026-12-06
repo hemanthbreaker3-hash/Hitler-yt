@@ -224,15 +224,181 @@ def _extract_genres(page_doc: dict) -> str:
     return ", ".join(deduped) if deduped else "Anime / Action"
 
 
-def _extract_languages(page_doc: dict) -> str:
+
+_LANG_CODE_MAP = {
+    "te": "TEL", "tel": "TEL", "telugu": "TEL",
+    "ta": "TAM", "tam": "TAM", "tamil": "TAM",
+    "hi": "HIN", "hin": "HIN", "hindi": "HIN",
+    "en": "ENG", "eng": "ENG", "english": "ENG",
+    "ml": "MAL", "mal": "MAL", "malayalam": "MAL",
+    "kn": "KAN", "kan": "KAN", "kannada": "KAN",
+    "ja": "JPN", "jpn": "JPN", "jap": "JPN", "japanese": "JPN",
+    "ko": "KOR", "kor": "KOR", "korean": "KOR",
+    "zh": "CHI", "chi": "CHI", "zho": "CHI", "chinese": "CHI",
+    "es": "SPA", "spa": "SPA", "spanish": "SPA",
+    "fr": "FRE", "fre": "FRE", "fra": "FRE", "french": "FRE",
+    "de": "GER", "ger": "GER", "deu": "GER", "german": "GER",
+    "bn": "BEN", "ben": "BEN", "bengali": "BEN",
+    "mr": "MAR", "mar": "MAR", "marathi": "MAR",
+    "pa": "PAN", "pan": "PAN", "punjabi": "PAN",
+    "ar": "ARA", "ara": "ARA", "arabic": "ARA",
+    "ru": "RUS", "rus": "RUS", "russian": "RUS",
+    "it": "ITA", "ita": "ITA", "italian": "ITA",
+    "pt": "POR", "por": "POR", "portuguese": "POR",
+    "id": "IND", "ind": "IND", "indonesian": "IND",
+    "th": "THA", "tha": "THA", "thai": "THA",
+    "vi": "VIE", "vie": "VIE", "vietnamese": "VIE",
+}
+_LANG_TEXT_PAT = re.compile(
+    r"\b(telugu|tamil|hindi|english|malayalam|kannada|japanese|korean|chinese|spanish|french|german|bengali|marathi|punjabi|arabic|russian|italian|portuguese|indonesian|thai|vietnamese|tel|tam|hin|eng|mal|kan|jpn|kor)\b",
+    re.I,
+)
+
+
+def _norm_lang_code(val: str | None) -> str | None:
+    if not val:
+        return None
+    s = re.sub(r"[^a-zA-Z]", "", str(val).strip()).lower()
+    if not s or s in ("und", "unknown", "none", "na", "audio", "dual", "triple", "multi"):
+        return None
+    if s in _LANG_CODE_MAP:
+        return _LANG_CODE_MAP[s]
+    if 2 <= len(s) <= 3:
+        return s.upper()
+    return s[:3].upper()
+
+
+def _format_audio_label(codes: list[str], track_count: int = 0) -> str:
+    clean = []
+    seen = set()
+    for c in codes:
+        nc = _norm_lang_code(c)
+        if nc and nc not in seen:
+            seen.add(nc)
+            clean.append(nc)
+    n = max(len(clean), track_count if len(clean) == 0 else len(clean))
+    joined = " + ".join(clean)
+    if len(clean) == 1 and track_count <= 1:
+        return clean[0]
+    if n == 2:
+        return f"Dual Audio ({joined})" if clean else "Dual Audio"
+    if n == 3:
+        return f"Triple Audio ({joined})" if clean else "Triple Audio"
+    if n >= 4:
+        return f"Multi Audio ({joined})" if clean else "Multi Audio"
+    return joined if clean else "Multi Audio"
+
+
+async def _detect_audio_languages(page_doc: dict, client=None) -> str:
+    """Detect audio tracks from watch page / files_col / ffprobe and format Dual/Triple/Multi Audio."""
+    from app.database.connection import files_col
+    from app.utils.helpers import extract_short_code_from_media_url
+
+    manual_raw = page_doc.get("languages")
+    manual_codes: list[str] = []
+    if isinstance(manual_raw, str):
+        manual_codes = [x.strip() for x in manual_raw.split(",") if x.strip()]
+    elif isinstance(manual_raw, list):
+        manual_codes = [str(x).strip() for x in manual_raw if str(x).strip()]
+
+    detected_codes: list[str] = []
+    max_track_count = 0
+
+    all_groups = [g for g in (page_doc.get("groups") or []) if isinstance(g, dict)]
+    sample_codes: list[str] = []
+    for g in all_groups[:4]:
+        for b in (g.get("buttons") or [])[:2]:
+            if not isinstance(b, dict):
+                continue
+            raw_u = str(b.get("url") or "").strip()
+            sc = extract_short_code_from_media_url(raw_u)
+            if not sc and "start=file_" in raw_u:
+                m_st = re.search(r"start=file_([A-Za-z0-9_-]{3,64})", raw_u)
+                if m_st:
+                    sc = m_st.group(1)
+            if sc and sc not in sample_codes:
+                sample_codes.append(sc)
+            if len(sample_codes) >= 3:
+                break
+        if len(sample_codes) >= 3:
+            break
+
+    for sc in sample_codes:
+        try:
+            fdoc = await files_col.find_one({"short_code": sc})
+            if not fdoc:
+                continue
+            tinfo = fdoc.get("tracks_info")
+            if (not tinfo or tinfo.get("error")) and client is not None:
+                try:
+                    from app.streamer.engine import probe_tracks
+                    cid = fdoc.get("chat_id") or fdoc.get("storage_chat_id")
+                    mid = fdoc.get("message_id") or fdoc.get("storage_message_id")
+                    if cid and mid:
+                        msg = await client.get_messages(cid, mid)
+                        if isinstance(msg, list):
+                            msg = msg[0] if msg else None
+                        if msg and not getattr(msg, "empty", False):
+                            tinfo = await probe_tracks(client, msg, int(fdoc.get("file_size") or 0))
+                            if tinfo and not tinfo.get("error"):
+                                await files_col.update_one({"short_code": sc}, {"$set": {"tracks_info": tinfo}})
+                except Exception:
+                    pass
+            atracks = (tinfo or {}).get("audio_tracks") or []
+            if isinstance(atracks, list) and len(atracks) > max_track_count:
+                max_track_count = len(atracks)
+            for tr in atracks:
+                if not isinstance(tr, dict):
+                    continue
+                for cand in (tr.get("language"), tr.get("title")):
+                    nc = _norm_lang_code(cand)
+                    if nc and nc not in detected_codes:
+                        detected_codes.append(nc)
+                        break
+            # Also parse language hints from filename
+            fname = str(fdoc.get("filename") or "")
+            for m in _LANG_TEXT_PAT.findall(fname):
+                nc = _norm_lang_code(m)
+                if nc and nc not in detected_codes:
+                    detected_codes.append(nc)
+            if detected_codes:
+                break
+        except Exception:
+            pass
+
+    # Fallback: parse language hints from group names if no track languages found
+    if not detected_codes:
+        for g in all_groups[:6]:
+            for m in _LANG_TEXT_PAT.findall(str(g.get("name") or "")):
+                nc = _norm_lang_code(m)
+                if nc and nc not in detected_codes:
+                    detected_codes.append(nc)
+
+    final_codes = detected_codes or manual_codes
+    if not manual_codes and detected_codes and page_doc.get("slug"):
+        try:
+            await db.catalog_pages.update_one(
+                {"slug": page_doc["slug"]},
+                {"$set": {"languages": detected_codes}},
+            )
+            page_doc["languages"] = detected_codes
+        except Exception:
+            pass
+
+    return _format_audio_label(final_codes, track_count=max_track_count)
+
+
+def _extract_languages(page_doc: dict, detected_label: str | None = None) -> str:
     raw = page_doc.get("languages")
     items: list[str] = []
     if isinstance(raw, str):
         items = [x.strip() for x in raw.split(",") if x.strip()]
     elif isinstance(raw, list):
         items = [str(x).strip() for x in raw if str(x).strip()]
+    if detected_label:
+        return detected_label
     if items:
-        return ", ".join(items)
+        return _format_audio_label(items)
     return "Multi Audio"
 
 
@@ -264,7 +430,7 @@ def _is_movie_doc(page_doc: dict, seasons_sorted: list[int]) -> bool:
     return len(seasons_sorted) == 0
 
 
-def format_autoupdate_post(page_doc: dict, base_url: str) -> str:
+def format_autoupdate_post(page_doc: dict, base_url: str, detected_audio_label: str | None = None) -> str:
     title = str(page_doc.get("title") or page_doc.get("name") or page_doc.get("slug") or "Untitled").strip()
     slug = str(page_doc.get("slug") or "").strip()
     raw_date = str(page_doc.get("release_date") or page_doc.get("first_air_date") or page_doc.get("year") or "").strip()
@@ -285,7 +451,7 @@ def format_autoupdate_post(page_doc: dict, base_url: str) -> str:
     season_counts, unnumbered = _parse_seasons_and_episodes(target_groups)
     seasons_sorted = sorted(season_counts.keys())
     genres_line = _extract_genres(page_doc)
-    langs_line = _extract_languages(page_doc)
+    langs_line = _extract_languages(page_doc, detected_audio_label)
     page_url = f"{base_url.rstrip('/')}/title/{slug}" if slug else base_url.rstrip("/")
 
     if _is_movie_doc(page_doc, seasons_sorted):
@@ -419,7 +585,8 @@ async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None, new_gr
     if not base_url:
         return 0
 
-    text = format_autoupdate_post(page_doc, base_url)
+    detected_audio_label = await _detect_audio_languages(page_doc, client=client)
+    text = format_autoupdate_post(page_doc, base_url, detected_audio_label=detected_audio_label)
     slug = str(page_doc.get("slug") or "").strip()
     page_url = f"{base_url}/title/{slug}" if slug else base_url
 

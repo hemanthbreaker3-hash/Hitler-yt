@@ -662,6 +662,27 @@
       .side-ep-btn{min-height:46px!important;padding:10px 12px!important}
     }
 
+  
+    /* Landscape-in-Portrait Anti-Cropping + Uniform Top Trending + Compact Footer */
+    .poster-card .card-media.is-landscape-art{background:#090d18!important}
+    .poster-card .card-media .card-blur-bg{
+      position:absolute;inset:-10%;background-size:cover;background-position:center;
+      filter:blur(16px) brightness(.45) saturate(1.2);transform:scale(1.1);z-index:0;
+    }
+    .poster-card .card-media.is-landscape-art img{
+      position:relative;z-index:1;object-fit:contain!important;object-position:center center!important;
+      background:transparent!important;
+    }
+    .rank-num{width:38px!important;flex:0 0 38px!important;text-align:right!important}
+    .rank-poster{height:152px!important;aspect-ratio:auto!important;width:100%!important}
+    @media(max-width:767px){.rank-poster{height:112px!important}.rank-num{width:28px!important;flex:0 0 28px!important}}
+    .rank-poster .rank-overlay{background:linear-gradient(180deg,transparent 15%,rgba(4,6,14,.94) 100%)!important}
+    body{padding-bottom:44px!important}
+    .footer{margin-top:24px!important;padding:18px 0!important}
+    #pushNotifyBtn,.notify-fab,[id*="notify"][style*="fixed"]{
+      right:auto!important;left:14px!important;bottom:14px!important;z-index:40!important;
+    }
+
   </style>
   {% block head %}{% endblock %}
 </head>

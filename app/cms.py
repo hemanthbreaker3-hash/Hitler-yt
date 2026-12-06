@@ -395,7 +395,13 @@ async def latest_updates():
 async def catalog(category: str | None = None, q: str | None = None):
     query: dict = {'published': True}
     if category and category.strip():
-        query['category_slugs'] = category.strip()[:60]
+        cat_clean = category.strip()[:60].lower()
+        if cat_clean in ('movies', 'movie'):
+            query['$and'] = query.get('$and', []) + [{'$or': [{'media_type': 'movie'}, {'category_slugs': cat_clean}]}, {'media_type': {'$ne': 'tv'}}]
+        elif cat_clean in ('series', 'tv', 'web-series'):
+            query['$and'] = query.get('$and', []) + [{'$or': [{'media_type': 'tv'}, {'category_slugs': cat_clean}]}, {'media_type': {'$ne': 'movie'}}]
+        else:
+            query['category_slugs'] = category.strip()[:60]
     if q and q.strip():
         safe = re.escape(q.strip()[:100])
         query['$or'] = [
