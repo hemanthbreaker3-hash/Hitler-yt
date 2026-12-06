@@ -17,132 +17,14 @@ from cbgram import Client, filters
 from cbgram.enums import ParseMode
 from cbgram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, CallbackQuery, BotCommand
 
-# Native Telegram Colored Buttons (Bot API 9.4+: primary=blue, success=green, danger=red)
-import inspect as _inspect_mod
-import httpx as _httpx_mod
-
-try:
-    _IKB_PARAMS = _inspect_mod.signature(InlineKeyboardButton.__init__).parameters
-    _IKB_SUPPORTS_STYLE = "style" in _IKB_PARAMS
-except Exception:
-    _IKB_SUPPORTS_STYLE = False
-
-_COLOR_TO_TG_STYLE = {
-    "blue": "primary",
-    "primary": "primary",
-    "green": "success",
-    "success": "success",
-    "red": "danger",
-    "danger": "danger",
-}
-
-
-def _normalize_btn_style(val: str | None) -> str | None:
-    if not val:
-        return None
-    return _COLOR_TO_TG_STYLE.get(str(val).strip().lower())
-
-
-def _cbtn(text: str, *, style: str | None = None, **kwargs) -> InlineKeyboardButton:
-    """Create InlineKeyboardButton safely without breaking cbgram if style is unsupported."""
-    norm_style = _normalize_btn_style(style)
-    if _IKB_SUPPORTS_STYLE and norm_style:
-        try:
-            return _cbtn(text, style=norm_style, **kwargs)
-        except Exception:
-            pass
-    return InlineKeyboardButton(text, **kwargs)
-
-
-async def _send_bot_api_colored(
-    bot_token: str,
-    chat_id: int | str,
-    *,
-    text: str = "",
-    media_type: str | None = None,
-    file_id: str | None = None,
-    button_rows: list[list[dict]] | None = None,
-    parse_mode: str = "HTML",
-    edit_message_id: int | None = None,
-) -> tuple[bool, dict | None, str]:
-    """Send or edit message/media via Telegram Bot API with native colored inline buttons (style: primary/success/danger)."""
-    if not bot_token:
-        return False, None, "Bot token missing."
-    inline_kb = []
-    for row in (button_rows or []):
-        r_out = []
-        for b in row:
-            item = {"text": str(b.get("text") or "Open")}
-            if b.get("url"):
-                item["url"] = str(b["url"])
-            elif b.get("callback_data"):
-                item["callback_data"] = str(b["callback_data"])
-            st = _normalize_btn_style(b.get("style"))
-            if st:
-                item["style"] = st
-            r_out.append(item)
-        if r_out:
-            inline_kb.append(r_out)
-
-    payload: dict = {"chat_id": chat_id}
-    if inline_kb:
-        payload["reply_markup"] = {"inline_keyboard": inline_kb}
-
-    mtype = (media_type or "").lower()
-    if edit_message_id is not None:
-        method = "editMessageText"
-        payload["message_id"] = int(edit_message_id)
-        payload["text"] = text or "​"
-        payload["parse_mode"] = parse_mode
-    elif mtype == "photo" and file_id:
-        method = "sendPhoto"
-        payload["photo"] = file_id
-        if text:
-            payload["caption"] = text
-            payload["parse_mode"] = parse_mode
-    elif mtype == "video" and file_id:
-        method = "sendVideo"
-        payload["video"] = file_id
-        if text:
-            payload["caption"] = text
-            payload["parse_mode"] = parse_mode
-    elif mtype == "document" and file_id:
-        method = "sendDocument"
-        payload["document"] = file_id
-        if text:
-            payload["caption"] = text
-            payload["parse_mode"] = parse_mode
-    elif mtype == "animation" and file_id:
-        method = "sendAnimation"
-        payload["animation"] = file_id
-        if text:
-            payload["caption"] = text
-            payload["parse_mode"] = parse_mode
-    else:
-        method = "sendMessage"
-        payload["text"] = text or "​"
-        payload["parse_mode"] = parse_mode
-
-    try:
-        async with _httpx_mod.AsyncClient(timeout=20.0) as hc:
-            resp = await hc.post(f"https://api.telegram.org/bot{bot_token}/{method}", json=payload)
-            data = resp.json()
-        if data.get("ok"):
-            return True, data.get("result") or {}, "OK"
-        # Retry once without style fields if Telegram rejects style on older client/edge case
-        if inline_kb and "style" in str(data.get("description") or "").lower():
-            for r in inline_kb:
-                for it in r:
-                    it.pop("style", None)
-            async with _httpx_mod.AsyncClient(timeout=20.0) as hc:
-                resp2 = await hc.post(f"https://api.telegram.org/bot{bot_token}/{method}", json=payload)
-                data2 = resp2.json()
-            if data2.get("ok"):
-                return True, data2.get("result") or {}, "OK"
-        return False, None, str(data.get("description") or f"HTTP {resp.status_code}")
-    except Exception as exc:
-        return False, None, f"{type(exc).__name__}: {exc}"
-
+from app.utils.button_build import (
+    build_button as _cbtn,
+    build_markup as _build_colored_markup,
+    normalize_btn_style as _normalize_btn_style,
+    parse_button_lines as _parse_button_lines,
+    send_colored_message as _send_bot_api_colored,
+    install_bot_api_colored_buttons,
+)
 
 from app.streamer.manager import session_manager
 from app.utils.ngrok_tunnel import _extract_tunnel_url_from_logs, apply_auto_cloudflare_url
@@ -1432,7 +1314,21 @@ def get_ist_greeting():
 
 
 def _kb(rows):
-    return InlineKeyboardMarkup(rows)
+    colored_rows = []
+    for row in (rows or []):
+        c_row = []
+        for b in row:
+            if isinstance(b, InlineKeyboardButton) and not getattr(b, "_tg_style", None):
+                c_row.append(_cbtn(
+                    getattr(b, "text", "") or "",
+                    url=getattr(b, "url", None),
+                    callback_data=getattr(b, "callback_data", None),
+                    web_app=getattr(b, "web_app", None),
+                ))
+            else:
+                c_row.append(b)
+        colored_rows.append(c_row)
+    return _build_colored_markup(colored_rows)
 
 
 # Cached runtime admin IDs (refreshed from Mongo on panel changes / startup)
@@ -1814,6 +1710,7 @@ async def _process_and_save_bot_tokens(raw_text: str, user_id: int) -> tuple[lis
 
 
 def register_handlers(bot):
+    install_bot_api_colored_buttons(bot, settings.BOT_TOKEN)
     """Register cbgram (Pyrogram-compatible) handlers on the bot client."""
 
     async def _show_shortener_settings(message):
@@ -4500,7 +4397,7 @@ def register_handlers(bot):
             "batch", "ss", "sv", "mi", "stats", "broadcast", "ban", "unban",
             "autodel", "del", "addgroups", "done", "changeposter", "save", "link", "addbots", "shorteners",
             "search", "username", "password", "backendurl", "baseurl",
-            "categories", "edit", "manage",
+            "categories", "edit", "manage", "button", "miniapp", "languages", "autoubdate", "autoupdate",
         ])
     )
     async def fspanel_text_input(client, message: Message):
@@ -6345,64 +6242,6 @@ def register_handlers(bot):
         ]
         return text, _kb(rows)
 
-    def _parse_button_lines(raw_text: str) -> tuple[list[list[dict]], str | None]:
-        """Parse lines like: B1{blue}: BUTTON NAME : BUTTON URL -r1"""
-        lines = [ln.strip() for ln in (raw_text or "").splitlines() if ln.strip()]
-        if not lines:
-            return [], "No button lines found."
-
-        row_buckets: dict[int, list[dict]] = {}
-        auto_row = 1000
-        line_re = re.compile(
-            r"^(?:B\d+\s*)?(?:\{\s*([a-zA-Z]+)\s*\})?\s*:\s*(.+)$",
-            re.I,
-        )
-        row_flag_re = re.compile(r"(?:^|\s)-r\s*(\d+)\s*$", re.I)
-        url_split_re = re.compile(r"\s*:\s*(?=(?:https?|tg)://)", re.I)
-
-        for idx, orig_ln in enumerate(lines, start=1):
-            ln = orig_ln
-            row_num = None
-            m_row = row_flag_re.search(ln)
-            if m_row:
-                row_num = int(m_row.group(1))
-                ln = ln[:m_row.start()].strip()
-
-            style = None
-            rest = ln
-            m_prefix = line_re.match(ln)
-            if m_prefix:
-                color_raw = (m_prefix.group(1) or "").strip().lower()
-                if color_raw:
-                    style = _normalize_btn_style(color_raw)
-                    if not style:
-                        return [], f"Line {idx}: unsupported color <code>{{{html.escape(color_raw)}}}</code>. Use <code>{{blue}}</code>, <code>{{green}}</code>, or <code>{{red}}</code>."
-                rest = m_prefix.group(2).strip()
-
-            parts = url_split_re.split(rest, maxsplit=1)
-            if len(parts) != 2:
-                return [], f"Line {idx}: invalid format. Use:\n<code>B{idx}{{blue}}: BUTTON NAME : https://example.com</code>"
-            btn_name = parts[0].strip()
-            btn_url = parts[1].strip()
-            if not btn_name:
-                return [], f"Line {idx}: button name cannot be empty."
-            if not re.match(r"^(?:https?|tg)://\S+$", btn_url, re.I):
-                return [], f"Line {idx}: invalid URL <code>{html.escape(btn_url)}</code>."
-
-            if row_num is None:
-                auto_row += 1
-                target_row = auto_row
-            else:
-                target_row = row_num
-
-            row_buckets.setdefault(target_row, []).append({
-                "text": btn_name,
-                "url": btn_url,
-                "style": style,
-            })
-
-        ordered_rows = [row_buckets[k] for k in sorted(row_buckets.keys())]
-        return ordered_rows, None
 
     @bot.on_message(filters.command("button") & filters.private)
     async def button_cmd(client, message: Message):

@@ -8,7 +8,7 @@ from typing import Optional
 
 from cbgram.enums import ChatMemberStatus
 from cbgram.errors import UserNotParticipant, ChatAdminRequired, ChannelPrivate
-from cbgram.types import InlineKeyboardButton
+from app.utils.button_build import build_button
 
 from app.database.connection import settings, db
 
@@ -222,10 +222,10 @@ async def check_fsub_status(
     i = 0
     while i < len(entries):
         pair = entries[i : i + 2]
-        rows.append([InlineKeyboardButton(lab, url=url) for lab, url in pair])
+        rows.append([build_button(lab, url=url) for lab, url in pair])
         i += 2
     if include_try_again and rows:
-        rows.append([InlineKeyboardButton("🔄 Try Again", callback_data=cb_data)])
+        rows.append([build_button("🔄 Try Again", callback_data=cb_data)])
 
     listed = "\n".join(lines)
     body = (
@@ -280,8 +280,8 @@ async def check_custom_fsub_status(client, user_id: int, raw_channels: list, cal
         else:
             title, link = meta
         if link:
-            rows.append([InlineKeyboardButton(f"📢 Join {title}", url=link)])
-    rows.append([InlineKeyboardButton("🔄 Try Again / I Joined", callback_data=callback_data)])
+            rows.append([build_button(f"📢 Join {title}", url=link)])
+    rows.append([build_button("🔄 Try Again / I Joined", callback_data=callback_data)])
     body = (
         "🔒 <b>Join Required to Open Website</b>\n\n"
         f"Please join the {len(missing)} required channel/group(s) below first, "

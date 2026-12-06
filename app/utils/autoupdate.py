@@ -8,7 +8,7 @@ import re
 from typing import Any
 
 from cbgram.enums import ChatMemberStatus, ParseMode
-from cbgram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from app.utils.button_build import build_button, build_markup
 
 from app.database.connection import (
     db,
@@ -320,7 +320,7 @@ async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None) -> int
     text = format_autoupdate_post(page_doc, base_url)
     slug = str(page_doc.get("slug") or "").strip()
     page_url = f"{base_url}/title/{slug}" if slug else base_url
-    kb = InlineKeyboardMarkup([[InlineKeyboardButton("📥 Watch & Download", url=page_url)]])
+    kb = build_markup([[build_button("📥 Watch & Download", url=page_url)]])
 
     all_groups = [g for g in (page_doc.get("groups") or []) if isinstance(g, dict)]
     season_counts, _ = _parse_seasons_and_episodes(all_groups)
