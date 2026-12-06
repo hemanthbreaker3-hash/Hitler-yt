@@ -208,7 +208,7 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([], true)|tojson }
       meta.className = 'meta';
       meta.textContent = item.group || 'Tap to resume playback';
       metaRow.appendChild(meta);
-      if (Array.isArray(p.languages) && p.languages.length) { const lDiv = document.createElement('div'); lDiv.className = 'meta'; lDiv.style.fontSize = '11px'; lDiv.style.color = '#93c5fd'; lDiv.textContent = '🌐 ' + p.languages.slice(0, 3).join(', '); info.append(title, metaRow, lDiv); } else { info.append(title, metaRow); }
+      if (Array.isArray(item.languages) && item.languages.length) { const lDiv = document.createElement('div'); lDiv.className = 'meta'; lDiv.style.fontSize = '11px'; lDiv.style.color = '#93c5fd'; lDiv.textContent = '🌐 ' + item.languages.slice(0, 3).join(', '); info.append(title, metaRow, lDiv); } else { info.append(title, metaRow); }
       a.append(media, info);
       cGrid.appendChild(a);
     });

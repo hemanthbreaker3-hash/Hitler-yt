@@ -1032,6 +1032,114 @@ function renderBaseLayout({ title = 'HITLER YT', headExtra = '', content = '' })
       .poster-card .badge-genre{font-size:9px!important;padding:2px 6px!important}
     }
 
+  
+    /* Super Clean Red + Blue Cinema UI & Container Alignment */
+    :root{
+      --bg:#060811!important;
+      --bg-elevated:#0b1020!important;
+      --bg-card:rgba(13,18,34,.86)!important;
+      --bg-card-solid:#0d1222!important;
+      --bg-card-hover:rgba(20,28,52,.96)!important;
+      --accent:#dc2626!important;
+      --accent-2:#3b82f6!important;
+      --accent-3:#2563eb!important;
+      --text:#f8fafc!important;
+      --muted:#cbd5e1!important;
+    }
+    body{
+      background:
+        radial-gradient(ellipse 68% 44% at 85% -6%,rgba(37,99,235,.22),transparent 62%),
+        radial-gradient(ellipse 60% 40% at 10% 4%,rgba(220,38,38,.18),transparent 60%),
+        var(--bg)!important;
+      padding-bottom:84px!important;
+    }
+    .wrap{
+      width:min(100% - 36px,var(--max))!important;
+      margin-inline:auto!important;
+      padding-inline:4px!important;
+    }
+    .topbar{
+      background:rgba(6,8,17,.88)!important;
+      border-bottom:1px solid rgba(59,130,246,.22)!important;
+    }
+    .brand-mark{
+      background:linear-gradient(135deg,#dc2626,#2563eb)!important;
+      box-shadow:0 8px 22px rgba(37,99,235,.35),0 0 16px rgba(220,38,38,.25)!important;
+    }
+    .brand-word{
+      color:#ffffff!important;
+      background:none!important;
+      -webkit-background-clip:initial!important;
+      background-clip:initial!important;
+      text-shadow:0 2px 14px rgba(59,130,246,.38)!important;
+    }
+    .topbar-links a.active,.btn-accent,.search-bar button,.cat-nav .chip.active,.pager-bar button.active{
+      background:linear-gradient(135deg,#dc2626,#2563eb)!important;
+      color:#ffffff!important;
+      border-color:transparent!important;
+      box-shadow:0 6px 20px rgba(37,99,235,.32)!important;
+    }
+    .search-bar{
+      border:1px solid rgba(59,130,246,.28)!important;
+      background:rgba(13,18,34,.88)!important;
+    }
+    .search-bar input{color:#f8fafc!important}
+    .search-bar input::placeholder{color:#94a3b8!important}
+    .section-head h2{color:#ffffff!important;font-weight:800!important}
+    .poster-card .card-meta-row{gap:6px!important;align-items:center!important}
+    .poster-card .badge-genre{
+      max-width:48%!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;
+    }
+
+  
+    /* Mobile-First App Polish (< 768px) */
+    html,body{max-width:100%;overflow-x:hidden}
+    @media(max-width:767px){
+      body{padding-bottom:calc(84px + env(safe-area-inset-bottom,0px))!important}
+      .wrap{width:calc(100% - 20px)!important;padding-inline:0!important}
+      input,select,textarea{font-size:16px!important}
+      .topbar-inner{width:calc(100% - 20px)!important;min-height:58px!important;gap:8px!important;padding:8px 0!important}
+      .brand-mark{width:32px!important;height:32px!important;border-radius:9px!important}
+      .brand-word{font-size:.95rem!important;letter-spacing:.08em!important}
+      .topbar-links{
+        width:100%!important;flex-wrap:nowrap!important;overflow-x:auto!important;
+        -webkit-overflow-scrolling:touch!important;scrollbar-width:none!important;
+        padding:4px!important;gap:4px!important;
+      }
+      .topbar-links::-webkit-scrollbar{display:none}
+      .topbar-links a{flex:0 0 auto!important;white-space:nowrap!important;padding:7px 13px!important;font-size:12px!important;min-height:34px!important;display:inline-flex!important;align-items:center!important}
+      .search-bar{min-height:46px!important;padding:4px 6px 4px 12px!important;border-radius:14px!important}
+      .search-bar button{min-height:38px!important;padding:0 16px!important;border-radius:10px!important;font-size:13px!important}
+      .cat-nav{
+        flex-wrap:nowrap!important;overflow-x:auto!important;-webkit-overflow-scrolling:touch!important;
+        scrollbar-width:none!important;gap:8px!important;margin:0 0 14px!important;padding-bottom:4px!important;
+      }
+      .cat-nav::-webkit-scrollbar{display:none}
+      .cat-nav .chip{flex:0 0 auto!important;white-space:nowrap!important;min-height:36px!important;padding:7px 14px!important;display:inline-flex!important;align-items:center!important}
+      .hero-spotlight{min-height:235px!important;border-radius:16px!important;margin:4px 0 16px!important}
+      .hero-spotlight .hero-body{padding:16px!important}
+      .hero-spotlight h1{font-size:1.3rem!important;line-height:1.2!important}
+      .hero-spotlight .btn-accent{min-height:42px!important;padding:10px 16px!important;font-size:13px!important}
+      .hero-thumbs{
+        flex-wrap:nowrap!important;overflow-x:auto!important;-webkit-overflow-scrolling:touch!important;
+        scrollbar-width:none!important;padding:0 16px 14px!important;gap:8px!important;width:100%!important;
+      }
+      .hero-thumbs::-webkit-scrollbar{display:none}
+      .hero-thumb-btn{flex:0 0 auto!important;width:90px!important}
+      .trending-grid{gap:10px!important;margin-bottom:18px!important}
+      .rank-num{font-size:2.4rem!important;margin-right:-10px!important}
+      .rank-poster{border-radius:12px!important}
+      .section-head{gap:8px!important;margin:14px 0 10px!important}
+      .section-head h2{font-size:1.02rem!important;line-height:1.28!important}
+      .poster-grid{gap:10px!important}
+      .pager-bar{gap:6px!important;margin:20px 0!important}
+      .pager-bar button{min-height:40px!important;min-width:40px!important;padding:8px 12px!important}
+      .p4u-bar,.p4u-actions{gap:6px!important}
+      .p4u-btn,.p4u-top-btn{min-height:38px!important}
+      .p4u-pop{max-width:calc(100vw - 24px)!important;max-height:58vh!important;overflow-y:auto!important}
+      .side-ep-btn{min-height:46px!important;padding:10px 12px!important}
+    }
+
   </style>
   ${headExtra}
 </head>
@@ -1541,7 +1649,7 @@ window.__INITIAL_CATEGORIES__ = ${safeJsonForScript(initialCategories)};
         const g = document.createElement('span'); g.className = 'badge-genre'; g.textContent = String(p.genres[0]).toUpperCase();
         metaRow.appendChild(g);
       }
-      if (Array.isArray(p.languages) && p.languages.length) { const lDiv = document.createElement('div'); lDiv.className = 'meta'; lDiv.style.fontSize = '11px'; lDiv.style.color = '#93c5fd'; lDiv.textContent = '🌐 ' + p.languages.slice(0, 3).join(', '); info.append(t, metaRow, lDiv); } else { info.append(t, metaRow); }
+      if (Array.isArray(item.languages) && item.languages.length) { const lDiv = document.createElement('div'); lDiv.className = 'meta'; lDiv.style.fontSize = '11px'; lDiv.style.color = '#93c5fd'; lDiv.textContent = '🌐 ' + item.languages.slice(0, 3).join(', '); info.append(t, metaRow, lDiv); } else { info.append(t, metaRow); }
       a.append(media, info);
       el.append(a);
       }

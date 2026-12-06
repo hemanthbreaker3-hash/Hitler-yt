@@ -231,25 +231,25 @@ async def send_colored_message(
         method = "sendPhoto"
         payload["photo"] = file_id
         if text:
-            payload["caption"] = text
+            payload["caption"] = (text[:1020] + "...") if len(text) > 1024 else text
             payload["parse_mode"] = parse_mode
     elif mtype == "video" and file_id:
         method = "sendVideo"
         payload["video"] = file_id
         if text:
-            payload["caption"] = text
+            payload["caption"] = (text[:1020] + "...") if len(text) > 1024 else text
             payload["parse_mode"] = parse_mode
     elif mtype == "document" and file_id:
         method = "sendDocument"
         payload["document"] = file_id
         if text:
-            payload["caption"] = text
+            payload["caption"] = (text[:1020] + "...") if len(text) > 1024 else text
             payload["parse_mode"] = parse_mode
     elif mtype == "animation" and file_id:
         method = "sendAnimation"
         payload["animation"] = file_id
         if text:
-            payload["caption"] = text
+            payload["caption"] = (text[:1020] + "...") if len(text) > 1024 else text
             payload["parse_mode"] = parse_mode
     else:
         method = "sendMessage"

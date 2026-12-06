@@ -6464,6 +6464,34 @@ def register_handlers(bot):
                 button_rows=draft.get("rows") or [],
                 parse_mode="HTML",
             )
+            if not sent_ok and draft.get("media_type") and draft.get("file_id") and "wrong file identifier" in send_err.lower():
+                try:
+                    import tempfile as _tf_mod
+                    with _tf_mod.TemporaryDirectory() as _td:
+                        dl_path = await client.download_media(draft["file_id"], file_name=_td + "/media.bin")
+                        if dl_path:
+                            import httpx as _hx
+                            mtype = str(draft["media_type"]).lower()
+                            api_method = {"photo": "sendPhoto", "video": "sendVideo", "document": "sendDocument", "animation": "sendAnimation"}.get(mtype, "sendDocument")
+                            from app.utils.button_build import serialize_inline_keyboard
+                            import json as _json_mod
+                            ikb = serialize_inline_keyboard(draft.get("rows") or [])
+                            form_data = {"chat_id": str(cid), "parse_mode": "HTML"}
+                            if post_text:
+                                form_data["caption"] = (post_text[:1020] + "...") if len(post_text) > 1024 else post_text
+                            if ikb:
+                                form_data["reply_markup"] = _json_mod.dumps({"inline_keyboard": ikb})
+                            with open(dl_path, "rb") as mf:
+                                async with _hx.AsyncClient(timeout=60.0) as hc:
+                                    r_up = await hc.post(f"https://api.telegram.org/bot{settings.BOT_TOKEN}/{api_method}", data=form_data, files={mtype: mf})
+                                    d_up = r_up.json()
+                            if d_up.get("ok"):
+                                sent_ok = True
+                                res = d_up.get("result") or {}
+                            else:
+                                send_err = str(d_up.get("description") or send_err)
+                except Exception as _up_exc:
+                    send_err = f"{send_err} ({_up_exc})"
             if not sent_ok:
                 return await cq.message.edit_text(
                     f"❌ <b>Failed to post:</b> {html.escape(send_err)}",

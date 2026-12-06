@@ -81,12 +81,57 @@ async def save_autoupdate_config(
     )
 
 
+
+async def _verify_channel_via_bot_api(bot_token: str, chat_ref) -> tuple[bool, dict | None, str]:
+    import httpx
+    if not bot_token:
+        return False, None, "Bot token missing."
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as hc:
+            r_chat = await hc.get(f"https://api.telegram.org/bot{bot_token}/getChat", params={"chat_id": chat_ref})
+            d_chat = r_chat.json()
+            if not d_chat.get("ok"):
+                return False, None, str(d_chat.get("description") or "Cannot access channel via Bot API.")
+            chat = d_chat["result"]
+            cid = int(chat["id"])
+            r_me = await hc.get(f"https://api.telegram.org/bot{bot_token}/getMe")
+            d_me = r_me.json()
+            if not d_me.get("ok"):
+                return False, None, "Cannot resolve bot user via Bot API."
+            me_id = int(d_me["result"]["id"])
+            r_mem = await hc.get(f"https://api.telegram.org/bot{bot_token}/getChatMember", params={"chat_id": cid, "user_id": me_id})
+            d_mem = r_mem.json()
+            if not d_mem.get("ok"):
+                return False, None, str(d_mem.get("description") or "Bot is not a member of that channel.")
+            mem = d_mem["result"]
+            status = str(mem.get("status") or "").lower()
+            ctype = str(chat.get("type") or "").lower()
+            if ctype == "channel":
+                if status not in ("administrator", "creator"):
+                    return False, None, "Bot must be an Administrator in the channel with Post Messages permission."
+                if mem.get("can_post_messages") is False:
+                    return False, None, "Bot lacks Post Messages permission in that channel."
+            else:
+                if status not in ("member", "administrator", "creator"):
+                    return False, None, "Bot must be a member/admin with permission to send messages."
+            info = {
+                "chat_id": cid,
+                "title": str(chat.get("title") or chat.get("username") or cid),
+                "username": chat.get("username") or None,
+            }
+            return True, info, "OK"
+    except Exception as exc:
+        return False, None, f"{type(exc).__name__}: {exc}"
+
 async def verify_channel_post_permission(client, chat_ref) -> tuple[bool, dict | None, str]:
     """Verify the bot is in the channel/group and has permission to post messages."""
     try:
         chat = await client.get_chat(chat_ref)
     except Exception as exc:
-        return False, None, f"Cannot access chat `{chat_ref}`: {type(exc).__name__}: {exc}"
+        ok_api, info_api, err_api = await _verify_channel_via_bot_api(settings.BOT_TOKEN, chat_ref)
+        if ok_api:
+            return True, info_api, "OK"
+        return False, None, f"Cannot access chat `{chat_ref}`: {err_api}"
 
     chat_id = getattr(chat, "id", None)
     if not chat_id:
@@ -96,7 +141,10 @@ async def verify_channel_post_permission(client, chat_ref) -> tuple[bool, dict |
         me = await client.get_me()
         member = await client.get_chat_member(chat_id, me.id)
     except Exception as exc:
-        return False, None, f"Bot is not in `{getattr(chat, 'title', chat_id)}` or cannot verify permissions ({type(exc).__name__})."
+        ok_api, info_api, err_api = await _verify_channel_via_bot_api(settings.BOT_TOKEN, chat_id)
+        if ok_api:
+            return True, info_api, "OK"
+        return False, None, f"Bot is not in `{getattr(chat, 'title', chat_id)}` or cannot verify permissions ({err_api})."
 
     status = getattr(member, "status", None)
     chat_type = str(getattr(getattr(chat, "type", ""), "value", getattr(chat, "type", ""))).lower()
