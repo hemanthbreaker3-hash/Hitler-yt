@@ -219,25 +219,125 @@ async def get_runtime_fsub_ids() -> list[int | str]:
     return ids
 
 
+_autodelete_sweeper_task: asyncio.Task | None = None
+
+
+async def _delete_msg_any(client, bot_token: str | None, chat_id: int, mid: int) -> None:
+    try:
+        if client is not None:
+            await client.delete_messages(chat_id, mid)
+            return
+    except Exception:
+        pass
+    if bot_token:
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as hc:
+                await hc.post(f"https://api.telegram.org/bot{bot_token}/deleteMessage", json={"chat_id": chat_id, "message_id": mid})
+        except Exception:
+            pass
+
+
+def _ensure_autodelete_sweeper() -> None:
+    global _autodelete_sweeper_task
+    if _autodelete_sweeper_task is not None and not _autodelete_sweeper_task.done():
+        return
+
+    async def _loop():
+        while True:
+            try:
+                await asyncio.sleep(10)
+                now = datetime.datetime.utcnow()
+                due = await db.autodelete_queue.find({"delete_at": {"$lte": now}}).to_list(100)
+                if not due:
+                    continue
+                rt = await db.site_settings.find_one({"_id": "runtime"}) or {}
+                fs_tok = (rt.get("filestore_bot_token") or "").strip()
+                main_tok = (getattr(settings, "BOT_TOKEN", "") or "").strip()
+                from app.streamer.manager import session_manager
+                main_cli = getattr(session_manager, "bot_client", None)
+                for job in due:
+                    cid = job.get("chat_id")
+                    mid = job.get("message_id")
+                    kind = job.get("bot_kind") or "filestore"
+                    if cid is not None and mid is not None:
+                        cli = _filestore_client if kind == "filestore" and _filestore_client is not None else main_cli
+                        tok = fs_tok if kind == "filestore" and fs_tok else main_tok
+                        await _delete_msg_any(cli, tok, int(cid), int(mid))
+                    await db.autodelete_queue.delete_one({"_id": job["_id"]})
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                logger.debug("autodelete sweeper error: %s", exc)
+
+    try:
+        _autodelete_sweeper_task = asyncio.create_task(_loop())
+    except Exception:
+        pass
+
+
 async def _auto_delete_messages(client, chat_id: int, message_ids: list[int], delay: int | None = None):
-    """Delete messages after delay (runtime FileStore setting, default 5 minutes)."""
+    """Persistently schedule & delete FileStore messages after delay (survives restarts)."""
     if delay is None:
         delay = await get_filestore_auto_delete_seconds()
     if not delay or delay <= 0:
         return
+    valid_ids = [int(m) for m in (message_ids or []) if m is not None]
+    if not valid_ids:
+        return
+    is_fs = (_filestore_client is not None and client is _filestore_client)
+    bot_kind = "filestore" if is_fs else "main"
+    delete_at = datetime.datetime.utcnow() + datetime.timedelta(seconds=int(delay))
+    try:
+        await db.autodelete_queue.insert_many([
+            {"chat_id": int(chat_id), "message_id": mid, "bot_kind": bot_kind, "delete_at": delete_at}
+            for mid in valid_ids
+        ], ordered=False)
+    except Exception:
+        pass
+    _ensure_autodelete_sweeper()
     try:
         await asyncio.sleep(int(delay))
-        for mid in message_ids:
-            if mid is None:
-                continue
+        rt = await db.site_settings.find_one({"_id": "runtime"}) or {}
+        tok = (rt.get("filestore_bot_token") or "").strip() if is_fs else (getattr(settings, "BOT_TOKEN", "") or "").strip()
+        for mid in valid_ids:
+            await _delete_msg_any(client, tok, int(chat_id), mid)
             try:
-                await client.delete_messages(chat_id, mid)
+                await db.autodelete_queue.delete_many({"chat_id": int(chat_id), "message_id": mid})
             except Exception:
                 pass
     except asyncio.CancelledError:
         pass
     except Exception as e:
         logger.debug("auto-delete failed: %s", e)
+
+
+async def _resolve_preferred_base_url() -> str:
+    """Return admin-configured base_url first, then watch/website/tunnel URL for all Watch & Download links."""
+    try:
+        base_doc, watch_fb, web_fb, cf_fb = await asyncio.gather(
+            settings_col.find_one({"key": "base_url"}, {"value": 1}),
+            get_watch_page_base_url(),
+            get_active_website_url(),
+            get_active_cloudflare_url(),
+        )
+        for cand in (
+            (base_doc or {}).get("value"),
+            getattr(settings, "BASE_URL", None),
+            watch_fb,
+            web_fb,
+            cf_fb,
+            getattr(settings, "WEBSITE_URL", None),
+        ):
+            s = str(cand or "").strip()
+            if not s or s.startswith(("http://localhost", "http://127.0.0.1")):
+                continue
+            try:
+                return normalize_public_base_url(s).rstrip("/")
+            except Exception:
+                return s.rstrip("/")
+    except Exception:
+        pass
+    return ""
 
 
 async def deliver_filestore_file(client, user_id: int, file_data: dict, reply_to_message: Message | None = None) -> bool:
@@ -291,8 +391,9 @@ async def deliver_filestore_file(client, user_id: int, file_data: dict, reply_to
                 configured_base = normalize_public_base_url(raw_cfg_base)
             except Exception:
                 configured_base = raw_cfg_base.rstrip("/")
-        watch_base = configured_base or watch_fallback
-        dl_base = configured_base or watch_base or media_base
+        pref_base = await _resolve_preferred_base_url()
+        watch_base = configured_base or pref_base or watch_fallback
+        dl_base = configured_base or pref_base or watch_base or media_base
         downloads_enabled = runtime.get("downloads_enabled", True)
         streaming_enabled = runtime.get("streaming_enabled", True)
         fs_username = (runtime.get("filestore_bot_username") or "").strip().lstrip("@")
@@ -2181,6 +2282,7 @@ async def _process_and_save_bot_tokens(raw_text: str, user_id: int) -> tuple[lis
 
 def register_handlers(bot):
     install_bot_api_colored_buttons(bot, settings.BOT_TOKEN)
+    _ensure_autodelete_sweeper()
     """Register cbgram (Pyrogram-compatible) handlers on the bot client."""
 
     async def _show_shortener_settings(message):
@@ -5174,16 +5276,24 @@ def register_handlers(bot):
             args = (message.text or "").split()
             if len(args) < 2:
                 return await message.reply("⚠️ **Usage:** `/autodel 24h` or `/autodel off`")
-            val = args[1].lower()
-            if val == "off":
-                await message.reply(
-                    "⏳ **Auto-Delete Configured**\n\n> Auto-delete feature has been disabled."
-                )
+            val = args[1].lower().strip()
+            if val in ("off", "0", "disable"):
+                secs = 0
+                desc = "Auto-delete feature has been disabled."
             else:
-                hours = int(val.replace("h", ""))
-                await message.reply(
-                    f"⏳ **Auto-Delete Configured**\n\n> Link expiration set to `{hours}` hours."
-                )
+                m_dur = re.fullmatch(r"(\d+)([smhd]?)", val)
+                if not m_dur:
+                    return await message.reply("⚠️ **Usage:** `/autodel 5m`, `/autodel 30s`, `/autodel 1h`, or `/autodel off`")
+                num = int(m_dur.group(1))
+                unit = m_dur.group(2) or "h"
+                secs = num * {"s": 1, "m": 60, "h": 3600, "d": 86400}[unit]
+                desc = f"FileStore auto-delete set to `{secs}` seconds ({val})."
+            await db.site_settings.update_one(
+                {"_id": "runtime"},
+                {"$set": {"filestore_auto_delete_seconds": secs, "updated_at": datetime.datetime.utcnow()}},
+                upsert=True,
+            )
+            await message.reply(f"⏳ **Auto-Delete Configured**\n\n> {desc}")
         except Exception:
             await message.reply("⚠️ **Usage:** `/autodel 24h` or `/autodel off`")
 
@@ -6013,7 +6123,8 @@ def register_handlers(bot):
             filter_key = filter_text.casefold()
 
             base_url = (
-                (await get_watch_page_base_url())
+                (await _resolve_preferred_base_url())
+                or (await get_watch_page_base_url())
                 or (await get_active_cloudflare_url())
                 or (await get_active_website_url())
                 or settings.BASE_URL

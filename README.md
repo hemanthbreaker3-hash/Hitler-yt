@@ -1,6 +1,6 @@
 # HITLER YT
 
-High-speed Telegram media streaming, FileStore delivery, and modern catalog website powered by **FastAPI**, **cbgram**, **MongoDB**, **Redis**, **Movi-Player**, and **Caddy / Vercel / Cloudflare Pages**.
+High-speed Telegram media streaming, FileStore delivery, Mini App integration, and Netflix-style Red + Blue catalog website powered by **FastAPI**, **cbgram**, **MongoDB**, **Redis**, **movi-player@0.4.1**, and **Caddy / Vercel / Cloudflare Pages**.
 
 - **Updates Channel:** https://t.me/HiTLERYT
 
@@ -8,23 +8,27 @@ High-speed Telegram media streaming, FileStore delivery, and modern catalog webs
 
 ## Key Features
 
-- **Watch Player (`app/templates/watch.html`)**
-  - Defaults to **Movi-Player v0.4.1** with automatic **Built-in HTML5 `<video>`** fallback.
-  - Full-bleed edge-to-edge mobile vertical player, responsive landscape fit, touch-scrollable **Switch** & **External Player** bottom sheets, **Fit/Fill**, **Retry**, **Hide/Show Controls**, **Fullscreen** (native + CSS fallback), and dynamic **Episodes / Seasons / EXTRA** selector.
-  - Multi-connection HTTP Range (`206 Partial Content`) streaming and live FFmpeg AAC `/remux/` fallback.
-- **Catalog & Home UI (`app/templates/base.html`, `index.html`, `search.html`, `api/[...path].js`)**
-  - Clean 2-cards-per-row responsive grid across mobile, tablet, and desktop with `1080P`, `★` rating, title, `Year · MOVIE/SERIES`, and genre pills.
-  - Automatically prioritizes newly added-groups and recently updated pages (`updated_at DESC, created_at DESC`).
-  - Supports **Vercel** (`api/index.js`, `api/[...path].js`) and **Cloudflare Pages** (`functions/[[path]].js`) frontends sharing MongoDB.
-- **Ultra-Fast `/batch` & Persistent Cache**
-  - Caches scanned message IDs in MongoDB (`batch_msg_cache`), skips cached IDs on repeat runs, scans only missing IDs in parallel 200-message chunks, supports `-new` to force a fresh scan, and exports output >3 split messages as a `.txt` file.
-- **Dedicated FileStore Bot (`/filestore`)**
-  - Separate client with deduplication locks, single-pass parallel **FSub** checks + `Try Again` auto-delivery, `/genlink` (reply to any file, media, or message), `/stats`, `/fspanel`, `/help`, `/ping`, and configurable auto-delete.
-- **Auto-Update Channel Broadcaster (`/autoubdate`)**
-  - Add unlimited channels (with bot admin/post-message permission verification), enable/disable/replace/remove via inline buttons, and auto-post formatted release cards whenever pages or groups are published/updated.
-- **Dynamic DNS & Automatic HTTPS (`deploy.vps`)**
-  - Supports `export dns=dyn6` (**Dynv6** `/dyn6`), `export dns=duckdns` (**DuckDNS** `/duckdns`), `export dns=dynu` (**Dynu** `/dynu`), Cloudflare Quick Tunnel, and `/baseurl` admin override (with `/baseurl off` to reset).
-  - Multi-deployment safe Caddy reverse proxy (`/etc/caddy/conf.d/hitler-yt.caddy`) with automatic port conflict resolution.
+### 1. Streaming & Built-In Player (`app/templates/watch.html`, `api/[...path].js`)
+- **Strict `movi-player@0.4.1` (`engine="wasm"`)**: Uses WebCodecs + FFmpeg WASM directly in the browser with automatic Shadow DOM `"Try Software Decoding"` and `sw` attribute escalation for HEVC, MKV, AV1, and multi-audio files—with all UI branded to **HITLER YT**.
+- **Zero-Prefetch Multi-Bot Streaming (`app/streamer/engine.py`)**: Streams directly from least-loaded `/addbots` helper bots (`MAX_CONCURRENT_PER_CLIENT = 128`) with instant `2.0s` probe failover, RFC 7233 `206 Partial Content` + `ETag` support, and multi-connection download acceleration.
+- **Watch Page Controls**: **Switch** (qualities & `⚡ Force Software Decode`), **External Players** (VLC, MX Player, MPV, PotPlayer, IINA, `.M3U`), **📦 Get Full Season / Extra / All** (with quality switch picker `480p` / `720p` / `1080p`), and responsive **Episodes / Seasons / EXTRA** sidebar.
+
+### 2. Catalog UI & Mobile Experience (`base.html`, `index.html`, `title.html`, `search.html`)
+- **Red + Blue Cinema UI**: `2:3` portrait catalog grid (`2` cols mobile, `3` tablet, `5` laptop, `6` desktop), `16:9` **Hero Spotlight** & **Top Trending**, **Continue Watching** deduplicated by series, and swipeable mobile navigation/category strips.
+- **Consistent Base URL**: All bots and FileStore deliveries prioritize the admin-configured `/baseurl` (or active website/tunnel URL) for both Watch and Download links.
+
+### 3. Multi-Bot System (`app/bot/main.py`, `app/utils/button_build.py`)
+- **Native Telegram Bot API Colored Buttons (`app/utils/button_build.py`)**: Routes inline keyboards through Telegram Bot API (`primary` blue, `success` green, `danger` red) across the main bot, FileStore bot, and Mini App bot, with **⬅️ Back** navigation across menus.
+- **Dedicated FileStore Bot (`/filestore`)**:
+  - Attaches colored **Watch Online**, **Direct Download**, and **Updates Channel** buttons directly onto delivered content (no separate info message).
+  - Interactive **Season → Episode (5/row, paginated) → Switch/Quality → Send Content** navigator (`📦 GET FILES` / `📦 Get Full Season`), plus **⚡ All 480p / 720p / 1080p** bulk season delivery.
+  - Persistent MongoDB-backed auto-delete sweeper (`db.autodelete_queue`) that survives restarts/redeploys, configurable via `/fspanel` or `/autodel`.
+- **Dedicated Mini App Bot (`/miniapp`)**:
+  - Exact-page deep-link handoff (`p_<b64>` / `/api/miniapp/handoff`), **🔒 Force Mini App**, and silent background `/api/miniapp/check-fsub` redirecting unjoined users to the bot with Join buttons before reopening the exact page.
+- **Channel Post Builder (`/button`)**:
+  - Set **Post Channel** (with admin/post permission verification), toggle **Font Bold**, reply to any photo/video/document/text with `/button` using `B1{blue}: Name : URL -r1` / `-r2`, preview with live colored buttons, and publish to the channel.
+- **Auto-Update Broadcaster (`/autoubdate`)**:
+  - Per-type **Portrait / Landscape** image toggles, **📦 𝗚𝗘𝗧 𝗙𝗜𝗟𝗘𝗦** (all available seasons/episodes/extra in FileStore bot) in Row 1, and **🎬 / 🚀 𝗦𝗧𝗥𝗘𝗔𝗠 & 𝗗𝗢𝗪𝗡𝗟𝗢𝗔𝗗** in Row 2.
 
 ---
 
@@ -32,45 +36,45 @@ High-speed Telegram media streaming, FileStore delivery, and modern catalog webs
 
 | Command | Description |
 | --- | --- |
-| `/start` | Start bot or deliver `/start file_<code>` |
-| `/batch <range> [filter] [-new]` | Ultra-fast cached batch link generator (`.txt` if >3 splits) |
-| `/genlink` | Reply to any file, media, or text message to generate a deep link |
+| `/start` | Start bot or open `file_` / `grp_` FileStore deep links |
+| `/search <query>` | Search TMDB and publish catalog pages (`movie:` / `tv:`) |
+| `/batch <range> [filter] [-new]` | Cached batch link generator (`.txt` export if >3 messages) |
+| `/link` | Generate watch & download links for media |
+| `/genlink` | Reply to any file/media/message for a FileStore deep link |
 | `/addgroups <slug>` + `/done` | Collect and publish Watch/Download episode groups |
-| `/autoubdate` | Manage auto-update channels (Add / Replace / Remove / Enable / Disable) |
-| `/baseurl <url>` | Set admin Base URL everywhere (`/baseurl off` to reset) |
+| `/autoubdate` | Manage auto-update channels & Portrait/Landscape posters |
+| `/button` | Build and preview channel posts with colored URL buttons |
+| `/miniapp` | Configure dedicated Website Mini App bot & Force Subscribe |
 | `/filestore <token>` | Configure dedicated FileStore bot |
-| `/fspanel` | Manage admins, FSub channels, and auto-delete timer |
-| `/stats` | View main bot, FileStore user/delivery, and batch cache statistics |
-| `/addbots` | Pool multiple helper bot tokens to boost streaming/download speed |
-| `/dyn6` / `/duckdns` / `/dynu` | Configure DDNS and automatic HTTPS |
+| `/fspanel` | Manage FileStore admins, FSub channels, and auto-delete |
+| `/autodel <duration\|off>` | Set FileStore auto-delete timer (`30s`, `5m`, `1h`, `off`) |
+| `/languages` | Set audio languages on catalog pages |
+| `/changeposter` | Replace Home Grid or Page poster image |
+| `/addbots` | Pool helper bot tokens for parallel streaming & downloads |
+| `/shorteners` | Configure link shorteners & verification expiry |
+| `/baseurl <url\|off>` | Override public Base URL for Watch & Download links |
+| `/backendurl <url>` | Set backend tunnel/server URL |
+| `/duckdns` / `/dynu` / `/dynv6` | Configure Dynamic DNS & HTTPS |
+| `/panel` / `/manage` / `/edit` | Open web admin panel or page editor |
+| `/save` | Export/restore full MongoDB backup ZIP |
+| `/ss` / `/sv` / `/mi` | Generate screenshots, sample video, or MediaInfo |
 
 ---
 
-## Quick VPS Deployment
+## Deployment
 
+### 1. VPS One-Click Deploy (`deploy.vps` & `deploy-user.vps`)
 ```bash
-# Example with Dynv6 DDNS + Caddy HTTPS:
-export dns=dyn6
-export DYNV6_ZONE="yourname.dynv6.net"
-export DYNV6_TOKEN="your-dynv6-token"
 bash deploy.vps
 ```
+- Supports `ACCESS=auto` (default), `ACCESS=sudo`, or `ACCESS=nonroot` (runs `deploy-user.vps` without `sudo` using `$HOME/.local/bin` and `PORT=8000`).
+- Supports `export dns=duckdns`, `export dns=dynu`, `export dns=dyn6`, or Cloudflare Quick Tunnel.
+- On redeploy/restart, `app/main.py` automatically restarts the main bot, FileStore bot, Mini App bot, and helper bot pool from MongoDB.
 
-Copy `.env.example` to `.env` and fill in `API_ID`, `API_HASH`, `BOT_TOKEN`, `OWNER_ID`, `MONGODB_URI`, and `DATABASE_NAME=tg_media_bot` before running `bash deploy.vps`.
-
-## Rootless / Non-Root & Sudo Access Modes (`ACCESS`)
-
-`deploy.vps` automatically detects whether you have `root`/`sudo` privileges or need user-local non-root deployment:
-
+### 2. Docker Compose
 ```bash
-# Auto-detect (default): uses sudo if available, or switches to nonroot if not in sudoers
-./deploy.vps
-
-# Force sudo/Docker mode (root/sudoers VPS)
-export ACCESS=sudo
-./deploy.vps
-
-# Force non-root mode (zero sudo; uses rootless Docker if available, else Python venv + $HOME/.local/bin)
-export ACCESS=nonroot
-./deploy.vps
+docker compose up -d --build
 ```
+
+### 3. Vercel / Cloudflare Pages Gateway
+Deploy `api/[...path].js` (Vercel) or `functions/[[path]].js` (Cloudflare Pages) with `MONGODB_URI` and `DB_NAME` configured to share the catalog and stream via your VPS backend URL.

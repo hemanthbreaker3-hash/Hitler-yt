@@ -100,9 +100,11 @@ def build_markup(rows: list[list[Any]]) -> InlineKeyboardMarkup:
 
 def serialize_inline_keyboard(rows: list[list[Any]] | InlineKeyboardMarkup | None) -> list[list[dict[str, Any]]]:
     """Convert button dicts or InlineKeyboardButton rows into Telegram Bot API JSON."""
-    if rows is None:
+    if rows is None or isinstance(rows, type):
         return []
     raw_rows = getattr(rows, "inline_keyboard", rows)
+    if raw_rows is None or isinstance(raw_rows, type) or not isinstance(raw_rows, (list, tuple)):
+        return []
     out: list[list[dict[str, Any]]] = []
     for row in raw_rows:
         r_out: list[dict[str, Any]] = []
@@ -343,7 +345,7 @@ def install_bot_api_colored_buttons(client: Any, bot_token: str) -> None:
     orig_edit_markup = client.edit_message_reply_markup
 
     async def _colored_send_message(chat_id, text, *args, reply_markup=None, parse_mode=None, disable_web_page_preview=None, reply_to_message_id=None, **kwargs):
-        if reply_markup is not None and not args and not kwargs.get("entities"):
+        if isinstance(reply_markup, (InlineKeyboardMarkup, list, tuple)) and not args and not kwargs.get("entities"):
             inline_kb = serialize_inline_keyboard(reply_markup)
             if inline_kb:
                 send_txt, pm = _resolve_bot_api_parse_mode(str(text or ""), parse_mode)
@@ -378,7 +380,7 @@ def install_bot_api_colored_buttons(client: Any, bot_token: str) -> None:
         )
 
     async def _colored_edit_text(chat_id, message_id, text, *args, reply_markup=None, parse_mode=None, disable_web_page_preview=None, **kwargs):
-        if reply_markup is not None and not args and not kwargs.get("entities"):
+        if isinstance(reply_markup, (InlineKeyboardMarkup, list, tuple)) and not args and not kwargs.get("entities"):
             inline_kb = serialize_inline_keyboard(reply_markup)
             if inline_kb:
                 send_txt, pm = _resolve_bot_api_parse_mode(str(text or ""), parse_mode)
@@ -415,7 +417,7 @@ def install_bot_api_colored_buttons(client: Any, bot_token: str) -> None:
         )
 
     async def _colored_edit_markup(chat_id, message_id, reply_markup=None, **kwargs):
-        if reply_markup is not None and not kwargs:
+        if isinstance(reply_markup, (InlineKeyboardMarkup, list, tuple)) and not kwargs:
             inline_kb = serialize_inline_keyboard(reply_markup)
             if inline_kb:
                 payload = {
