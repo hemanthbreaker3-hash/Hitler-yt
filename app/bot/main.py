@@ -26,6 +26,21 @@ from app.utils.button_build import (
     install_bot_api_colored_buttons,
 )
 
+from app.database.connection import (
+    files_col,
+    users_col,
+    settings_col,
+    settings,
+    db,
+    get_active_cloudflare_url,
+    get_admin_base_url,
+    get_active_vercel_website_url,
+    get_active_website_url,
+    get_watch_page_base_url,
+)
+from app.admin.auth import make_password_hash
+from app.cms import rewrite_all_stored_catalog_buttons
+from app.models.schemas import FileMetadata, User
 from app.streamer.manager import session_manager
 from app.utils.ngrok_tunnel import _extract_tunnel_url_from_logs, apply_auto_cloudflare_url
 from app.utils.helpers import (
