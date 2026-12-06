@@ -240,14 +240,7 @@ async def _auto_delete_messages(client, chat_id: int, message_ids: list[int], de
 
 async def deliver_filestore_file(client, user_id: int, file_data: dict, reply_to_message: Message | None = None) -> bool:
     """
-    Deliver the stored Telegram file to the user with Watch/Download buttons.
-
-    Does NOT require CHANNEL_ID. Priority:
-      1) Original source chat_id / message_id (batch / link / upload source)
-      2) storage_chat_id / storage_message_id (optional mirror)
-      3) settings.CHANNEL_ID + stored message ids (optional)
-      4) Live get_messages → fresh file_id → send_*
-      5) Stored file_id send_* fallback
+    Deliver the stored Telegram file directly to the user with colored Watch/Download buttons attached (no separate message).
     """
     short_code = file_data.get("short_code") or ""
     fname = file_data.get("filename") or "file"
@@ -273,8 +266,6 @@ async def deliver_filestore_file(client, user_id: int, file_data: dict, reply_to
             seen.add(pair)
             candidates.append(pair)
 
-    # Prefer the original source the bot already has access to (batch/link).
-    # Storage channel is optional, not required.
     _add(orig_chat, orig_msg)
     _add(storage_chat, storage_msg)
     if settings.CHANNEL_ID and storage_msg is not None:
@@ -282,19 +273,188 @@ async def deliver_filestore_file(client, user_id: int, file_data: dict, reply_to
     if settings.CHANNEL_ID and orig_msg is not None:
         _add(settings.CHANNEL_ID, orig_msg)
 
-    if copied is not None and getattr(copied, "id", None) and kb is not None:
+    button_rows = []
+    try:
+        base_doc, runtime, watch_fallback, media_base = await asyncio.gather(
+            settings_col.find_one({"key": "base_url"}, {"value": 1}),
+            db.site_settings.find_one({"_id": "runtime"}),
+            get_watch_page_base_url(),
+            get_active_cloudflare_url(),
+        )
+        runtime = runtime or {}
+        configured_base = ""
+        raw_cfg_base = str((base_doc or {}).get("value") or settings.BASE_URL or "").strip()
+        if raw_cfg_base and not raw_cfg_base.startswith(("http://localhost", "http://127.0.0.1")):
+            try:
+                configured_base = normalize_public_base_url(raw_cfg_base)
+            except Exception:
+                configured_base = raw_cfg_base.rstrip("/")
+        watch_base = configured_base or watch_fallback
+        dl_base = configured_base or watch_base or media_base
+        downloads_enabled = runtime.get("downloads_enabled", True)
+        streaming_enabled = runtime.get("streaming_enabled", True)
+        fs_username = (runtime.get("filestore_bot_username") or "").strip().lstrip("@")
+
+        row1 = []
+        if file_data.get("content_type") != "text" and streaming_enabled and watch_base and short_code:
+            watch_url = f"{watch_base.rstrip('/')}/watch/{short_code}"
+            row1.append(_cbtn("🍿 Watch Online", url=watch_url, style="primary"))
+        if file_data.get("content_type") != "text" and dl_base and short_code:
+            if downloads_enabled:
+                dl_url = f"{dl_base.rstrip('/')}/dl/{short_code}"
+                row1.append(_cbtn("⚡ Direct Download", url=dl_url, style="success"))
+            elif fs_username:
+                dl_url = filestore_deep_link(fs_username, short_code)
+                row1.append(_cbtn("📥 Get File in Bot", url=dl_url, style="success"))
+        if row1:
+            button_rows.append(row1)
+    except Exception as e:
+        logger.debug("Could not build filestore buttons: %s", e)
+
+    if settings.UPDATE_CHANNEL_URL:
+        button_rows.append([_cbtn("📢 Updates Channel", url=settings.UPDATE_CHANNEL_URL, style="primary")])
+
+    kb = _kb(button_rows) if button_rows else None
+
+    async def _send_by_file_id(fid: str, media_mime: str):
+        send_kwargs = {"chat_id": user_id, "caption": f"📂 {fname}"}
+        if kb is not None:
+            send_kwargs["reply_markup"] = kb
+        m = (media_mime or mime or "").lower()
+        try:
+            if m.startswith("video/") or "video" in m:
+                return await client.send_video(video=fid, **send_kwargs)
+            if m.startswith("audio/") or "audio" in m:
+                return await client.send_audio(audio=fid, **send_kwargs)
+            if m.startswith("image/") or "photo" in m:
+                try:
+                    return await client.send_photo(photo=fid, **send_kwargs)
+                except Exception:
+                    return await client.send_document(document=fid, **send_kwargs)
+            return await client.send_document(document=fid, **send_kwargs)
+        except TypeError:
+            send_kwargs.pop("reply_markup", None)
+            if m.startswith("video/") or "video" in m:
+                return await client.send_video(video=fid, **send_kwargs)
+            if m.startswith("audio/") or "audio" in m:
+                return await client.send_audio(audio=fid, **send_kwargs)
+            return await client.send_document(document=fid, **send_kwargs)
+
+    copied = None
+    last_err: Exception | None = None
+
+    for from_chat, mid in candidates:
+        # 1) copy
+        try:
+            try:
+                copied = await client.copy_message(
+                    chat_id=user_id,
+                    from_chat_id=from_chat,
+                    message_id=mid,
+                    reply_markup=kb,
+                )
+            except TypeError:
+                copied = await client.copy_message(
+                    chat_id=user_id,
+                    from_chat_id=from_chat,
+                    message_id=mid,
+                )
+            if copied is not None:
+                logger.info("FileStore delivered short_code=%s via copy from %s/%s", short_code, from_chat, mid)
+                break
+        except Exception as e:
+            last_err = e
+            logger.warning("FileStore copy failed short_code=%s from %s/%s: %s", short_code, from_chat, mid, e)
+
+        # 2) forward
+        try:
+            if hasattr(client, "forward_messages"):
+                copied = await client.forward_messages(
+                    chat_id=user_id,
+                    from_chat_id=from_chat,
+                    message_ids=mid,
+                )
+                if isinstance(copied, list):
+                    copied = copied[0] if copied else None
+                if copied is not None:
+                    logger.info("FileStore delivered short_code=%s via forward from %s/%s", short_code, from_chat, mid)
+                    break
+        except Exception as e2:
+            last_err = e2
+            logger.warning("FileStore forward failed short_code=%s from %s/%s: %s", short_code, from_chat, mid, e2)
+
+        # 3) get_messages -> fresh file_id -> send
+        try:
+            src = await client.get_messages(from_chat, mid)
+            if isinstance(src, list):
+                src = src[0] if src else None
+            if src and not getattr(src, "empty", False):
+                media = (
+                    src.document or src.video or src.audio or src.animation
+                    or src.voice or src.video_note or src.photo
+                )
+                if src.photo and isinstance(src.photo, (list, tuple)):
+                    media = src.photo[-1]
+                live_fid = getattr(media, "file_id", None) if media else None
+                live_mime = getattr(media, "mime_type", None) if media else None
+                if live_fid:
+                    copied = await _send_by_file_id(str(live_fid), live_mime or "")
+                    if copied is not None:
+                        logger.info("FileStore delivered short_code=%s via live file_id from %s/%s", short_code, from_chat, mid)
+                        try:
+                            await files_col.update_one(
+                                {"short_code": short_code},
+                                {"$set": {
+                                    "file_id": str(live_fid),
+                                    "file_unique_id": str(getattr(media, "file_unique_id", "") or ""),
+                                    "mime_type": live_mime or file_data.get("mime_type"),
+                                    "chat_id": from_chat,
+                                    "message_id": mid,
+                                }},
+                            )
+                        except Exception:
+                            pass
+                        break
+        except Exception as e3:
+            last_err = e3
+            logger.warning("FileStore get_messages/send failed short_code=%s from %s/%s: %s", short_code, from_chat, mid, e3)
+
+    # Last resort: stored file_id
+    if copied is None and file_id:
+        try:
+            copied = await _send_by_file_id(file_id, mime)
+        except Exception as e:
+            last_err = e
+            try:
+                copied = await client.send_document(chat_id=user_id, document=file_id, caption=f"📂 {fname}", reply_markup=kb)
+            except Exception as e3:
+                last_err = e3
+
+    if copied is None and file_data.get("content_type") == "text" and file_data.get("text_content"):
+        try:
+            copied = await client.send_message(user_id, str(file_data["text_content"]), reply_markup=kb)
+        except Exception as te:
+            last_err = te
+
+    if copied is None:
+        detail = str(last_err) if last_err else "no reachable source"
+        raise RuntimeError(
+            f"Could not deliver file (bot needs access to the source message). "
+            f"Tried: {candidates or 'none'}. Last error: {detail}"
+        )
+
+    # Attach native Bot API colored buttons directly onto the delivered content (no separate message!)
+    if getattr(copied, "id", None) and kb is not None:
         try:
             await client.edit_message_reply_markup(user_id, copied.id, reply_markup=kb)
         except Exception:
             pass
 
     delay_sec = await get_filestore_auto_delete_seconds()
-    ids_to_delete = []
-    if copied is not None and getattr(copied, "id", None):
-        ids_to_delete.append(copied.id)
-    if ids_to_delete and delay_sec and delay_sec > 0:
-        asyncio.create_task(_auto_delete_messages(client, user_id, ids_to_delete, delay_sec))
+    if getattr(copied, "id", None) and delay_sec and delay_sec > 0:
+        asyncio.create_task(_auto_delete_messages(client, user_id, [copied.id], delay_sec))
     return True
+
 
 async def deliver_filestore_bundle(client, user_id: int, bundle_token: str, reply_to_message: Message | None = None) -> tuple[int, str | None]:
     """Deliver all files in a combined grp_<token> bundle sequentially, each with buttons attached directly."""
@@ -320,6 +480,285 @@ async def deliver_filestore_bundle(client, user_id: int, bundle_token: str, repl
     return delivered, last_err
 
 
+
+_FS_SEASON_EP_RE = (
+    re.compile(r"S0*([0-9]{1,3})[ ._\-]*E(?:p|pisode)?[ ._\-]*0*([0-9]{1,4})", re.I),
+    re.compile(r"0*([0-9]{1,3})[ ]*[xX][ ]*0*([0-9]{1,4})"),
+    re.compile(r"Season[ ._\-]*0*([0-9]{1,3})[ ._\-]*(?:Episode|Ep|E)[ ._\-]*0*([0-9]{1,4})", re.I),
+)
+_FS_EP_ONLY_RE = re.compile(r"(?:Episode|Ep)[ ._\-]*0*([0-9]{1,4})", re.I)
+
+
+def _fs_parse_bundle_sections(groups: list[dict]) -> list[dict]:
+    """Organize bundle groups into sorted Season 1, Season 2, ... and Extra sections."""
+    seasons: dict[int, list[dict]] = {}
+    extras: list[dict] = []
+    for g_idx, g in enumerate(groups or []):
+        name = str(g.get("name") or f"Group {g_idx + 1}").strip()
+        s_num = None
+        e_num = None
+        for pat in _FS_SEASON_EP_RE:
+            m = pat.search(name)
+            if m:
+                s_num = int(m.group(1))
+                e_num = int(m.group(2))
+                break
+        if s_num is None:
+            m_ep = _FS_EP_ONLY_RE.search(name)
+            if m_ep:
+                s_num = 1
+                e_num = int(m_ep.group(1))
+        if s_num is not None and s_num > 0 and e_num is not None:
+            seasons.setdefault(s_num, []).append({
+                "g_idx": g_idx,
+                "ep": e_num,
+                "label": f"E{e_num:02d}",
+                "name": name,
+            })
+        else:
+            short_lbl = name[:10].strip() if len(name) <= 10 else f"#{len(extras) + 1}"
+            extras.append({
+                "g_idx": g_idx,
+                "ep": len(extras) + 1,
+                "label": short_lbl,
+                "name": name,
+            })
+
+    sections: list[dict] = []
+    for s_num in sorted(seasons.keys()):
+        eps = sorted(seasons[s_num], key=lambda x: (x["ep"], x["g_idx"]))
+        sections.append({
+            "key": f"s{s_num}",
+            "title": f"📺 Season {s_num} ({len(eps)})",
+            "short": f"Season {s_num}",
+            "style": "primary",
+            "items": eps,
+        })
+    if extras:
+        sections.append({
+            "key": "extra",
+            "title": f"📦 Extra ({len(extras)})",
+            "short": "Extra",
+            "style": "success",
+            "items": extras,
+        })
+    return sections
+
+
+def _fs_build_seasons_kb(tok: str, title: str, sections: list[dict], spage: int = 0) -> tuple[str, InlineKeyboardMarkup]:
+    per_page = 12
+    total_pages = max(1, (len(sections) + per_page - 1) // per_page)
+    spage = max(0, min(spage, total_pages - 1))
+    page_items = sections[spage * per_page : (spage + 1) * per_page]
+
+    rows: list[list[InlineKeyboardButton]] = []
+    cur_row: list[InlineKeyboardButton] = []
+    for sec in page_items:
+        cur_row.append(_cbtn(sec["title"], callback_data=f"fsnav:sec:{tok}:{sec['key']}:0", style=sec["style"]))
+        if len(cur_row) == 2:
+            rows.append(cur_row)
+            cur_row = []
+    if cur_row:
+        rows.append(cur_row)
+
+    if total_pages > 1:
+        nav_row = []
+        if spage > 0:
+            nav_row.append(_cbtn("⬅️ Prev", callback_data=f"fsnav:slist:{tok}:{spage - 1}", style="primary"))
+        nav_row.append(_cbtn(f"📄 {spage + 1}/{total_pages}", callback_data="fsnav:noop", style="primary"))
+        if spage < total_pages - 1:
+            nav_row.append(_cbtn("Next ➡️", callback_data=f"fsnav:slist:{tok}:{spage + 1}", style="primary"))
+        rows.append(nav_row)
+
+    text = (
+        f"🎬 <b>{html.escape(title or 'Files')}</b>\n\n"
+        "📂 <b>Select Season / Category:</b>"
+    )
+    return text, _kb(rows)
+
+
+def _fs_build_episodes_kb(tok: str, title: str, section: dict, epage: int = 0, has_multi_sec: bool = True) -> tuple[str, InlineKeyboardMarkup]:
+    items = section["items"]
+    per_page = 30  # 6 rows x 5 buttons per row
+    total_pages = max(1, (len(items) + per_page - 1) // per_page)
+    epage = max(0, min(epage, total_pages - 1))
+    page_items = items[epage * per_page : (epage + 1) * per_page]
+
+    rows: list[list[InlineKeyboardButton]] = []
+    cur_row: list[InlineKeyboardButton] = []
+    for it in page_items:
+        cur_row.append(_cbtn(it["label"], callback_data=f"fsnav:ep:{tok}:{section['key']}:{epage}:{it['g_idx']}", style="primary"))
+        if len(cur_row) == 5:
+            rows.append(cur_row)
+            cur_row = []
+    if cur_row:
+        rows.append(cur_row)
+
+    if total_pages > 1:
+        nav_row = []
+        if epage > 0:
+            nav_row.append(_cbtn("⬅️ Prev", callback_data=f"fsnav:sec:{tok}:{section['key']}:{epage - 1}", style="primary"))
+        nav_row.append(_cbtn(f"📄 {epage + 1}/{total_pages}", callback_data="fsnav:noop", style="primary"))
+        if epage < total_pages - 1:
+            nav_row.append(_cbtn("Next ➡️", callback_data=f"fsnav:sec:{tok}:{section['key']}:{epage + 1}", style="primary"))
+        rows.append(nav_row)
+
+    if has_multi_sec:
+        rows.append([_cbtn("⬅️ Back to Seasons", callback_data=f"fsnav:slist:{tok}:0", style="primary")])
+
+    text = (
+        f"🎬 <b>{html.escape(title or 'Files')}</b>\n"
+        f"📺 <b>{html.escape(section['short'])}</b> ({len(items)} available)\n\n"
+        "🔘 <b>Select an episode:</b>"
+    )
+    return text, _kb(rows)
+
+
+def _fs_build_switch_kb(
+    tok: str,
+    title: str,
+    group: dict,
+    g_idx: int,
+    skey: str | None = None,
+    epage: int = 0,
+    has_seasons: bool = True,
+) -> tuple[str, InlineKeyboardMarkup]:
+    btns = group.get("buttons") or []
+    rows: list[list[InlineKeyboardButton]] = []
+    cur_row: list[InlineKeyboardButton] = []
+    for b_idx, b in enumerate(btns):
+        lbl = str(b.get("name") or f"File {b_idx + 1}").strip()[:28]
+        cur_row.append(_cbtn(f"⚡ {lbl}", callback_data=f"fsnav:send:{tok}:{g_idx}:{b_idx}", style="success"))
+        if len(cur_row) == 3:
+            rows.append(cur_row)
+            cur_row = []
+    if cur_row:
+        rows.append(cur_row)
+
+    back_row: list[InlineKeyboardButton] = []
+    if skey is not None:
+        back_row.append(_cbtn("⬅️ Back", callback_data=f"fsnav:sec:{tok}:{skey}:{epage}", style="primary"))
+    if has_seasons:
+        back_row.append(_cbtn("🏠 Seasons", callback_data=f"fsnav:slist:{tok}:0", style="primary"))
+    if back_row:
+        rows.append(back_row)
+
+    g_name = str(group.get("name") or f"Group {g_idx + 1}")
+    text = (
+        f"🎬 <b>{html.escape(title or 'Files')}</b>\n"
+        f"📁 <b>{html.escape(g_name)}</b>\n\n"
+        "🎛️ <b>Select quality / switch to receive file:</b>"
+    )
+    return text, _kb(rows)
+
+
+async def _fs_show_bundle_entry(client, user_id: int, bundle_token: str, reply_to_message: Message | None = None) -> tuple[int, str | None]:
+    tok = (bundle_token or "").strip()
+    doc = await db.filestore_bundles.find_one({"_id": f"grp:{tok}"}) or await db.filestore_bundles.find_one({"_id": tok})
+    if not doc:
+        return -1, "Bundle not found or expired."
+    groups = [g for g in (doc.get("groups") or []) if isinstance(g, dict) and g.get("buttons")]
+    title = str(doc.get("title") or doc.get("slug") or "Files")
+
+    if not groups:
+        # Legacy flat-codes fallback
+        return await deliver_filestore_bundle(client, user_id, tok, reply_to_message=reply_to_message)
+
+    if len(groups) == 1:
+        if len(groups[0]["buttons"]) == 1:
+            sc = groups[0]["buttons"][0].get("code")
+            fdata = await files_col.find_one({"short_code": str(sc)}) if sc else None
+            if not fdata:
+                return 0, "File missing from database."
+            await deliver_filestore_file(client, user_id, fdata, reply_to_message=reply_to_message)
+            return 1, None
+        text, kb = _fs_build_switch_kb(tok, title, groups[0], 0, skey=None, has_seasons=False)
+        if reply_to_message:
+            await reply_to_message.reply(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        else:
+            await client.send_message(user_id, text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        return 1, None
+
+    sections = _fs_parse_bundle_sections(groups)
+    if len(sections) == 1:
+        text, kb = _fs_build_episodes_kb(tok, title, sections[0], epage=0, has_multi_sec=False)
+    else:
+        text, kb = _fs_build_seasons_kb(tok, title, sections, spage=0)
+    if reply_to_message:
+        await reply_to_message.reply(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    else:
+        await client.send_message(user_id, text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    return 1, None
+
+
+async def _handle_fsnav_callback(client, callback: CallbackQuery) -> None:
+    user = callback.from_user
+    if not user or user.is_bot:
+        return
+    uid = user.id
+    parts = (callback.data or "").split(":")
+    if len(parts) < 2:
+        return await callback.answer()
+    action = parts[1]
+    if action == "noop":
+        return await callback.answer()
+
+    tok = parts[2] if len(parts) > 2 else ""
+    doc = await db.filestore_bundles.find_one({"_id": f"grp:{tok}"}) or await db.filestore_bundles.find_one({"_id": tok})
+    if not doc:
+        return await callback.answer("❌ Bundle expired or not found.", show_alert=True)
+    groups = [g for g in (doc.get("groups") or []) if isinstance(g, dict) and g.get("buttons")]
+    title = str(doc.get("title") or doc.get("slug") or "Files")
+    sections = _fs_parse_bundle_sections(groups)
+
+    if action == "slist":
+        spage = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 0
+        text, kb = _fs_build_seasons_kb(tok, title, sections, spage=spage)
+        await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        return await callback.answer()
+
+    if action == "sec":
+        skey = parts[3] if len(parts) > 3 else ""
+        epage = int(parts[4]) if len(parts) > 4 and parts[4].isdigit() else 0
+        sec = next((s for s in sections if s["key"] == skey), sections[0] if sections else None)
+        if not sec:
+            return await callback.answer("Section not found.", show_alert=True)
+        text, kb = _fs_build_episodes_kb(tok, title, sec, epage=epage, has_multi_sec=len(sections) > 1)
+        await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        return await callback.answer()
+
+    if action == "ep":
+        skey = parts[3] if len(parts) > 3 else ""
+        epage = int(parts[4]) if len(parts) > 4 and parts[4].isdigit() else 0
+        g_idx = int(parts[5]) if len(parts) > 5 and parts[5].isdigit() else 0
+        if g_idx < 0 or g_idx >= len(groups):
+            return await callback.answer("Episode not found.", show_alert=True)
+        text, kb = _fs_build_switch_kb(
+            tok, title, groups[g_idx], g_idx, skey=skey, epage=epage, has_seasons=len(sections) > 1
+        )
+        await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        return await callback.answer()
+
+    if action == "send":
+        g_idx = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 0
+        b_idx = int(parts[4]) if len(parts) > 4 and parts[4].isdigit() else 0
+        if g_idx < 0 or g_idx >= len(groups):
+            return await callback.answer("Episode not found.", show_alert=True)
+        btns = groups[g_idx].get("buttons") or []
+        if b_idx < 0 or b_idx >= len(btns):
+            return await callback.answer("Quality option not found.", show_alert=True)
+        code = str(btns[b_idx].get("code") or "")
+        if _is_duplicate_fs_delivery(uid, f"nav_{code}", ttl=2.0):
+            return await callback.answer("Already sending…")
+        fdata = await files_col.find_one({"short_code": code})
+        if not fdata:
+            return await callback.answer("❌ File missing from database.", show_alert=True)
+        await callback.answer("📤 Sending file…")
+        try:
+            await deliver_filestore_file(client, uid, fdata)
+            await record_filestore_user(user, delivered=True)
+        except Exception as exc:
+            await callback.message.reply(f"❌ <b>Could not deliver file:</b> <code>{html.escape(str(exc)[:200])}</code>", parse_mode=ParseMode.HTML)
 
 
 async def stop_filestore_client():
@@ -949,7 +1388,7 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
                         reply_markup=_kb(invite_rows) if invite_rows else None,
                     )
                     return
-                cnt, b_err = await deliver_filestore_bundle(c, uid, gtok, message)
+                cnt, b_err = await _fs_show_bundle_entry(c, uid, gtok, message)
                 if cnt > 0:
                     await record_filestore_user(user, delivered=True)
                 elif cnt == -1:
@@ -990,6 +1429,10 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
                     parse_mode=ParseMode.HTML,
                 )
 
+        @client.on_callback_query(filters.regex(r"^fsnav:"))
+        async def filestore_fsnav_cb(c, callback: CallbackQuery):
+            await _handle_fsnav_callback(c, callback)
+
         @client.on_callback_query(filters.regex(r"^fsub:check(?::(.+))?$"))
         async def filestore_fsub_check(c, callback: CallbackQuery):
             user = callback.from_user
@@ -1013,7 +1456,7 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
             except Exception:
                 pass
             if code and code.startswith("grp_") and not _is_duplicate_fs_delivery(uid, code):
-                cnt, b_err = await deliver_filestore_bundle(c, uid, code[4:], callback.message)
+                cnt, b_err = await _fs_show_bundle_entry(c, uid, code[4:], callback.message)
                 if cnt > 0:
                     await record_filestore_user(user, delivered=True)
                 elif cnt == -1:
@@ -3885,6 +4328,10 @@ def register_handlers(bot):
     async def primary_genlink_handler(client, message: Message):
         await handle_genlink_command(client, message)
 
+    @bot.on_callback_query(filters.regex(r"^fsnav:"))
+    async def main_fsnav_cb(client, callback: CallbackQuery):
+        await _handle_fsnav_callback(client, callback)
+
     @bot.on_callback_query(filters.regex(r"^fsub:check(?::(.+))?$"))
     async def fsub_try_again_callback(client, callback: CallbackQuery):
         """Try Again after joining force-sub channels."""
@@ -4259,7 +4706,7 @@ def register_handlers(bot):
         prompt, state = prompts[data]
         _awaiting_fspanel[user.id] = state
         await callback.answer()
-        await callback.message.reply(f"✏️ {prompt}\n\nSend /cancel to abort.")
+        await callback.message.reply(f"✏️ {prompt}\n\nSend /cancel to abort.", reply_markup=_kb([[InlineKeyboardButton("⬅️ Back", callback_data="fsp:refresh")]]))
 
     # IMPORTANT: exclude every command that has its own handler registered later.
     # Overlapping filters on the same group mean only the first matching handler runs

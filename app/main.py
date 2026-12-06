@@ -116,6 +116,26 @@ async def lifespan(app: FastAPI):
                 logger.info("Mini App bot restore: %s", ma_info)
         except Exception as e:
             logger.warning("Could not restore Mini App bot: %s", e)
+        # Background retry if FileStore or Mini App bot hit transient FloodWait/network error on startup
+        async def _retry_secondary_bots():
+            for _attempt in range(3):
+                await _asyncio.sleep(20)
+                try:
+                    rt = await db.site_settings.find_one({"_id": "runtime"}) or {}
+                    from app.bot.main import _filestore_client, _miniapp_client
+                    fs_t = (rt.get("filestore_bot_token") or "").strip()
+                    fs_u = (rt.get("filestore_bot_username") or "").strip().lstrip("@")
+                    if fs_t and _filestore_client is None:
+                        await start_filestore_client(fs_t, username=fs_u or None)
+                    ma_t = (rt.get("miniapp_bot_token") or "").strip()
+                    ma_u = (rt.get("miniapp_bot_username") or "").strip().lstrip("@")
+                    if ma_t and _miniapp_client is None:
+                        await start_miniapp_client(ma_t, username=ma_u or None)
+                    if (not fs_t or _filestore_client is not None) and (not ma_t or _miniapp_client is not None):
+                        break
+                except Exception:
+                    pass
+        _asyncio.create_task(_retry_secondary_bots())
         if getattr(settings, "BASE_URL", None):
             os.environ["BASE_URL"] = str(settings.BASE_URL).rstrip("/")
         logger.info("HITLER YT service started (cbgram)")

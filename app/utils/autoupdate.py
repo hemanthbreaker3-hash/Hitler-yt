@@ -340,7 +340,6 @@ async def broadcast_autoupdate(page_doc: dict | None, client=None, new_groups: l
 
 
 async def _build_autoupdate_get_files_url(page_doc: dict, target_groups: list[dict]) -> str | None:
-    import base64
     from app.utils.helpers import extract_short_code_from_media_url, generate_short_code
     runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
     fs_user = str(runtime.get("filestore_bot_username") or "").strip().lstrip("@")
@@ -348,25 +347,41 @@ async def _build_autoupdate_get_files_url(page_doc: dict, target_groups: list[di
         return None
     codes: list[str] = []
     seen: set[str] = set()
-    for g in (target_groups or []):
+    bundle_groups: list[dict] = []
+    for g_idx, g in enumerate(target_groups or [], start=1):
         if not isinstance(g, dict):
             continue
+        g_name = str(g.get("name") or f"Group {g_idx}").strip()
+        g_btns: list[dict] = []
         for b in (g.get("buttons") or []):
             if not isinstance(b, dict):
                 continue
-            sc = extract_short_code_from_media_url(b.get("url") or "")
-            if sc and sc not in seen:
-                seen.add(sc)
-                codes.append(sc)
+            raw_burl = str(b.get("url") or "").strip()
+            sc = extract_short_code_from_media_url(raw_burl)
+            if not sc and "start=file_" in raw_burl:
+                m_st = re.search(r"start=file_([A-Za-z0-9_-]{3,64})", raw_burl)
+                if m_st:
+                    sc = m_st.group(1)
+            if sc:
+                if sc not in seen:
+                    seen.add(sc)
+                    codes.append(sc)
+                g_btns.append({
+                    "name": str(b.get("name") or b.get("text") or "Download").strip() or "Download",
+                    "code": sc,
+                })
+        if g_btns:
+            bundle_groups.append({"name": g_name, "buttons": g_btns})
     if not codes:
         return None
-    if len(codes) == 1:
+    if len(bundle_groups) == 1 and len(bundle_groups[0]["buttons"]) == 1:
         return f"https://t.me/{fs_user}?start=file_{codes[0]}"
     tok = generate_short_code(10)
     await db.filestore_bundles.update_one(
         {"_id": f"grp:{tok}"},
         {"$set": {
             "codes": codes,
+            "groups": bundle_groups,
             "slug": str(page_doc.get("slug") or ""),
             "title": str(page_doc.get("title") or ""),
             "created_at": datetime.datetime.utcnow(),
@@ -374,7 +389,6 @@ async def _build_autoupdate_get_files_url(page_doc: dict, target_groups: list[di
         upsert=True,
     )
     return f"https://t.me/{fs_user}?start=grp_{tok}"
-
 
 async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None, new_groups: list[dict] | None = None) -> int:
     import base64
