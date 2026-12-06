@@ -927,6 +927,109 @@ def _verify_tg_webapp_user_id(init_data: str, tokens: list[str]) -> int | None:
     return None
 
 
+
+@router.post('/api/filestore/bundle')
+async def create_filestore_bundle(request: Request):
+    import secrets
+    from app.utils.helpers import extract_short_code_from_media_url
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    slug = str((body or {}).get('slug') or '').strip()
+    scope = str((body or {}).get('scope') or 'all').strip().lower()
+    quality_filter = str((body or {}).get('quality') or '').strip()[:60]
+    if scope not in ('season', 'extra', 'all'):
+        scope = 'all'
+    try:
+        season_num = int((body or {}).get('season')) if (body or {}).get('season') is not None else None
+    except Exception:
+        season_num = None
+
+    runtime = await site_settings.find_one({'_id': 'runtime'}) or {}
+    fs_user = str(runtime.get('filestore_bot_username') or '').strip().lstrip('@')
+    if not fs_user:
+        raise HTTPException(400, 'FileStore bot is not configured')
+    if not slug:
+        raise HTTPException(400, 'Missing title slug')
+
+    page = await pages.find_one({'slug': slug, 'published': True}, {'_id': 0, 'title': 1, 'groups': 1})
+    if not page:
+        raise HTTPException(404, 'Title not found')
+
+    s_pats = (
+        re.compile(r'S0*([0-9]{1,3})[ ._\-]*E(?:p|pisode)?[ ._\-]*0*([0-9]{1,4})', re.I),
+        re.compile(r'0*([0-9]{1,3})[ ]*[xX][ ]*0*([0-9]{1,4})'),
+        re.compile(r'Season[ ._\-]*0*([0-9]{1,3})[ ._\-]*(?:Episode|Ep|E)[ ._\-]*0*([0-9]{1,4})', re.I),
+    )
+    ep_only = re.compile(r'(?:Episode|Ep)[ ._\-]*0*([0-9]{1,4})', re.I)
+
+    def _group_season(gname: str):
+        for pat in s_pats:
+            m = pat.search(gname)
+            if m:
+                return int(m.group(1))
+        if ep_only.search(gname):
+            return 1
+        return None
+
+    codes = []
+    seen = set()
+    bundle_groups = []
+    for g_idx, g in enumerate(page.get('groups') or [], start=1):
+        if not isinstance(g, dict):
+            continue
+        g_name = str(g.get('name') or f'Group {g_idx}').strip()
+        gs = _group_season(g_name)
+        if scope == 'season' and season_num is not None and gs != season_num:
+            continue
+        if scope == 'extra' and gs is not None:
+            continue
+        g_btns = []
+        for b in (g.get('buttons') or []):
+            if not isinstance(b, dict):
+                continue
+            raw_u = str(b.get('url') or '').strip()
+            sc = extract_short_code_from_media_url(raw_u)
+            if not sc and 'start=file_' in raw_u:
+                m_st = re.search(r'start=file_([A-Za-z0-9_-]{3,64})', raw_u)
+                if m_st:
+                    sc = m_st.group(1)
+            if sc:
+                if sc not in seen:
+                    seen.add(sc)
+                    codes.append(sc)
+                g_btns.append({
+                    'name': str(b.get('name') or b.get('text') or 'Download').strip() or 'Download',
+                    'code': sc,
+                })
+        if g_btns:
+            bundle_groups.append({'name': g_name, 'buttons': g_btns})
+
+    if not codes:
+        raise HTTPException(404, 'No FileStore files found for selection')
+
+    if len(bundle_groups) == 1 and len(bundle_groups[0]['buttons']) == 1:
+        return {'ok': True, 'url': f'https://t.me/{fs_user}?start=file_{codes[0]}', 'count': 1}
+
+    tok = secrets.token_urlsafe(7).replace('-', '').replace('_', '')[:10]
+    await db.filestore_bundles.update_one(
+        {'_id': f'grp:{tok}'},
+        {'$set': {
+            'codes': codes,
+            'groups': bundle_groups,
+            'slug': slug,
+            'title': str(page.get('title') or slug),
+            'scope': scope,
+            'season': season_num,
+            'quality': quality_filter or None,
+            'created_at': datetime.datetime.utcnow(),
+        }},
+        upsert=True,
+    )
+    return {'ok': True, 'url': f'https://t.me/{fs_user}?start=grp_{tok}', 'count': len(codes)}
+
+
 @router.post('/api/miniapp/check-fsub')
 async def miniapp_check_fsub(request: Request):
     try:

@@ -1142,6 +1142,115 @@ document.addEventListener('click', (e) => {
   search?.addEventListener('input', render);
   if (seasonSelect) seasonSelect.onchange = () => { setSeasonUI(seasonSelect.value || 'all'); render(); };
   render();
+
+  // Get Full Season / Extra / All in FileStore Bot
+  (function renderWatchBundleButtons(){
+    if (!FILESTORE_BOT || !TITLE_SLUG) return;
+    let bar = document.getElementById('sideBundleBar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'sideBundleBar';
+      bar.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 10px';
+      const epListEl = document.getElementById('sideEpList');
+      if (epListEl && epListEl.parentNode) epListEl.parentNode.insertBefore(bar, epListEl);
+    }
+    if (!bar) return;
+
+    function collectQualitiesForScope(scope, seasonNum) {
+      const qs = [];
+      const seen = new Set();
+      WATCH_GROUPS.forEach((g) => {
+        const p = parseEp(g && g.name);
+        const gs = (p && p.s) ? p.s : null;
+        if (scope === 'season' && seasonNum != null && gs !== seasonNum) return;
+        if (scope === 'extra' && gs !== null) return;
+        (Array.isArray(g && g.buttons) ? g.buttons : []).forEach((b) => {
+          const nm = String((b && (b.name || b.text)) || '').trim();
+          if (nm && !seen.has(nm.toLowerCase())) { seen.add(nm.toLowerCase()); qs.push(nm); }
+        });
+      });
+      return qs;
+    }
+
+    async function openFsBundle(scope, seasonNum, btnEl, qualityOverride) {
+      const quals = qualityOverride === undefined ? collectQualitiesForScope(scope, seasonNum) : [];
+      if (qualityOverride === undefined && quals.length > 1) {
+        let qPop = document.getElementById('fsQualityPickerBar');
+        if (!qPop) {
+          qPop = document.createElement('div');
+          qPop.id = 'fsQualityPickerBar';
+          qPop.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px;border-radius:10px;background:rgba(15,23,42,.92);border:1px solid rgba(59,130,246,.35);width:100%';
+          bar.appendChild(qPop);
+        }
+        qPop.innerHTML = '<span style="font-size:11px;font-weight:700;color:#cbd5e1;margin-right:4px">Select quality:</span>';
+        quals.forEach((qn) => {
+          const qb = document.createElement('button');
+          qb.type = 'button';
+          qb.className = 'p4u-up-btn';
+          qb.style.cssText = 'background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;border-color:transparent;font-weight:800;font-size:11.5px;padding:5px 10px';
+          qb.textContent = '⚡ ' + qn;
+          qb.onclick = () => openFsBundle(scope, seasonNum, qb, qn);
+          qPop.appendChild(qb);
+        });
+        const browseBtn = document.createElement('button');
+        browseBtn.type = 'button';
+        browseBtn.className = 'p4u-up-btn';
+        browseBtn.style.cssText = 'background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff;border-color:transparent;font-weight:800;font-size:11.5px;padding:5px 10px';
+        browseBtn.textContent = '📂 Browse All';
+        browseBtn.onclick = () => openFsBundle(scope, seasonNum, browseBtn, '');
+        qPop.appendChild(browseBtn);
+        return;
+      }
+      const origTxt = btnEl.textContent;
+      btnEl.disabled = true;
+      btnEl.textContent = '⏳ Opening…';
+      try {
+        const r = await fetch('/api/filestore/bundle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ slug: TITLE_SLUG, scope, season: seasonNum, quality: qualityOverride || '' }),
+        });
+        const d = await r.json();
+        if (!r.ok || !d || !d.url) throw new Error((d && d.detail) || 'Could not open FileStore bundle');
+        const tg = window.Telegram && window.Telegram.WebApp;
+        if (tg && tg.initData && typeof tg.openTelegramLink === 'function') {
+          tg.openTelegramLink(d.url);
+        } else {
+          window.open(d.url, '_blank', 'noopener');
+        }
+      } catch (err) {
+        showToast((err && err.message) || 'FileStore bundle unavailable');
+      } finally {
+        btnEl.disabled = false;
+        btnEl.textContent = origTxt;
+      }
+    }
+
+    function mkBundleBtn(label, scope, seasonNum, bg) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'p4u-up-btn';
+      b.style.cssText = 'background:' + bg + ';color:#fff;border-color:transparent;font-weight:800;font-size:12px;padding:7px 12px';
+      b.textContent = label;
+      b.onclick = () => openFsBundle(scope, seasonNum, b);
+      return b;
+    }
+
+    bar.innerHTML = '';
+    if (curRow && curRow.p && curRow.p.s) {
+      const sn = curRow.p.s;
+      bar.appendChild(mkBundleBtn('📦 Get Full Season ' + sn, 'season', sn, 'linear-gradient(135deg,#16a34a,#15803d)'));
+    } else if (extraRows.length) {
+      bar.appendChild(mkBundleBtn('📦 Get Full Extra', 'extra', null, 'linear-gradient(135deg,#16a34a,#15803d)'));
+    }
+    if (useSeasons && extraRows.length && curRow && curRow.p) {
+      bar.appendChild(mkBundleBtn('📦 Get Full Extra', 'extra', null, 'linear-gradient(135deg,#0284c7,#1d4ed8)'));
+    }
+    if (WATCH_GROUPS.length > 1) {
+      bar.appendChild(mkBundleBtn('📦 Get All (' + WATCH_GROUPS.length + ')', 'all', null, 'linear-gradient(135deg,#dc2626,#2563eb)'));
+    }
+  })();
+
 })();
 
 // Strict Movi-Player v0.4.1 Only — Buffering & Software-Decode Recovery (No Fallback Engines)

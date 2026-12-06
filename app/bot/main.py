@@ -545,6 +545,26 @@ def _fs_parse_bundle_sections(groups: list[dict]) -> list[dict]:
     return sections
 
 
+
+def _fs_extract_section_qualities(groups: list[dict], section_items: list[dict] | None = None) -> list[str]:
+    """Collect unique quality/switch names available across a section or whole bundle."""
+    target_indices = [it["g_idx"] for it in section_items] if section_items is not None else list(range(len(groups)))
+    quals: list[str] = []
+    seen: set[str] = set()
+    for gi in target_indices:
+        if gi < 0 or gi >= len(groups):
+            continue
+        for b in (groups[gi].get("buttons") or []):
+            qn = str(b.get("name") or "").strip()
+            if not qn:
+                continue
+            qk = qn.lower()
+            if qk not in seen:
+                seen.add(qk)
+                quals.append(qn)
+    return quals
+
+
 def _fs_build_seasons_kb(tok: str, title: str, sections: list[dict], spage: int = 0) -> tuple[str, InlineKeyboardMarkup]:
     per_page = 12
     total_pages = max(1, (len(sections) + per_page - 1) // per_page)
@@ -577,8 +597,9 @@ def _fs_build_seasons_kb(tok: str, title: str, sections: list[dict], spage: int 
     return text, _kb(rows)
 
 
-def _fs_build_episodes_kb(tok: str, title: str, section: dict, epage: int = 0, has_multi_sec: bool = True) -> tuple[str, InlineKeyboardMarkup]:
+def _fs_build_episodes_kb(tok: str, title: str, section: dict, epage: int = 0, has_multi_sec: bool = True, groups: list[dict] | None = None) -> tuple[str, InlineKeyboardMarkup]:
     items = section["items"]
+    quals = _fs_extract_section_qualities(groups or [], items) if groups else []
     per_page = 30  # 6 rows x 5 buttons per row
     total_pages = max(1, (len(items) + per_page - 1) // per_page)
     epage = max(0, min(epage, total_pages - 1))
@@ -602,6 +623,16 @@ def _fs_build_episodes_kb(tok: str, title: str, section: dict, epage: int = 0, h
         if epage < total_pages - 1:
             nav_row.append(_cbtn("Next ➡️", callback_data=f"fsnav:sec:{tok}:{section['key']}:{epage + 1}", style="primary"))
         rows.append(nav_row)
+
+    if quals:
+        q_row: list[InlineKeyboardButton] = []
+        for q_idx, q_name in enumerate(quals[:6]):
+            q_row.append(_cbtn(f"⚡ All {q_name[:18]}", callback_data=f"fsnav:bulkq:{tok}:{section['key']}:{q_idx}", style="success"))
+            if len(q_row) == 3:
+                rows.append(q_row)
+                q_row = []
+        if q_row:
+            rows.append(q_row)
 
     if has_multi_sec:
         rows.append([_cbtn("⬅️ Back to Seasons", callback_data=f"fsnav:slist:{tok}:0", style="primary")])
@@ -689,7 +720,33 @@ async def _fs_resolve_bundle_data(tok: str) -> tuple[dict | None, str, list[dict
                     if g_btns:
                         live_groups.append({"name": g_name, "buttons": g_btns})
                 if live_groups:
-                    groups = live_groups
+                    scope = str(doc.get("scope") or "all").lower()
+                    target_s = doc.get("season")
+                    if scope == "season" and target_s is not None:
+                        filtered = []
+                        for lg in live_groups:
+                            nm = lg.get("name") or ""
+                            matched_s = None
+                            for pat in _FS_SEASON_EP_RE:
+                                m = pat.search(nm)
+                                if m:
+                                    matched_s = int(m.group(1))
+                                    break
+                            if matched_s is None and _FS_EP_ONLY_RE.search(nm):
+                                matched_s = 1
+                            if matched_s == int(target_s):
+                                filtered.append(lg)
+                        groups = filtered or live_groups
+                    elif scope == "extra":
+                        filtered = []
+                        for lg in live_groups:
+                            nm = lg.get("name") or ""
+                            is_ep = any(pat.search(nm) for pat in _FS_SEASON_EP_RE) or bool(_FS_EP_ONLY_RE.search(nm))
+                            if not is_ep:
+                                filtered.append(lg)
+                        groups = filtered or live_groups
+                    else:
+                        groups = live_groups
         except Exception:
             pass
     return doc, title, groups
@@ -720,9 +777,28 @@ async def _fs_show_bundle_entry(client, user_id: int, bundle_token: str, reply_t
             await client.send_message(user_id, text, reply_markup=kb, parse_mode=ParseMode.HTML)
         return 1, None
 
+    preset_q = str(doc.get("quality") or "").strip().lower()
+    if preset_q:
+        matched_codes = []
+        for g in groups:
+            for b in (g.get("buttons") or []):
+                if str(b.get("name") or "").strip().lower() == preset_q and b.get("code"):
+                    matched_codes.append(str(b["code"]))
+                    break
+        if matched_codes:
+            sent_cnt = 0
+            for mc in matched_codes:
+                fdata = await files_col.find_one({"short_code": mc})
+                if fdata:
+                    await deliver_filestore_file(client, user_id, fdata, reply_to_message=reply_to_message)
+                    sent_cnt += 1
+                    await asyncio.sleep(0.15)
+            if sent_cnt > 0:
+                return sent_cnt, None
+
     sections = _fs_parse_bundle_sections(groups)
     if len(sections) == 1:
-        text, kb = _fs_build_episodes_kb(tok, title, sections[0], epage=0, has_multi_sec=False)
+        text, kb = _fs_build_episodes_kb(tok, title, sections[0], epage=0, has_multi_sec=False, groups=groups)
     else:
         text, kb = _fs_build_seasons_kb(tok, title, sections, spage=0)
     if reply_to_message:
@@ -762,7 +838,7 @@ async def _handle_fsnav_callback(client, callback: CallbackQuery) -> None:
         sec = next((s for s in sections if s["key"] == skey), sections[0] if sections else None)
         if not sec:
             return await callback.answer("Section not found.", show_alert=True)
-        text, kb = _fs_build_episodes_kb(tok, title, sec, epage=epage, has_multi_sec=len(sections) > 1)
+        text, kb = _fs_build_episodes_kb(tok, title, sec, epage=epage, has_multi_sec=len(sections) > 1, groups=groups)
         await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
         return await callback.answer()
 
@@ -777,6 +853,40 @@ async def _handle_fsnav_callback(client, callback: CallbackQuery) -> None:
         )
         await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
         return await callback.answer()
+
+    if action == "bulkq":
+        skey = parts[3] if len(parts) > 3 else ""
+        q_idx = int(parts[4]) if len(parts) > 4 and parts[4].isdigit() else 0
+        sec = next((s for s in sections if s["key"] == skey), None)
+        items = sec["items"] if sec else [{"g_idx": i} for i in range(len(groups))]
+        quals = _fs_extract_section_qualities(groups, items)
+        if q_idx < 0 or q_idx >= len(quals):
+            return await callback.answer("Quality option not found.", show_alert=True)
+        q_target = quals[q_idx].lower()
+        codes_to_send = []
+        for it in items:
+            gi = it["g_idx"]
+            if 0 <= gi < len(groups):
+                for b in (groups[gi].get("buttons") or []):
+                    if str(b.get("name") or "").strip().lower() == q_target and b.get("code"):
+                        codes_to_send.append(str(b["code"]))
+                        break
+        if not codes_to_send:
+            return await callback.answer("No files matched that quality.", show_alert=True)
+        await callback.answer(f"📤 Sending {len(codes_to_send)} {quals[q_idx]} file(s)…")
+        sent_cnt = 0
+        for sc in codes_to_send:
+            fdata = await files_col.find_one({"short_code": sc})
+            if fdata:
+                try:
+                    await deliver_filestore_file(client, uid, fdata)
+                    sent_cnt += 1
+                    await asyncio.sleep(0.15)
+                except Exception as exc:
+                    logger.warning("bulkq delivery failed for %s: %s", sc, exc)
+        if sent_cnt > 0:
+            await record_filestore_user(user, delivered=True)
+        return
 
     if action == "send":
         g_idx = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 0
@@ -3100,7 +3210,8 @@ def register_handlers(bot):
 
         if not query_text:
             return await message.reply("❌ Please provide a movie or series name.")
-        api_key = (getattr(settings, "TMDB_API_KEY", "") or os.getenv("TMDB_API_KEY", "")).strip()
+        rt_tmdb = (await db.site_settings.find_one({"_id": "runtime"}) or {}).get("tmdb_api_key", "")
+        api_key = (getattr(settings, "TMDB_API_KEY", "") or os.getenv("TMDB_API_KEY", "") or rt_tmdb or "").strip()
         if not api_key:
             return await message.reply(
                 "⚠️ **TMDB API key is not configured.**\n"
@@ -3157,7 +3268,7 @@ def register_handlers(bot):
 
             if not rows:
                 return await status.edit_text(
-                    f"🔎 No movie or TV results found for **{html.escape(query_text[:100])} and try again**.\n"
+                    f"🔎 No movie or TV results found for **{html.escape(query_text[:100])}**.\n"
                     "Try a different spelling or use `/search movie: name` / `/search tv: name`."
                 )
             await status.edit_text(

@@ -4157,6 +4157,115 @@ document.addEventListener('click', (e) => {
   search?.addEventListener('input', render);
   if (seasonSelect) seasonSelect.onchange = () => { setSeasonUI(seasonSelect.value || 'all'); render(); };
   render();
+
+  // Get Full Season / Extra / All in FileStore Bot
+  (function renderWatchBundleButtons(){
+    if (!FILESTORE_BOT || !TITLE_SLUG) return;
+    let bar = document.getElementById('sideBundleBar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'sideBundleBar';
+      bar.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 10px';
+      const epListEl = document.getElementById('sideEpList');
+      if (epListEl && epListEl.parentNode) epListEl.parentNode.insertBefore(bar, epListEl);
+    }
+    if (!bar) return;
+
+    function collectQualitiesForScope(scope, seasonNum) {
+      const qs = [];
+      const seen = new Set();
+      WATCH_GROUPS.forEach((g) => {
+        const p = parseEp(g && g.name);
+        const gs = (p && p.s) ? p.s : null;
+        if (scope === 'season' && seasonNum != null && gs !== seasonNum) return;
+        if (scope === 'extra' && gs !== null) return;
+        (Array.isArray(g && g.buttons) ? g.buttons : []).forEach((b) => {
+          const nm = String((b && (b.name || b.text)) || '').trim();
+          if (nm && !seen.has(nm.toLowerCase())) { seen.add(nm.toLowerCase()); qs.push(nm); }
+        });
+      });
+      return qs;
+    }
+
+    async function openFsBundle(scope, seasonNum, btnEl, qualityOverride) {
+      const quals = qualityOverride === undefined ? collectQualitiesForScope(scope, seasonNum) : [];
+      if (qualityOverride === undefined && quals.length > 1) {
+        let qPop = document.getElementById('fsQualityPickerBar');
+        if (!qPop) {
+          qPop = document.createElement('div');
+          qPop.id = 'fsQualityPickerBar';
+          qPop.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px;border-radius:10px;background:rgba(15,23,42,.92);border:1px solid rgba(59,130,246,.35);width:100%';
+          bar.appendChild(qPop);
+        }
+        qPop.innerHTML = '<span style="font-size:11px;font-weight:700;color:#cbd5e1;margin-right:4px">Select quality:</span>';
+        quals.forEach((qn) => {
+          const qb = document.createElement('button');
+          qb.type = 'button';
+          qb.className = 'p4u-up-btn';
+          qb.style.cssText = 'background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;border-color:transparent;font-weight:800;font-size:11.5px;padding:5px 10px';
+          qb.textContent = '⚡ ' + qn;
+          qb.onclick = () => openFsBundle(scope, seasonNum, qb, qn);
+          qPop.appendChild(qb);
+        });
+        const browseBtn = document.createElement('button');
+        browseBtn.type = 'button';
+        browseBtn.className = 'p4u-up-btn';
+        browseBtn.style.cssText = 'background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff;border-color:transparent;font-weight:800;font-size:11.5px;padding:5px 10px';
+        browseBtn.textContent = '📂 Browse All';
+        browseBtn.onclick = () => openFsBundle(scope, seasonNum, browseBtn, '');
+        qPop.appendChild(browseBtn);
+        return;
+      }
+      const origTxt = btnEl.textContent;
+      btnEl.disabled = true;
+      btnEl.textContent = '⏳ Opening…';
+      try {
+        const r = await fetch('/api/filestore/bundle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ slug: TITLE_SLUG, scope, season: seasonNum, quality: qualityOverride || '' }),
+        });
+        const d = await r.json();
+        if (!r.ok || !d || !d.url) throw new Error((d && d.detail) || 'Could not open FileStore bundle');
+        const tg = window.Telegram && window.Telegram.WebApp;
+        if (tg && tg.initData && typeof tg.openTelegramLink === 'function') {
+          tg.openTelegramLink(d.url);
+        } else {
+          window.open(d.url, '_blank', 'noopener');
+        }
+      } catch (err) {
+        showToast((err && err.message) || 'FileStore bundle unavailable');
+      } finally {
+        btnEl.disabled = false;
+        btnEl.textContent = origTxt;
+      }
+    }
+
+    function mkBundleBtn(label, scope, seasonNum, bg) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'p4u-up-btn';
+      b.style.cssText = 'background:' + bg + ';color:#fff;border-color:transparent;font-weight:800;font-size:12px;padding:7px 12px';
+      b.textContent = label;
+      b.onclick = () => openFsBundle(scope, seasonNum, b);
+      return b;
+    }
+
+    bar.innerHTML = '';
+    if (curRow && curRow.p && curRow.p.s) {
+      const sn = curRow.p.s;
+      bar.appendChild(mkBundleBtn('📦 Get Full Season ' + sn, 'season', sn, 'linear-gradient(135deg,#16a34a,#15803d)'));
+    } else if (extraRows.length) {
+      bar.appendChild(mkBundleBtn('📦 Get Full Extra', 'extra', null, 'linear-gradient(135deg,#16a34a,#15803d)'));
+    }
+    if (useSeasons && extraRows.length && curRow && curRow.p) {
+      bar.appendChild(mkBundleBtn('📦 Get Full Extra', 'extra', null, 'linear-gradient(135deg,#0284c7,#1d4ed8)'));
+    }
+    if (WATCH_GROUPS.length > 1) {
+      bar.appendChild(mkBundleBtn('📦 Get All (' + WATCH_GROUPS.length + ')', 'all', null, 'linear-gradient(135deg,#dc2626,#2563eb)'));
+    }
+  })();
+
 })();
 
 
@@ -4926,6 +5035,74 @@ export default async function handler(req, res) {
       const { _raw_map, ...publicState } = state;
       sendJson(res, 200, publicState);
       return;
+    }
+
+
+    if (req.method === 'POST' && pathname === '/api/filestore/bundle') {
+      const body = await readBody(req).catch(() => ({}));
+      const slug = String((body && body.slug) || '').trim();
+      const scope = ['season', 'extra', 'all'].includes(String((body && body.scope) || '').toLowerCase())
+        ? String(body.scope).toLowerCase()
+        : 'all';
+      const seasonNum = body && body.season != null && Number.isFinite(Number(body.season)) ? Number(body.season) : null;
+      const qualityFilter = String((body && body.quality) || '').trim().slice(0, 60);
+      const rt = (await db.collection('site_settings').findOne({ _id: 'runtime' })) || {};
+      const fsUser = String(rt.filestore_bot_username || '').trim().replace(/^@+/, '');
+      if (!fsUser) return sendJson(res, 400, { detail: 'FileStore bot is not configured' });
+      if (!slug) return sendJson(res, 400, { detail: 'Missing title slug' });
+      const page = await db.collection('catalog_pages').findOne({ slug, published: true }, { projection: { _id: 0, title: 1, groups: 1 } });
+      if (!page) return sendJson(res, 404, { detail: 'Title not found' });
+
+      const parseS = (gname) => {
+        const t = String(gname || '').replace(/[._]+/g, ' ').trim();
+        let m = t.match(/S0*([0-9]{1,3})[ -]*E(?:p|pisode)?[ ]*0*([0-9]{1,4})/i)
+          || t.match(/0*([0-9]{1,3})[ ]*[xX][ ]*0*([0-9]{1,4})/)
+          || t.match(/Season[ ]*0*([0-9]{1,3})[ -]*(?:Episode|Ep|E)[ ]*0*([0-9]{1,4})/i);
+        if (m) return Number(m[1]);
+        if (/(?:Episode|Ep)[ ]*0*[0-9]{1,4}/i.test(t)) return 1;
+        return null;
+      };
+      const extractSc = (u) => {
+        const s = String(u || '').trim();
+        const m1 = s.match(/\/(?:watch|dl|stream|remux)\/([A-Za-z0-9_-]{3,64})/i);
+        if (m1) return m1[1];
+        const m2 = s.match(/start=file_([A-Za-z0-9_-]{3,64})/i);
+        return m2 ? m2[1] : null;
+      };
+
+      const codes = [];
+      const seen = new Set();
+      const bundleGroups = [];
+      const rawGroups = Array.isArray(page.groups) ? page.groups : [];
+      rawGroups.forEach((g, idx) => {
+        if (!g || typeof g !== 'object') return;
+        const gName = String(g.name || ('Group ' + (idx + 1))).trim();
+        const gs = parseS(gName);
+        if (scope === 'season' && seasonNum !== null && gs !== seasonNum) return;
+        if (scope === 'extra' && gs !== null) return;
+        const gBtns = [];
+        for (const b of (Array.isArray(g.buttons) ? g.buttons : [])) {
+          if (!b || typeof b !== 'object') continue;
+          const sc = extractSc(b.url);
+          if (sc) {
+            if (!seen.has(sc)) { seen.add(sc); codes.push(sc); }
+            gBtns.push({ name: String(b.name || b.text || 'Download').trim() || 'Download', code: sc });
+          }
+        }
+        if (gBtns.length) bundleGroups.push({ name: gName, buttons: gBtns });
+      });
+
+      if (!codes.length) return sendJson(res, 404, { detail: 'No FileStore files found for selection' });
+      if (bundleGroups.length === 1 && bundleGroups[0].buttons.length === 1) {
+        return sendJson(res, 200, { ok: true, url: 'https://t.me/' + fsUser + '?start=file_' + codes[0], count: 1 });
+      }
+      const tok = crypto.randomBytes(8).toString('hex').slice(0, 10);
+      await db.collection('filestore_bundles').updateOne(
+        { _id: 'grp:' + tok },
+        { $set: { codes, groups: bundleGroups, slug, title: String(page.title || slug), scope, season: seasonNum, quality: qualityFilter || null, created_at: new Date() } },
+        { upsert: true }
+      );
+      return sendJson(res, 200, { ok: true, url: 'https://t.me/' + fsUser + '?start=grp_' + tok, count: codes.length });
     }
 
     if (req.method === 'GET' && pathname.startsWith('/api/public/title/')) {
