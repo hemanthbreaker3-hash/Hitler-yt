@@ -430,8 +430,8 @@ function showToast(msg) {
   clearTimeout(showToast._timer);
   showToast._timer = setTimeout(() => t?.classList.remove('active'), 2400);
 }
-function showLoading() { loadingEl?.classList.add('active'); }
-function hideLoading() { loadingEl?.classList.remove('active'); }
+function showLoading() { loadingEl?.classList.add('active'); clearTimeout(showLoading._t); showLoading._t = setTimeout(hideLoading, 4000); }
+function hideLoading() { clearTimeout(showLoading._t); loadingEl?.classList.remove('active'); }
 
 function extractWatchCode(url) {
   if (!url) return null;
@@ -523,6 +523,7 @@ function bindPlayerEvents(el) {
   el.addEventListener('waiting', () => { if (el === activeEl()) { isBuffering = true; showLoading(); if (!recoveryInFlight) scheduleStallRecovery(); } });
   el.addEventListener('stalled', () => { if (el === activeEl()) { isBuffering = true; showLoading(); if (!recoveryInFlight) scheduleStallRecovery(); } });
   el.addEventListener('canplay', () => { if (el === activeEl()) hideLoading(); });
+  el.addEventListener('canplaythrough', () => { if (el === activeEl()) hideLoading(); });
   el.addEventListener('timeupdate', () => { if (el === activeEl()) { const ct = Number(el.currentTime) || 0; if (Math.abs(ct - lastTimeVal) > 0.1) { lastTimeVal = ct; lastProgressAt = Date.now(); isBuffering = false; hideLoading(); } if (el.paused === false && !recoveryInFlight) scheduleStallRecovery(); } });
   el.addEventListener('error', () => {
     if (el !== activeEl()) return;

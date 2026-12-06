@@ -3419,8 +3419,8 @@ function showToast(msg) {
   clearTimeout(showToast._timer);
   showToast._timer = setTimeout(() => t?.classList.remove('active'), 2400);
 }
-function showLoading() { loadingEl?.classList.add('active'); }
-function hideLoading() { loadingEl?.classList.remove('active'); }
+function showLoading() { loadingEl?.classList.add('active'); clearTimeout(showLoading._t); showLoading._t = setTimeout(hideLoading, 4000); }
+function hideLoading() { clearTimeout(showLoading._t); loadingEl?.classList.remove('active'); }
 function fmtTime(sec) {
   sec = Math.max(0, Math.floor(Number(sec) || 0));
   const h = Math.floor(sec / 3600);
@@ -3587,6 +3587,7 @@ function syncPlayUI() {
   el.addEventListener('pause', () => { if (el === activeEl()) syncPlayUI(); });
   el.addEventListener('waiting', () => { if (el === activeEl()) showLoading(); });
   el.addEventListener('canplay', () => { if (el === activeEl()) hideLoading(); });
+  el.addEventListener('canplaythrough', () => { if (el === activeEl()) hideLoading(); });
 });
 
 // Keyboard shortcuts

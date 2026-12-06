@@ -452,7 +452,7 @@ async def _fetch_chunk_resilient(
     raise IOError(f"Failed to fetch chunk {chunk_index} across {num_pairs} clients: {last_exc}")
 
 
-async def _download_byte_range(client: Client, media_target, start: int, end: int):
+async def _download_byte_range(client: Client, media_target, start: int, end: int, retry_limit: int = 6):
     """Yield an exact byte range and resume Telegram reads after transient interruptions."""
     if end < start:
         return
@@ -460,7 +460,6 @@ async def _download_byte_range(client: Client, media_target, start: int, end: in
     total = end - start + 1
     sent = 0
     attempt = 0
-    retry_limit = 6
 
     while sent < total:
         absolute_offset = start + sent
@@ -543,7 +542,7 @@ async def media_streamer(
         while cur_pos <= end:
             cur_client, cur_target = ordered_pairs[pair_idx % len(ordered_pairs)]
             try:
-                async for chunk in _download_byte_range(cur_client, cur_target, cur_pos, end):
+                async for chunk in _download_byte_range(cur_client, cur_target, cur_pos, end, retry_limit=(1 if len(ordered_pairs) > 1 else 3)):
                     if not chunk:
                         continue
                     cur_pos += len(chunk)
