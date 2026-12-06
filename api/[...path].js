@@ -3309,7 +3309,7 @@ function renderWatchHtml(file, settings, streamBaseUrl, extra = {}) {
   <div>
     <div class="p4u-stage" id="playerWrapper">
   ${posterUrl ? `<div class="p4u-backdrop" style="background-image:url('${escapeHtml(posterUrl)}')"></div>` : ''}
-  <movi-player id="moviPlayer" playsinline controls preload="auto" spinnerdelay="800" subtitlepicker fastseek resume persist theme="dark" themecolor="#dc2626" tabindex="0"></movi-player>
+  <movi-player id="moviPlayer" engine="wasm" playsinline controls preload="auto" spinnerdelay="500" subtitlepicker fastseek resume persist theme="dark" themecolor="#dc2626" tabindex="0"></movi-player>
   <button type="button" class="p4u-center-play" id="centerPlayBtn" aria-label="Play or Pause">
     <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
   </button>
@@ -3393,7 +3393,6 @@ const FILESTORE_BOT = ${safeJsonForScript(fsUser)};
 const DL_URL = DOWNLOADS_ENABLED
   ? (PLAY_ORIGIN + '/dl/' + SHORT_CODE)
   : (FILESTORE_BOT ? ('https://t.me/' + FILESTORE_BOT + '?start=file_' + SHORT_CODE) : (PLAY_ORIGIN + '/dl/' + SHORT_CODE));
-const REMUX_URL = (IS_SAME_VPS_HOST ? PLAY_ORIGIN : (HAS_DIRECT_TUNNEL ? STREAM_ORIGIN : PLAY_ORIGIN)) + '/remux/' + SHORT_CODE;
 const PLAYER_MIME = ${safeJsonForScript(file.mime_type || 'video/mp4')};
 const INTENT_MIME = 'video/*';
 const WATCH_GROUPS = ${safeJsonForScript(watchGroups)};
@@ -3404,7 +3403,6 @@ const BUTTON_INDEX = ${safeJsonForScript(buttonIndex)};
 const wrapper = document.getElementById('playerWrapper');
 const mp = document.getElementById('moviPlayer');
 const loadingEl = document.getElementById('playerLoading');
-let isRemuxMode = false;
 let currentAudioTrackIdx = 0;
 
 function activeEl() {
@@ -3635,32 +3633,33 @@ function renderSwitchMenu() {
     swList.appendChild(el);
   });
 
-  const aacBtn = document.createElement('button');
-  aacBtn.type = 'button';
-  if (isRemuxMode) aacBtn.className = 'active-opt';
-  aacBtn.textContent = isRemuxMode ? '🔊 AAC Remux Active ✓' : '🔊 Fix Audio (AAC Remux)';
-  aacBtn.onclick = (e) => {
+  const swDecBtn = document.createElement('button');
+  swDecBtn.type = 'button';
+  const isSwActive = !!(mp && mp.hasAttribute('sw'));
+  if (isSwActive) swDecBtn.className = 'active-opt';
+  swDecBtn.textContent = isSwActive ? '⚡ Software Decode Active ✓' : '⚡ Force Software Decode';
+  swDecBtn.onclick = (e) => {
     e.stopPropagation();
     swPop.classList.remove('open');
-    isRemuxMode = true;
-    loadStreamOnActive(REMUX_URL + '?audio=' + currentAudioTrackIdx + '&aac=1', null, 'Switched to AAC audio stream');
+    if (!mp) return;
+    const nextSw = !mp.hasAttribute('sw');
+    if (nextSw) { mp.setAttribute('sw', ''); triedSoftDecode = true; }
+    else { mp.removeAttribute('sw'); triedSoftDecode = false; }
+    stallRetries = 0; recoveryInFlight = false; clearStallWatch();
+    loadStreamOnActive(usedBackendFallback ? BACKEND_STREAM_URL : STREAM_URL, null, nextSw ? 'Switched to HITLER YT software decoding…' : 'Switched to hardware decoding…');
     renderSwitchMenu();
   };
-  swList.appendChild(aacBtn);
-
-  if (isRemuxMode) {
-    const origBtn = document.createElement('button');
-    origBtn.type = 'button';
-    origBtn.textContent = '↺ Original Direct Stream';
-    origBtn.onclick = (e) => {
-      e.stopPropagation();
-      swPop.classList.remove('open');
-      isRemuxMode = false;
-      loadStreamOnActive(STREAM_URL, null, 'Switched back to original stream');
-      renderSwitchMenu();
-    };
-    swList.appendChild(origBtn);
-  }
+  swList.appendChild(swDecBtn);
+  const reloadBtn = document.createElement('button');
+  reloadBtn.type = 'button';
+  reloadBtn.textContent = '↻ Reload HITLER YT Player';
+  reloadBtn.onclick = (e) => {
+    e.stopPropagation();
+    swPop.classList.remove('open');
+    stallRetries = 0; recoveryInFlight = false; clearStallWatch();
+    loadStreamOnActive(STREAM_URL, null, 'Reloading HITLER YT Player…');
+  };
+  swList.appendChild(reloadBtn);
 }
 
 function toggleSwitchPop(e) {
@@ -3866,7 +3865,7 @@ document.getElementById('pcRetryBtn')?.addEventListener('click', (e) => {
     else showToast('Player is still loading — please wait a moment');
     return;
   }
-  const url = isRemuxMode ? (REMUX_URL + '?audio=' + currentAudioTrackIdx + '&aac=1') : STREAM_URL;
+  const url = STREAM_URL;
   loadStreamOnActive(url, null, 'Retrying stream…');
 });
 
@@ -4112,37 +4111,78 @@ document.addEventListener('click', (e) => {
 })();
 
 
-// Movi-Player v0.4.1 Buffering & Format-Unsupported Auto-Remux Recovery
-let stallRetries = 0, lastProgressAt = Date.now(), lastTimeVal = -1, recoveryInFlight = false, stallTimer = null, usedBackendFallback = false, triedNativeRemux = false, isBuffering = false;
+// Strict Movi-Player v0.4.1 Only — Buffering & Software-Decode Recovery (No Fallback Engines)
+let stallRetries = 0, lastProgressAt = Date.now(), lastTimeVal = -1, recoveryInFlight = false, stallTimer = null, usedBackendFallback = false, isBuffering = false, triedSoftDecode = false;
 const BACKEND_STREAM_URL = (DIRECT_STREAM_URL !== STREAM_URL) ? DIRECT_STREAM_URL : PROXY_STREAM_URL;
 const RESUME_KEY = 'ddstream:pos:' + SHORT_CODE;
 let pendingResume = 0;
 try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch (_) {}
 
-function switchToRemuxFallback(reasonMsg) {
-  if (triedNativeRemux) return false;
-  triedNativeRemux = true;
-  isRemuxMode = true;
-  stallRetries = 0;
-  recoveryInFlight = false;
-  showToast(reasonMsg || 'Optimizing stream (AAC Remux) for smooth playback…');
+(function rebrandPlayerShadow(){
+  const brand = 'HITLER YT';
+  const scrub = () => {
+    try {
+      const sr = mp && mp.shadowRoot;
+      if (!sr) return;
+      const w = document.createTreeWalker(sr, NodeFilter.SHOW_TEXT, null);
+      let n;
+      while ((n = w.nextNode())) {
+        if (n.nodeValue && /movi[-\s]?player/i.test(n.nodeValue)) {
+          n.nodeValue = n.nodeValue.replace(/movi[-\s]?player/gi, brand + ' Player');
+        }
+      }
+    } catch (_) {}
+  };
+  setInterval(scrub, 1500);
+})();
+
+function forceMoviSoftwareAttributeReload() {
+  if (!mp) return false;
+  if (!mp.hasAttribute('sw')) mp.setAttribute('sw', '');
+  triedSoftDecode = true;
   try { if (typeof renderSwitchMenu === 'function') renderSwitchMenu(); } catch (_) {}
-  recoverStream(REMUX_URL + '?audio=' + currentAudioTrackIdx + '&aac=1');
+  const activeUrl = (usedBackendFallback && BACKEND_STREAM_URL) ? BACKEND_STREAM_URL : STREAM_URL;
+  showToast('Using HITLER YT software decoding…');
+  recoverStream(activeUrl);
   return true;
 }
 
-function checkMoviUnsupported() {
+function tryMoviSoftwareDecode(fromErrorEvent) {
+  if (triedSoftDecode) return false;
   try {
-    const txt = (mp && mp.shadowRoot && mp.shadowRoot.textContent) || '';
-    if (/format unsupported|not supported by your browser/i.test(txt)) {
-      return switchToRemuxFallback('Codec unsupported in browser — switching to AAC Remux…');
+    const sr = mp && mp.shadowRoot;
+    const txt = (sr && sr.textContent) || '';
+    const hasUnsupported = /format unsupported|codec unsupported|not supported|unsupported|cannot decode|decode error/i.test(txt);
+    if (!hasUnsupported && !fromErrorEvent) return false;
+    if (sr) {
+      const btns = Array.from(sr.querySelectorAll('button'));
+      const softBtn = btns.find(b => /software|decode/i.test(b.textContent || ''));
+      if (softBtn) {
+        triedSoftDecode = true;
+        if (!mp.hasAttribute('sw')) mp.setAttribute('sw', '');
+        try { if (typeof renderSwitchMenu === 'function') renderSwitchMenu(); } catch (_) {}
+        showToast('Using HITLER YT software decoding…');
+        softBtn.click();
+        setTimeout(() => {
+          try {
+            const txt2 = (mp && mp.shadowRoot && mp.shadowRoot.textContent) || '';
+            if (/format unsupported|codec unsupported|not supported|cannot decode/i.test(txt2) && !recoveryInFlight) {
+              forceMoviSoftwareAttributeReload();
+            }
+          } catch (_) {}
+        }, 1200);
+        return true;
+      }
+    }
+    if (hasUnsupported || (fromErrorEvent && mp && !mp.hasAttribute('sw'))) {
+      return forceMoviSoftwareAttributeReload();
     }
   } catch (_) {}
   return false;
 }
 setInterval(() => {
-  if (!triedNativeRemux && !recoveryInFlight) checkMoviUnsupported();
-}, 1500);
+  if (!triedSoftDecode && !recoveryInFlight) tryMoviSoftwareDecode(false);
+}, 600);
 
 function savePosition() {
   try {
@@ -4166,22 +4206,14 @@ function scheduleStallRecovery() {
     const curEl = activeEl();
     if (!curEl || curEl.ended || (curEl.paused === true && !isBuffering)) return;
     if (Date.now() - lastProgressAt < waitMs) { scheduleStallRecovery(); return; }
-    if (!triedNativeRemux && (stallRetries >= 1 || checkMoviUnsupported())) {
-      switchToRemuxFallback('Buffering slow — switching to AAC Remux stream…');
-      return;
-    }
+
     if (stallRetries >= 2) {
       if (!usedBackendFallback && BACKEND_STREAM_URL !== STREAM_URL) {
         usedBackendFallback = true;
         stallRetries = 0;
         showToast('Switching to direct stream for smoother playback…');
         recoverStream(BACKEND_STREAM_URL);
-      } else if (!triedNativeRemux) {
-        triedNativeRemux = true;
-        isRemuxMode = true;
-        stallRetries = 0;
-        showToast('Remuxing stream for smoother playback…');
-        recoverStream(REMUX_URL + '?audio=' + currentAudioTrackIdx + '&aac=1');
+
       } else {
         hideLoading();
         showToast('Buffering slow — tap Retry or use External Player');
@@ -4227,15 +4259,14 @@ function recoverStream(url) {
   el.addEventListener('error', () => {
     if (el !== activeEl()) return;
     clearStallWatch();
+    if (typeof tryMoviSoftwareDecode === 'function' && tryMoviSoftwareDecode(true)) {
+      return;
+    }
     if (!usedBackendFallback && BACKEND_STREAM_URL !== STREAM_URL) {
       usedBackendFallback = true;
       showToast('Trying direct backup stream…');
       recoverStream(BACKEND_STREAM_URL);
-    } else if (!triedNativeRemux) {
-      triedNativeRemux = true;
-      isRemuxMode = true;
-      showToast('Remuxing stream for browser compatibility…');
-      recoverStream(REMUX_URL + '?audio=' + currentAudioTrackIdx + '&aac=1');
+
     } else {
       hideLoading();
       showToast('Stream error — tap Retry or use External Player');
@@ -4304,7 +4335,7 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
           hideLoading();
         }
       }
-    if (!gotMeta && !triedNativeRemux) { switchToRemuxFallback('Loading slow — switching to AAC Remux stream…'); }
+    if (!gotMeta) { hideLoading(); syncPlayUI(); }
     }, 8000);
     (typeof mp.play === 'function' ? mp.play() : null)?.catch(() => {
       try {
