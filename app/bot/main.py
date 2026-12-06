@@ -21,9 +21,9 @@ from cbgram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, Ca
 import inspect as _inspect_mod
 import httpx as _httpx_mod
 
-_OrigInlineKeyboardButton = InlineKeyboardButton
 try:
-    _IKB_SUPPORTS_STYLE = "style" in _inspect_mod.signature(_OrigInlineKeyboardButton.__init__).parameters
+    _IKB_PARAMS = _inspect_mod.signature(InlineKeyboardButton.__init__).parameters
+    _IKB_SUPPORTS_STYLE = "style" in _IKB_PARAMS
 except Exception:
     _IKB_SUPPORTS_STYLE = False
 
@@ -43,34 +43,15 @@ def _normalize_btn_style(val: str | None) -> str | None:
     return _COLOR_TO_TG_STYLE.get(str(val).strip().lower())
 
 
-def _infer_btn_style(text: str, cb: str | None = None) -> str | None:
-    t = (text or "").lower()
-    if any(k in t for k in ("delete", "remove", "cancel", "disable", "ban", "clear", "trash", "off", "🔴", "🗑", "❌")):
-        return "danger"
-    if any(k in t for k in ("add", "save", "enable", "download", "done", "confirm", "refresh", "bold: on", "🟢", "✅", "➕", "⚡", "📥")):
-        return "success"
-    if any(k in t for k in ("watch", "open", "channel", "font", "back", "help", "search", "panel", "settings", "edit", "🍿", "▶", "📢", "🔤", "⬅", "🌐", "🛠")):
-        return "primary"
-    return None
-
-
-def InlineKeyboardButton(*args, style: str | None = None, **kwargs):
+def _cbtn(text: str, *, style: str | None = None, **kwargs) -> InlineKeyboardButton:
+    """Create InlineKeyboardButton safely without breaking cbgram if style is unsupported."""
     norm_style = _normalize_btn_style(style)
-    if norm_style is None:
-        txt = args[0] if args else kwargs.get("text", "")
-        cb = kwargs.get("callback_data")
-        norm_style = _infer_btn_style(str(txt), str(cb) if cb else None)
     if _IKB_SUPPORTS_STYLE and norm_style:
         try:
-            btn = _OrigInlineKeyboardButton(*args, style=norm_style, **kwargs)
-            setattr(btn, "_tg_style", norm_style)
-            return btn
-        except TypeError:
+            return _cbtn(text, style=norm_style, **kwargs)
+        except Exception:
             pass
-    btn = _OrigInlineKeyboardButton(*args, **kwargs)
-    if norm_style:
-        setattr(btn, "_tg_style", norm_style)
-    return btn
+    return InlineKeyboardButton(text, **kwargs)
 
 
 async def _send_bot_api_colored(
@@ -82,8 +63,9 @@ async def _send_bot_api_colored(
     file_id: str | None = None,
     button_rows: list[list[dict]] | None = None,
     parse_mode: str = "HTML",
+    edit_message_id: int | None = None,
 ) -> tuple[bool, dict | None, str]:
-    """Send message or media via Telegram Bot API with native colored inline buttons (style: primary/success/danger)."""
+    """Send or edit message/media via Telegram Bot API with native colored inline buttons (style: primary/success/danger)."""
     if not bot_token:
         return False, None, "Bot token missing."
     inline_kb = []
@@ -107,7 +89,12 @@ async def _send_bot_api_colored(
         payload["reply_markup"] = {"inline_keyboard": inline_kb}
 
     mtype = (media_type or "").lower()
-    if mtype == "photo" and file_id:
+    if edit_message_id is not None:
+        method = "editMessageText"
+        payload["message_id"] = int(edit_message_id)
+        payload["text"] = text or "​"
+        payload["parse_mode"] = parse_mode
+    elif mtype == "photo" and file_id:
         method = "sendPhoto"
         payload["photo"] = file_id
         if text:
@@ -142,26 +129,21 @@ async def _send_bot_api_colored(
             data = resp.json()
         if data.get("ok"):
             return True, data.get("result") or {}, "OK"
+        # Retry once without style fields if Telegram rejects style on older client/edge case
+        if inline_kb and "style" in str(data.get("description") or "").lower():
+            for r in inline_kb:
+                for it in r:
+                    it.pop("style", None)
+            async with _httpx_mod.AsyncClient(timeout=20.0) as hc:
+                resp2 = await hc.post(f"https://api.telegram.org/bot{bot_token}/{method}", json=payload)
+                data2 = resp2.json()
+            if data2.get("ok"):
+                return True, data2.get("result") or {}, "OK"
         return False, None, str(data.get("description") or f"HTTP {resp.status_code}")
     except Exception as exc:
         return False, None, f"{type(exc).__name__}: {exc}"
 
 
-from app.database.connection import (
-    files_col,
-    users_col,
-    settings_col,
-    settings,
-    db,
-    get_active_cloudflare_url,
-    get_admin_base_url,
-    get_active_vercel_website_url,
-    get_active_website_url,
-    get_watch_page_base_url,
-)
-from app.admin.auth import make_password_hash
-from app.cms import rewrite_all_stored_catalog_buttons
-from app.models.schemas import FileMetadata, User
 from app.streamer.manager import session_manager
 from app.utils.ngrok_tunnel import _extract_tunnel_url_from_logs, apply_auto_cloudflare_url
 from app.utils.helpers import (
@@ -6333,7 +6315,7 @@ def register_handlers(bot):
         )
         rows = [
             [
-                InlineKeyboardButton("📢 Post Channel", callback_data="btnpanel:channel", style="primary"),
+                _cbtn("📢 Post Channel", callback_data="btnpanel:channel", style="primary"),
                 InlineKeyboardButton(
                     "🔤 Font" + (" (Bold ✅)" if bold_on else ""),
                     callback_data="btnpanel:font",
@@ -6342,7 +6324,7 @@ def register_handlers(bot):
             ]
         ]
         if cid:
-            rows.append([InlineKeyboardButton("🗑️ Clear Post Channel", callback_data="btnpanel:clear_channel", style="danger")])
+            rows.append([_cbtn("🗑️ Clear Post Channel", callback_data="btnpanel:clear_channel", style="danger")])
         return text, _kb(rows)
 
     def _button_font_text_kb(cfg: dict) -> tuple[str, InlineKeyboardMarkup]:
@@ -6354,13 +6336,12 @@ def register_handlers(bot):
         )
         rows = [
             [
-                InlineKeyboardButton(
+                _cbtn(
                     "🅱️ Bold: ON ✅" if bold_on else "🅱️ Bold: OFF",
-                    callback_data="btnpanel:toggle_bold",
-                    style="success" if bold_on else "primary",
+                    callback_data="btnpanel:toggle_bold", style="success" if bold_on else "primary",
                 )
             ],
-            [InlineKeyboardButton("⬅️ Back", callback_data="btnpanel:home", style="primary")],
+            [_cbtn("⬅️ Back", callback_data="btnpanel:home", style="primary")],
         ]
         return text, _kb(rows)
 
@@ -6400,7 +6381,7 @@ def register_handlers(bot):
 
             parts = url_split_re.split(rest, maxsplit=1)
             if len(parts) != 2:
-                return [], f"Line {idx}: invalid format. Use:<br><code>B{idx}{{blue}}: BUTTON NAME : https://example.com</code>"
+                return [], f"Line {idx}: invalid format. Use:\n<code>B{idx}{{blue}}: BUTTON NAME : https://example.com</code>"
             btn_name = parts[0].strip()
             btn_url = parts[1].strip()
             if not btn_name:
@@ -6438,8 +6419,8 @@ def register_handlers(bot):
                     "⚠️ <b>Post Channel is not set!</b>\nPlease set a Post Channel first using the button below, then reply with <code>/button</code> again.",
                     reply_markup=_kb([
                         [
-                            InlineKeyboardButton("📢 Post Channel", callback_data="btnpanel:channel", style="primary"),
-                            InlineKeyboardButton("🔤 Font", callback_data="btnpanel:font", style="primary"),
+                            _cbtn("📢 Post Channel", callback_data="btnpanel:channel", style="primary"),
+                            _cbtn("🔤 Font", callback_data="btnpanel:font", style="primary"),
                         ]
                     ]),
                     parse_mode=ParseMode.HTML,
@@ -6484,8 +6465,24 @@ def register_handlers(bot):
                 parse_mode=ParseMode.HTML,
             )
 
-        text, kb = _button_panel_text_kb(cfg)
-        await message.reply(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        try:
+            text, kb = _button_panel_text_kb(cfg)
+            rows_dict = [
+                [
+                    {"text": "📢 Post Channel", "callback_data": "btnpanel:channel", "style": "primary"},
+                    {"text": "🔤 Font" + (" (Bold ✅)" if cfg.get("bold_enabled") else ""), "callback_data": "btnpanel:font", "style": "success" if cfg.get("bold_enabled") else "primary"},
+                ]
+            ]
+            if cfg.get("channel_id"):
+                rows_dict.append([{"text": "🗑️ Clear Post Channel", "callback_data": "btnpanel:clear_channel", "style": "danger"}])
+            ok_api, _, _ = await _send_bot_api_colored(
+                settings.BOT_TOKEN, message.chat.id, text=text, button_rows=rows_dict, parse_mode="HTML"
+            )
+            if not ok_api:
+                await message.reply(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        except Exception as exc:
+            logger.exception("button_cmd failed")
+            await message.reply(f"❌ /button error: {exc}")
 
     @bot.on_callback_query(filters.regex(r"^btnpanel:"))
     async def button_panel_cb(client, cq: CallbackQuery):
@@ -6498,12 +6495,42 @@ def register_handlers(bot):
         if action == "home":
             _awaiting_button.pop(user.id, None)
             text, kb = _button_panel_text_kb(cfg)
-            await cq.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+            rows_dict = [
+                [
+                    {"text": "📢 Post Channel", "callback_data": "btnpanel:channel", "style": "primary"},
+                    {"text": "🔤 Font" + (" (Bold ✅)" if cfg.get("bold_enabled") else ""), "callback_data": "btnpanel:font", "style": "success" if cfg.get("bold_enabled") else "primary"},
+                ]
+            ]
+            if cfg.get("channel_id"):
+                rows_dict.append([{"text": "🗑️ Clear Post Channel", "callback_data": "btnpanel:clear_channel", "style": "danger"}])
+            ok_api, _, _ = await _send_bot_api_colored(
+                settings.BOT_TOKEN,
+                cq.message.chat.id,
+                text=text,
+                button_rows=rows_dict,
+                parse_mode="HTML",
+                edit_message_id=cq.message.id,
+            )
+            if not ok_api:
+                await cq.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
             return await cq.answer()
 
         if action == "font":
             text, kb = _button_font_text_kb(cfg)
-            await cq.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+            bold_on = bool(cfg.get("bold_enabled"))
+            ok_api, _, _ = await _send_bot_api_colored(
+                settings.BOT_TOKEN,
+                cq.message.chat.id,
+                text=text,
+                button_rows=[
+                    [{"text": "🅱️ Bold: ON ✅" if bold_on else "🅱️ Bold: OFF", "callback_data": "btnpanel:toggle_bold", "style": "success" if bold_on else "primary"}],
+                    [{"text": "⬅️ Back", "callback_data": "btnpanel:home", "style": "primary"}],
+                ],
+                parse_mode="HTML",
+                edit_message_id=cq.message.id,
+            )
+            if not ok_api:
+                await cq.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
             return await cq.answer()
 
         if action == "toggle_bold":
@@ -6514,8 +6541,21 @@ def register_handlers(bot):
                 bold_enabled=not bool(cfg.get("bold_enabled")),
             )
             text, kb = _button_font_text_kb(new_cfg)
-            await cq.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
-            return await cq.answer("Bold enabled ✅" if new_cfg["bold_enabled"] else "Bold disabled")
+            bold_on = bool(new_cfg.get("bold_enabled"))
+            ok_api, _, _ = await _send_bot_api_colored(
+                settings.BOT_TOKEN,
+                cq.message.chat.id,
+                text=text,
+                button_rows=[
+                    [{"text": "🅱️ Bold: ON ✅" if bold_on else "🅱️ Bold: OFF", "callback_data": "btnpanel:toggle_bold", "style": "success" if bold_on else "primary"}],
+                    [{"text": "⬅️ Back", "callback_data": "btnpanel:home", "style": "primary"}],
+                ],
+                parse_mode="HTML",
+                edit_message_id=cq.message.id,
+            )
+            if not ok_api:
+                await cq.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+            return await cq.answer("Bold enabled ✅" if bold_on else "Bold disabled")
 
         if action == "clear_channel":
             new_cfg = await _save_button_config(None, "", None, bold_enabled=cfg.get("bold_enabled"))
@@ -6551,8 +6591,8 @@ def register_handlers(bot):
                 return await cq.message.edit_text(
                     f"❌ <b>Cannot post to channel:</b> {html.escape(perm_err)}",
                     reply_markup=_kb([
-                        [InlineKeyboardButton("🔄 Retry Post", callback_data=f"btnpanel:confirm_post:{tok}", style="success")],
-                        [InlineKeyboardButton("❌ Cancel", callback_data=f"btnpanel:cancel_post:{tok}", style="danger")],
+                        [_cbtn("🔄 Retry Post", callback_data=f"btnpanel:confirm_post:{tok}", style="success")],
+                        [_cbtn("❌ Cancel", callback_data=f"btnpanel:cancel_post:{tok}", style="danger")],
                     ]),
                     parse_mode=ParseMode.HTML,
                 )
@@ -6574,8 +6614,8 @@ def register_handlers(bot):
                 return await cq.message.edit_text(
                     f"❌ <b>Failed to post:</b> {html.escape(send_err)}",
                     reply_markup=_kb([
-                        [InlineKeyboardButton("🔄 Retry Post", callback_data=f"btnpanel:confirm_post:{tok}", style="success")],
-                        [InlineKeyboardButton("❌ Cancel", callback_data=f"btnpanel:cancel_post:{tok}", style="danger")],
+                        [_cbtn("🔄 Retry Post", callback_data=f"btnpanel:confirm_post:{tok}", style="success")],
+                        [_cbtn("❌ Cancel", callback_data=f"btnpanel:cancel_post:{tok}", style="danger")],
                     ]),
                     parse_mode=ParseMode.HTML,
                 )
@@ -6683,7 +6723,7 @@ def register_handlers(bot):
             if not cid:
                 return await message.reply(
                     "❌ Post Channel is not set. Run /button to set it first.",
-                    reply_markup=_kb([[InlineKeyboardButton("📢 Set Post Channel", callback_data="btnpanel:channel", style="primary")]]),
+                    reply_markup=_kb([[_cbtn("📢 Set Post Channel", callback_data="btnpanel:channel", style="primary")]]),
                 )
 
             raw_txt = str(state.get("text") or "")
@@ -6722,10 +6762,10 @@ def register_handlers(bot):
                 f"• <b>Button Rows:</b> {len(rows)}\n\n"
                 f"Tap <b>Post to Channel</b> to publish it now.",
                 reply_markup=_kb([
-                    [InlineKeyboardButton("✅ Post to Channel", callback_data=f"btnpanel:confirm_post:{tok}", style="success")],
+                    [_cbtn("✅ Post to Channel", callback_data=f"btnpanel:confirm_post:{tok}", style="success")],
                     [
-                        InlineKeyboardButton("✏️ Edit Buttons", callback_data=f"btnpanel:edit_buttons:{tok}", style="primary"),
-                        InlineKeyboardButton("❌ Cancel", callback_data=f"btnpanel:cancel_post:{tok}", style="danger"),
+                        _cbtn("✏️ Edit Buttons", callback_data=f"btnpanel:edit_buttons:{tok}", style="primary"),
+                        _cbtn("❌ Cancel", callback_data=f"btnpanel:cancel_post:{tok}", style="danger"),
                     ],
                 ]),
                 parse_mode=ParseMode.HTML,
