@@ -1023,7 +1023,7 @@ async def create_filestore_bundle(request: Request):
             'scope': scope,
             'season': season_num,
             'quality': quality_filter or None,
-            'created_at': datetime.datetime.utcnow(),
+            'created_at': datetime.utcnow(),
         }},
         upsert=True,
     )

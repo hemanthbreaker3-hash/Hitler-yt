@@ -18,7 +18,9 @@ from cbgram.enums import ParseMode
 from cbgram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, CallbackQuery, BotCommand
 
 from app.utils.button_build import (
+    build_button,
     build_button as _cbtn,
+    build_markup,
     build_markup as _build_colored_markup,
     normalize_btn_style as _normalize_btn_style,
     parse_button_lines as _parse_button_lines,
@@ -298,21 +300,21 @@ async def deliver_filestore_file(client, user_id: int, file_data: dict, reply_to
         row1 = []
         if file_data.get("content_type") != "text" and streaming_enabled and watch_base and short_code:
             watch_url = f"{watch_base.rstrip('/')}/watch/{short_code}"
-            row1.append(_cbtn("🍿 Watch Online", url=watch_url, style="primary"))
+            row1.append(build_button("🍿 Watch Online", url=watch_url, style="primary"))
         if file_data.get("content_type") != "text" and dl_base and short_code:
             if downloads_enabled:
                 dl_url = f"{dl_base.rstrip('/')}/dl/{short_code}"
-                row1.append(_cbtn("⚡ Direct Download", url=dl_url, style="success"))
+                row1.append(build_button("⚡ Direct Download", url=dl_url, style="success"))
             elif fs_username:
                 dl_url = filestore_deep_link(fs_username, short_code)
-                row1.append(_cbtn("📥 Get File in Bot", url=dl_url, style="success"))
+                row1.append(build_button("📥 Get File in Bot", url=dl_url, style="success"))
         if row1:
             button_rows.append(row1)
     except Exception as e:
         logger.debug("Could not build filestore buttons: %s", e)
 
     if settings.UPDATE_CHANNEL_URL:
-        button_rows.append([_cbtn("📢 Updates Channel", url=settings.UPDATE_CHANNEL_URL, style="primary")])
+        button_rows.append([build_button("📢 Updates Channel", url=settings.UPDATE_CHANNEL_URL, style="primary")])
 
     kb = _kb(button_rows) if button_rows else None
 
@@ -574,7 +576,7 @@ def _fs_build_seasons_kb(tok: str, title: str, sections: list[dict], spage: int 
     rows: list[list[InlineKeyboardButton]] = []
     cur_row: list[InlineKeyboardButton] = []
     for sec in page_items:
-        cur_row.append(_cbtn(sec["title"], callback_data=f"fsnav:sec:{tok}:{sec['key']}:0", style=sec["style"]))
+        cur_row.append(build_button(sec["title"], callback_data=f"fsnav:sec:{tok}:{sec['key']}:0", style=sec["style"]))
         if len(cur_row) == 2:
             rows.append(cur_row)
             cur_row = []
@@ -584,10 +586,10 @@ def _fs_build_seasons_kb(tok: str, title: str, sections: list[dict], spage: int 
     if total_pages > 1:
         nav_row = []
         if spage > 0:
-            nav_row.append(_cbtn("⬅️ Prev", callback_data=f"fsnav:slist:{tok}:{spage - 1}", style="primary"))
-        nav_row.append(_cbtn(f"📄 {spage + 1}/{total_pages}", callback_data="fsnav:noop", style="primary"))
+            nav_row.append(build_button("⬅️ Prev", callback_data=f"fsnav:slist:{tok}:{spage - 1}", style="primary"))
+        nav_row.append(build_button(f"📄 {spage + 1}/{total_pages}", callback_data="fsnav:noop", style="primary"))
         if spage < total_pages - 1:
-            nav_row.append(_cbtn("Next ➡️", callback_data=f"fsnav:slist:{tok}:{spage + 1}", style="primary"))
+            nav_row.append(build_button("Next ➡️", callback_data=f"fsnav:slist:{tok}:{spage + 1}", style="primary"))
         rows.append(nav_row)
 
     text = (
@@ -608,7 +610,7 @@ def _fs_build_episodes_kb(tok: str, title: str, section: dict, epage: int = 0, h
     rows: list[list[InlineKeyboardButton]] = []
     cur_row: list[InlineKeyboardButton] = []
     for it in page_items:
-        cur_row.append(_cbtn(it["label"], callback_data=f"fsnav:ep:{tok}:{section['key']}:{epage}:{it['g_idx']}", style="primary"))
+        cur_row.append(build_button(it["label"], callback_data=f"fsnav:ep:{tok}:{section['key']}:{epage}:{it['g_idx']}", style="primary"))
         if len(cur_row) == 5:
             rows.append(cur_row)
             cur_row = []
@@ -618,16 +620,16 @@ def _fs_build_episodes_kb(tok: str, title: str, section: dict, epage: int = 0, h
     if total_pages > 1:
         nav_row = []
         if epage > 0:
-            nav_row.append(_cbtn("⬅️ Prev", callback_data=f"fsnav:sec:{tok}:{section['key']}:{epage - 1}", style="primary"))
-        nav_row.append(_cbtn(f"📄 {epage + 1}/{total_pages}", callback_data="fsnav:noop", style="primary"))
+            nav_row.append(build_button("⬅️ Prev", callback_data=f"fsnav:sec:{tok}:{section['key']}:{epage - 1}", style="primary"))
+        nav_row.append(build_button(f"📄 {epage + 1}/{total_pages}", callback_data="fsnav:noop", style="primary"))
         if epage < total_pages - 1:
-            nav_row.append(_cbtn("Next ➡️", callback_data=f"fsnav:sec:{tok}:{section['key']}:{epage + 1}", style="primary"))
+            nav_row.append(build_button("Next ➡️", callback_data=f"fsnav:sec:{tok}:{section['key']}:{epage + 1}", style="primary"))
         rows.append(nav_row)
 
     if quals:
         q_row: list[InlineKeyboardButton] = []
         for q_idx, q_name in enumerate(quals[:6]):
-            q_row.append(_cbtn(f"⚡ All {q_name[:18]}", callback_data=f"fsnav:bulkq:{tok}:{section['key']}:{q_idx}", style="success"))
+            q_row.append(build_button(f"⚡ All {q_name[:18]}", callback_data=f"fsnav:bulkq:{tok}:{section['key']}:{q_idx}", style="success"))
             if len(q_row) == 3:
                 rows.append(q_row)
                 q_row = []
@@ -635,7 +637,7 @@ def _fs_build_episodes_kb(tok: str, title: str, section: dict, epage: int = 0, h
             rows.append(q_row)
 
     if has_multi_sec:
-        rows.append([_cbtn("⬅️ Back to Seasons", callback_data=f"fsnav:slist:{tok}:0", style="primary")])
+        rows.append([build_button("⬅️ Back to Seasons", callback_data=f"fsnav:slist:{tok}:0", style="primary")])
 
     text = (
         f"🎬 <b>{html.escape(title or 'Files')}</b>\n"
@@ -659,7 +661,7 @@ def _fs_build_switch_kb(
     cur_row: list[InlineKeyboardButton] = []
     for b_idx, b in enumerate(btns):
         lbl = str(b.get("name") or f"File {b_idx + 1}").strip()[:28]
-        cur_row.append(_cbtn(f"⚡ {lbl}", callback_data=f"fsnav:send:{tok}:{g_idx}:{b_idx}", style="success"))
+        cur_row.append(build_button(f"⚡ {lbl}", callback_data=f"fsnav:send:{tok}:{g_idx}:{b_idx}", style="success"))
         if len(cur_row) == 3:
             rows.append(cur_row)
             cur_row = []
@@ -668,9 +670,9 @@ def _fs_build_switch_kb(
 
     back_row: list[InlineKeyboardButton] = []
     if skey is not None:
-        back_row.append(_cbtn("⬅️ Back", callback_data=f"fsnav:sec:{tok}:{skey}:{epage}", style="primary"))
+        back_row.append(build_button("⬅️ Back", callback_data=f"fsnav:sec:{tok}:{skey}:{epage}", style="primary"))
     if has_seasons:
-        back_row.append(_cbtn("🏠 Seasons", callback_data=f"fsnav:slist:{tok}:0", style="primary"))
+        back_row.append(build_button("🏠 Seasons", callback_data=f"fsnav:slist:{tok}:0", style="primary"))
     if back_row:
         rows.append(back_row)
 
@@ -1131,7 +1133,7 @@ async def handle_genlink_command(client, message: Message, fallback_username: st
             lines.append(f"▶️ <b>Watch:</b> <code>{html.escape(base_url + '/watch/' + short_code)}</code>")
         if runtime.get("downloads_enabled", True):
             lines.append(f"⬇️ <b>Download:</b> <code>{html.escape(base_url + '/dl/' + short_code)}</code>")
-    kb = _kb([[InlineKeyboardButton("📥 Open Deep Link", url=deep_link)]]) if fs_user else None
+    kb = _kb([[build_button("📥 Open Deep Link", url=deep_link)]]) if fs_user else None
     await message.reply("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=kb, disable_web_page_preview=True)
 
 
@@ -1232,7 +1234,7 @@ async def _deliver_miniapp_open_button(target_client, user_id: int, payload: str
 
     target_path = await _resolve_miniapp_target_path(payload)
     open_url = site_url.rstrip("/") + target_path if target_path else site_url
-    kb = _kb([[InlineKeyboardButton("🌐 Click to Open Website", web_app=WebAppInfo(url=open_url))]])
+    kb = _kb([[build_button("🌐 Click to Open Website", web_app=WebAppInfo(url=open_url))]])
     header = "✅ <b>Joined &amp; Verified!</b>\n\n" if verified_banner else f"🎬 <b>{html.escape(settings.BRANDING)} Mini App</b>\n\n"
     txt = header + "Click the button below to open the website inside Telegram:"
     if reply_target and is_edit:
@@ -1786,7 +1788,7 @@ def _kb(rows):
         c_row = []
         for b in row:
             if isinstance(b, InlineKeyboardButton) and not getattr(b, "_tg_style", None):
-                c_row.append(_cbtn(
+                c_row.append(build_button(
                     getattr(b, "text", "") or "",
                     url=getattr(b, "url", None),
                     callback_data=getattr(b, "callback_data", None),
@@ -2151,15 +2153,15 @@ def _build_addbots_summary_and_kb() -> tuple[str, InlineKeyboardMarkup]:
     )
 
     rows = [
-        [InlineKeyboardButton("➕ Add Bot Token", callback_data="addbots:add")],
+        [build_button("➕ Add Bot Token", callback_data="addbots:add")],
     ]
     if helper_list:
         rows.append([
-            InlineKeyboardButton("🗑️ Remove a Bot", callback_data="addbots:remove_menu"),
-            InlineKeyboardButton("🔄 Refresh Status", callback_data="addbots:refresh"),
+            build_button("🗑️ Remove a Bot", callback_data="addbots:remove_menu"),
+            build_button("🔄 Refresh Status", callback_data="addbots:refresh"),
         ])
     else:
-        rows.append([InlineKeyboardButton("🔄 Refresh Status", callback_data="addbots:refresh")])
+        rows.append([build_button("🔄 Refresh Status", callback_data="addbots:refresh")])
     return text, _kb(rows)
 
 
@@ -2187,16 +2189,16 @@ def register_handlers(bot):
         state = "🟢 Enabled" if cfg.get("enabled") else "🔴 Disabled"
         lines = [f"🔗 **Shortener Settings**", f"Status: {state}", f"Configured: {len(providers)}", f"Key expiry: `{cfg.get('expiry_seconds', 300)} seconds`"]
         rows = [
-            [InlineKeyboardButton("🟢 Enable" if not cfg.get("enabled") else "🔴 Disable", callback_data="shrt:toggle")],
-            [InlineKeyboardButton("➕ Add", callback_data="shrt:add"), InlineKeyboardButton("⏱ Expiry Time", callback_data="shrt:expiry")],
+            [build_button("🟢 Enable" if not cfg.get("enabled") else "🔴 Disable", callback_data="shrt:toggle")],
+            [build_button("➕ Add", callback_data="shrt:add"), build_button("⏱ Expiry Time", callback_data="shrt:expiry")],
         ]
         for i, item in enumerate(providers):
             url = html.escape(str(item.get("url", "")))
             lines.append(f"{i + 1}. `{url}`")
-            rows.append([InlineKeyboardButton(f"🗑 Delete #{i + 1}", callback_data=f"shrt:delete:{i}")])
+            rows.append([build_button(f"🗑 Delete #{i + 1}", callback_data=f"shrt:delete:{i}")])
         if not providers:
             lines.append("No shorteners configured yet.")
-        rows.append([InlineKeyboardButton("🔄 Refresh", callback_data="shrt:refresh")])
+        rows.append([build_button("🔄 Refresh", callback_data="shrt:refresh")])
         await message.reply("\n".join(lines), reply_markup=_kb(rows))
 
     @bot.on_message(filters.command("shorteners") & filters.private)
@@ -2394,7 +2396,7 @@ def register_handlers(bot):
         )
         await message.reply(
             start_text,
-            reply_markup=_kb([[InlineKeyboardButton("📢 Join Updates Channel", url=settings.UPDATE_CHANNEL_URL)]]),
+            reply_markup=_kb([[build_button("📢 Join Updates Channel", url=settings.UPDATE_CHANNEL_URL)]]),
         )
 
     # ─── /addbots Command & Interactive Inline Button Flow ────────────────────
@@ -2427,8 +2429,8 @@ def register_handlers(bot):
             return await status_msg.edit_text(
                 "\n".join(summary_lines),
                 reply_markup=_kb([
-                    [InlineKeyboardButton("➕ Add More Bot Tokens", callback_data="addbots:add")],
-                    [InlineKeyboardButton("📋 View All Helper Bots", callback_data="addbots:refresh")],
+                    [build_button("➕ Add More Bot Tokens", callback_data="addbots:add")],
+                    [build_button("📋 View All Helper Bots", callback_data="addbots:refresh")],
                 ]),
             )
 
@@ -2451,7 +2453,7 @@ def register_handlers(bot):
                 "> Send the **Bot Token** from @BotFather now (e.g. `123456789:ABCdefGHIjklMNOpqrsTUVwxyz`).\n"
                 "> 💡 *You can send a single token or paste multiple bot tokens at once (separated by spaces or newlines).* \n\n"
                 "All added bots are saved to MongoDB and used in parallel to boost download & streaming speeds.",
-                reply_markup=_kb([[InlineKeyboardButton("❌ Cancel", callback_data="addbots:cancel")]]),
+                reply_markup=_kb([[build_button("❌ Cancel", callback_data="addbots:cancel")]]),
             )
 
         if action == "cancel":
@@ -2476,8 +2478,8 @@ def register_handlers(bot):
             rows = []
             for b in helper_list:
                 uname = f"@{b['username']}" if b.get("username") else f"ID {b['bot_id']}"
-                rows.append([InlineKeyboardButton(f"🗑️ Remove {uname}", callback_data=f"addbots:del:{b['bot_id']}")])
-            rows.append([InlineKeyboardButton("⬅️ Back", callback_data="addbots:refresh")])
+                rows.append([build_button(f"🗑️ Remove {uname}", callback_data=f"addbots:del:{b['bot_id']}")])
+            rows.append([build_button("⬅️ Back", callback_data="addbots:refresh")])
             await callback.answer()
             return await callback.message.edit_text(
                 "🗑️ **Remove a Helper Bot**\n\nSelect a bot below to stop and remove it from the download pool:",
@@ -2515,7 +2517,7 @@ def register_handlers(bot):
             await message.reply(
                 "❌ **No valid Telegram Bot Token detected.**\n\n"
                 "Please send a valid Bot Token from @BotFather (format: `123456789:ABCdefGHI...`), or click **Cancel**.",
-                reply_markup=_kb([[InlineKeyboardButton("❌ Cancel", callback_data="addbots:cancel")]]),
+                reply_markup=_kb([[build_button("❌ Cancel", callback_data="addbots:cancel")]]),
             )
             return True
 
@@ -2544,8 +2546,8 @@ def register_handlers(bot):
         await status_msg.edit_text(
             "\n".join(lines),
             reply_markup=_kb([
-                [InlineKeyboardButton("➕ Add Another Bot Token", callback_data="addbots:add")],
-                [InlineKeyboardButton("📋 View All Helper Bots", callback_data="addbots:refresh")],
+                [build_button("➕ Add Another Bot Token", callback_data="addbots:add")],
+                [build_button("📋 View All Helper Bots", callback_data="addbots:refresh")],
             ]),
         )
         return True
@@ -2729,10 +2731,10 @@ def register_handlers(bot):
                     label = "📥 Get File in Bot"
                     link_text = "Get File in Bot"
                 active_links.append(f"📥 <a href=\"{html.escape(download_url, quote=True)}\">{link_text}</a>" if not downloads_enabled else f"⚡ <a href=\"{html.escape(download_url, quote=True)}\">{link_text}</a>")
-                button_rows.append(InlineKeyboardButton(label, url=download_url))
+                button_rows.append(build_button(label, url=download_url))
             if streaming_enabled:
                 active_links.append(f"🍿 <a href=\"{html.escape(stream_url, quote=True)}\">Watch Online</a>")
-                button_rows.append(InlineKeyboardButton("🍿 Watch Online", url=stream_url))
+                button_rows.append(build_button("🍿 Watch Online", url=stream_url))
             caption = (
                 "💎 <b>Media Links Generated</b>\n\n"
                 f"📂 <b>File Name:</b> <code>{safe_name}</code>\n"
@@ -2741,8 +2743,8 @@ def register_handlers(bot):
                 "🚀 <b>Available Links</b>\n" + "\n".join(active_links) + "\n\n"
                 f"📢 <a href=\"{html.escape(settings.UPDATE_CHANNEL_URL, quote=True)}\">Updates Channel</a>"
             )
-            user_buttons = _kb([button_rows, [InlineKeyboardButton("📢 Updates Channel", url=settings.UPDATE_CHANNEL_URL)], [InlineKeyboardButton("🗑️ Delete Link", callback_data=f"del_{short_code}")]])
-            channel_buttons = _kb([button_rows, [InlineKeyboardButton("📢 Updates Channel", url=settings.UPDATE_CHANNEL_URL)]])
+            user_buttons = _kb([button_rows, [build_button("📢 Updates Channel", url=settings.UPDATE_CHANNEL_URL)], [build_button("🗑️ Delete Link", callback_data=f"del_{short_code}")]])
+            channel_buttons = _kb([button_rows, [build_button("📢 Updates Channel", url=settings.UPDATE_CHANNEL_URL)]])
         else:
             caption = (
                 "💎 <b>File Received Successfully</b>\n\n"
@@ -2753,8 +2755,8 @@ def register_handlers(bot):
                 "The ngrok tunnel URL is being auto-detected. Try again in a few seconds or use `/baseurl https://your-domain.ngrok-free.app`.\n\n"
                 f"📢 <a href=\"{html.escape(settings.UPDATE_CHANNEL_URL, quote=True)}\">Updates Channel</a>"
             )
-            user_buttons = _kb([[InlineKeyboardButton("📢 Updates Channel", url=settings.UPDATE_CHANNEL_URL)], [InlineKeyboardButton("🗑️ Delete Link", callback_data=f"del_{short_code}")]])
-            channel_buttons = _kb([[InlineKeyboardButton("📢 Updates Channel", url=settings.UPDATE_CHANNEL_URL)]])
+            user_buttons = _kb([[build_button("📢 Updates Channel", url=settings.UPDATE_CHANNEL_URL)], [build_button("🗑️ Delete Link", callback_data=f"del_{short_code}")]])
+            channel_buttons = _kb([[build_button("📢 Updates Channel", url=settings.UPDATE_CHANNEL_URL)]])
 
         try:
             await detecting_msg.delete()
@@ -3131,15 +3133,15 @@ def register_handlers(bot):
             if downloads_enabled:
                 dl = f"{base_url}/dl/{short_code}"
                 links.append(f'⬇️ <a href="{html.escape(dl, quote=True)}">Direct Download</a>')
-                buttons.append(InlineKeyboardButton("⬇️ Download", url=dl))
+                buttons.append(build_button("⬇️ Download", url=dl))
             elif fs_username:
                 dl = f"https://t.me/{fs_username}?start=file_{short_code}"
                 links.append(f'📥 <a href="{html.escape(dl, quote=True)}">Get File in Bot</a>')
-                buttons.append(InlineKeyboardButton("📥 Get File in Bot", url=dl))
+                buttons.append(build_button("📥 Get File in Bot", url=dl))
             if streaming_enabled:
                 watch = f"{base_url}/watch/{short_code}"
                 links.append(f'▶️ <a href="{html.escape(watch, quote=True)}">Watch / Stream</a>')
-                buttons.append(InlineKeyboardButton("▶️ Watch Online", url=watch))
+                buttons.append(build_button("▶️ Watch Online", url=watch))
             size = format_bytes(getattr(media, "file_size", 0) or 0)
             caption = (
                 "✅ <b>Telegram message verified</b>\n\n"
@@ -3255,13 +3257,14 @@ def register_handlers(bot):
                     "title": title,
                     "overview": item.get("overview") or "",
                     "poster_path": item.get("poster_path") or "",
+                    "backdrop_path": item.get("backdrop_path") or "",
                     "release_date": release_date,
                     "rating": item.get("vote_average"),
                     "created_at": datetime.datetime.utcnow(),
                 })
                 label = f"{title} ({year})" if year else title
                 kind = "Movie" if media_type == "movie" else "TV"
-                rows.append([InlineKeyboardButton(f"{label[:42]} · {kind}", callback_data=f"cmscreate:{pending_id}")])
+                rows.append([build_button(f"{label[:42]} · {kind}", callback_data=f"cmscreate:{pending_id}")])
                 saved += 1
                 if saved >= 10:
                     break
@@ -3298,66 +3301,87 @@ def register_handlers(bot):
 
     @bot.on_callback_query(filters.regex(r"^cmscreate:"))
     async def cms_create_callback(client, callback: CallbackQuery):
-        user = callback.from_user
-        if not user or not _is_admin_user(user.id):
-            return await callback.answer("Admins only", show_alert=True)
-        data = getattr(callback, "data", "") or ""
-        pending_id = data.split(":", 1)[1] if ":" in data else ""
-        pending = await db.cms_pending.find_one({"_id": pending_id}) if pending_id else None
-        if not pending or pending.get("media_type") not in ("movie", "tv") or not pending.get("tmdb_id"):
-            return await callback.answer("Search result expired. Run /search again.", show_alert=True)
-        slug = re.sub(r"[^a-z0-9]+", "-", pending["title"].lower()).strip("-") or secrets.token_hex(5)
-        base, n = slug, 2
-        while await db.catalog_pages.find_one({"slug": slug}):
-            slug = f"{base}-{n}"
-            n += 1
-        category = "web-series" if pending["media_type"] == "tv" else "movies"
-        extra = {"genres": [], "imdb_id": "", "runtime": None, "tagline": ""}
-        if settings.TMDB_API_KEY:
+        try:
+            user = callback.from_user
+            if not user or not _is_admin_user(user.id):
+                return await callback.answer("Admins only", show_alert=True)
+            data = getattr(callback, "data", "") or ""
+            pending_id = data.split(":", 1)[1] if ":" in data else ""
+            pending = await db.cms_pending.find_one({"_id": pending_id}) if pending_id else None
+            if not pending or pending.get("media_type") not in ("movie", "tv") or not pending.get("tmdb_id"):
+                return await callback.answer("Search result expired. Run /search again.", show_alert=True)
+            slug = re.sub(r"[^a-z0-9]+", "-", pending["title"].lower()).strip("-") or secrets.token_hex(5)
+            base, n = slug, 2
+            while await db.catalog_pages.find_one({"slug": slug}):
+                slug = f"{base}-{n}"
+                n += 1
+            category = "web-series" if pending["media_type"] == "tv" else "movies"
+            extra = {"genres": [], "imdb_id": "", "runtime": None, "tagline": "", "backdrop_path": pending.get("backdrop_path", "")}
+            rt_tmdb = (await db.site_settings.find_one({"_id": "runtime"}) or {}).get("tmdb_api_key", "")
+            tmdb_key = (getattr(settings, "TMDB_API_KEY", "") or os.getenv("TMDB_API_KEY", "") or rt_tmdb or "").strip()
+            if tmdb_key:
+                try:
+                    endpoint = "tv" if pending["media_type"] == "tv" else "movie"
+                    async with httpx.AsyncClient(timeout=15) as http:
+                        detail = await http.get(
+                            f"https://api.themoviedb.org/3/{endpoint}/{pending['tmdb_id']}",
+                            params={"api_key": tmdb_key, "append_to_response": "external_ids"},
+                        )
+                        detail.raise_for_status()
+                        metadata = detail.json()
+                    extra = {
+                        "genres": [g.get("name", "") for g in metadata.get("genres", [])],
+                        "imdb_id": (metadata.get("external_ids") or {}).get("imdb_id") or metadata.get("imdb_id", ""),
+                        "runtime": metadata.get("runtime") or (metadata.get("episode_run_time") or [None])[0],
+                        "tagline": metadata.get("tagline", ""),
+                        "backdrop_path": metadata.get("backdrop_path") or pending.get("backdrop_path", ""),
+                    }
+                except Exception:
+                    logger.exception("TMDB details lookup failed; publishing search metadata only")
+            await db.catalog_pages.insert_one({
+                "slug": slug,
+                "title": pending["title"],
+                "overview": pending.get("overview", ""),
+                "poster_path": pending.get("poster_path", ""),
+                "release_date": pending.get("release_date", ""),
+                "rating": pending.get("rating"),
+                "media_type": pending["media_type"],
+                "category_slugs": [category],
+                "groups": [],
+                "published": True,
+                "created_at": datetime.datetime.utcnow(),
+                "updated_at": datetime.datetime.utcnow(),
+                **extra,
+            })
+            await db.cms_pending.delete_one({"_id": pending_id})
+            web_base = (
+                (await get_watch_page_base_url())
+                or (await get_active_website_url())
+                or (getattr(settings, "BASE_URL", "") or "")
+            ).rstrip("/")
+            page_url = f"{web_base}/title/{slug}" if web_base else f"/title/{slug}"
+            page_title = html.escape(str(pending.get("title") or slug))
+            safe_page_url = html.escape(page_url, quote=True)
             try:
-                endpoint = "tv" if pending["media_type"] == "tv" else "movie"
-                async with httpx.AsyncClient(timeout=15) as http:
-                    detail = await http.get(
-                        f"https://api.themoviedb.org/3/{endpoint}/{pending['tmdb_id']}",
-                        params={"api_key": settings.TMDB_API_KEY, "append_to_response": "external_ids"},
-                    )
-                    detail.raise_for_status()
-                    metadata = detail.json()
-                extra = {
-                    "genres": [g.get("name", "") for g in metadata.get("genres", [])],
-                    "imdb_id": (metadata.get("external_ids") or {}).get("imdb_id") or metadata.get("imdb_id", ""),
-                    "runtime": metadata.get("runtime") or (metadata.get("episode_run_time") or [None])[0],
-                    "tagline": metadata.get("tagline", ""),
-                }
+                await callback.answer("Published ✅")
             except Exception:
-                logger.exception("TMDB details lookup failed; publishing search metadata only")
-        await db.catalog_pages.insert_one({
-            "slug": slug,
-            "title": pending["title"],
-            "overview": pending.get("overview", ""),
-            "poster_path": pending.get("poster_path", ""),
-            "release_date": pending.get("release_date", ""),
-            "rating": pending.get("rating"),
-            "media_type": pending["media_type"],
-            "category_slugs": [category],
-            "groups": [],
-            "published": True,
-            "created_at": datetime.datetime.utcnow(),
-            "updated_at": datetime.datetime.utcnow(),
-            **extra,
-        })
-        await db.cms_pending.delete_one({"_id": pending_id})
-        web_base = (await get_active_website_url()) or settings.BASE_URL.rstrip("/")
-        page_url = f"{web_base.rstrip('/')}/title/{slug}"
-        page_title = html.escape(str(pending.get("title") or slug))
-        safe_page_url = html.escape(page_url, quote=True)
-        await callback.message.edit_text(
-            f'✅ Page created: <a href="{safe_page_url}">{page_title}</a>\n'
-            "Use /edit while replying to this message, or open /panel to manage page groups and buttons.",
-            parse_mode=ParseMode.HTML,
-            disable_web_page_preview=True,
-        )
-        await callback.answer("Published")
+                pass
+            btn_rows = []
+            if page_url.startswith("http"):
+                btn_rows.append([build_button("🌐 Open Page", url=page_url, style="primary")])
+            await callback.message.edit_text(
+                f'✅ Page created: <a href="{safe_page_url}">{page_title}</a>\n'
+                "Use /edit or /addgroups while replying to this message, or open /panel to manage page groups and buttons.",
+                reply_markup=_kb(btn_rows) if btn_rows else None,
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True,
+            )
+        except Exception as exc:
+            logger.exception("cms_create_callback failed")
+            try:
+                await callback.answer(f"❌ Failed: {str(exc)[:180]}", show_alert=True)
+            except Exception:
+                pass
 
     @bot.on_callback_query(filters.regex(r"^cmscat:"))
     async def cms_category_callback(client, callback: CallbackQuery):
@@ -3444,8 +3468,8 @@ def register_handlers(bot):
             "• `/username` / `/password` — panel login\n\n"
             "Open the website dashboard for pages, groups, and buttons.",
             reply_markup=_kb([
-                [InlineKeyboardButton("🛠️ Open Website Panel", url=f"{base}/panel")],
-                [InlineKeyboardButton("📦 FileStore /fspanel", callback_data="fsp:open")],
+                [build_button("🛠️ Open Website Panel", url=f"{base}/panel")],
+                [build_button("📦 FileStore /fspanel", callback_data="fsp:open")],
             ]),
         )
 
@@ -3473,18 +3497,18 @@ def register_handlers(bot):
                 for cat in available:
                     pending_id = secrets.token_hex(5)
                     await db.cms_pending.insert_one({"_id": pending_id, "action": "category", "page_slug": page_slug, "category_slug": cat["slug"]})
-                    rows.append([InlineKeyboardButton(cat["name"], callback_data=f"cmscat:{pending_id}")])
+                    rows.append([build_button(cat["name"], callback_data=f"cmscat:{pending_id}")])
                 return await message.reply("Choose a category for this page:", reply_markup=_kb(rows))
             cats = await db.catalog_categories.find({}, {"_id": 0}).to_list(None)
             names = "\n".join(f"• {c['name']}" for c in cats) or "No categories created yet."
             return await message.reply(
                 f"🗂️ **Categories**\n\n{names}\n\nCreate or manage unlimited categories in the dashboard.",
-                reply_markup=_kb([[InlineKeyboardButton("➕ Create / Manage Categories", url=f"{base}/panel")]]),
+                reply_markup=_kb([[build_button("➕ Create / Manage Categories", url=f"{base}/panel")]]),
             )
         if cmd == "/edit":
             return await message.reply(
                 "✏️ Page editor\n\nEdit page metadata, poster, categories, unlimited groups and buttons in the dashboard.",
-                reply_markup=_kb([[InlineKeyboardButton("✏️ Open Page Editor", url=f"{base}/panel")]]),
+                reply_markup=_kb([[build_button("✏️ Open Page Editor", url=f"{base}/panel")]]),
             )
         if cmd == "/manage":
             target = (message.text or "").split(maxsplit=1)[1].strip() if len((message.text or "").split(maxsplit=1)) > 1 else ""
@@ -3496,7 +3520,7 @@ def register_handlers(bot):
                 panel_url = f"{base}/panel?page={match.group(1).lower()}"
                 return await message.reply(
                     f"✏️ **Editing: {page.get('title', match.group(1))}**",
-                    reply_markup=_kb([[InlineKeyboardButton("Open selected page editor", url=panel_url)]]),
+                    reply_markup=_kb([[build_button("Open selected page editor", url=panel_url)]]),
                 )
             if target:
                 safe = re.escape(target[:100])
@@ -3504,11 +3528,11 @@ def register_handlers(bot):
                 if page:
                     return await message.reply(
                         f"✏️ **Editing: {page['title']}**",
-                        reply_markup=_kb([[InlineKeyboardButton("Open selected page editor", url=f"{base}/panel?page={page['slug']}")]]),
+                        reply_markup=_kb([[build_button("Open selected page editor", url=f"{base}/panel?page={page['slug']}")]]),
                     )
             return await message.reply(
                 "🛠️ **Manage website & bot**\nUse `/manage page name` or `/manage https://your-site/title/page-slug` to open a selected page. Open the dashboard for all settings and pages.",
-                reply_markup=_kb([[InlineKeyboardButton("🛠️ Open Manage Panel", url=f"{base}/panel")]]),
+                reply_markup=_kb([[build_button("🛠️ Open Manage Panel", url=f"{base}/panel")]]),
             )
         current_cf = (await get_active_cloudflare_url()) or "Auto-detecting..."
         vercel_url = (await settings_col.find_one({"key": "vercel_url"}) or {}).get("value") or "Detected automatically on first Vercel visit"
@@ -3529,7 +3553,7 @@ def register_handlers(bot):
             "• `/password new_password` — change the website panel password (10+ characters)\n"
             "• `/addbots` — add unlimited bot tokens to boost download speeds\n\n"
             "The ngrok public URL is auto-detected and automatically replaces all button URL domains and generates all download & stream links, while Vercel serves the website.",
-            reply_markup=_kb([[InlineKeyboardButton("Open HITLER YT Website Panel", url=f"{base}/panel")]]),
+            reply_markup=_kb([[build_button("Open HITLER YT Website Panel", url=f"{base}/panel")]]),
         )
 
     @bot.on_message(filters.command("backendurl"))
@@ -4116,21 +4140,21 @@ def register_handlers(bot):
         )
         rows = [
             [
-                InlineKeyboardButton("🤖 Set / Change Bot Token", callback_data="miniapp_adm:token"),
-                InlineKeyboardButton("📢 Add Force Sub", callback_data="miniapp_adm:add_fsub"),
+                build_button("🤖 Set / Change Bot Token", callback_data="miniapp_adm:token"),
+                build_button("📢 Add Force Sub", callback_data="miniapp_adm:add_fsub"),
             ],
             [
-                InlineKeyboardButton(
+                build_button(
                     "🔒 Force Mini App: ON (tap to disable)" if force_ma else "🔓 Force Mini App: OFF (tap to enable)",
                     callback_data="miniapp_adm:toggle_force",
                 )
             ],
         ]
         if fsubs:
-            rows.append([InlineKeyboardButton("🗑 Clear Force Sub", callback_data="miniapp_adm:clear_fsub")])
+            rows.append([build_button("🗑 Clear Force Sub", callback_data="miniapp_adm:clear_fsub")])
         if has_token:
-            rows.append([InlineKeyboardButton("🛑 Stop & Disable Bot", callback_data="miniapp_adm:off")])
-        rows.append([InlineKeyboardButton("❌ Close", callback_data="miniapp_adm:close")])
+            rows.append([build_button("🛑 Stop & Disable Bot", callback_data="miniapp_adm:off")])
+        rows.append([build_button("❌ Close", callback_data="miniapp_adm:close")])
         return txt, _kb(rows)
 
     async def _activate_miniapp_token(token: str, reply_target):
@@ -4462,14 +4486,14 @@ def register_handlers(bot):
             "Use the buttons below to manage settings."
         )
         kb = _kb([
-            [InlineKeyboardButton("➕ Add Admin", callback_data="fsp:addadmin"),
-             InlineKeyboardButton("➖ Remove Admin", callback_data="fsp:deladmin")],
-            [InlineKeyboardButton("🔄 Replace Admins", callback_data="fsp:setadmins")],
-            [InlineKeyboardButton("➕ Add FSub", callback_data="fsp:addfsub"),
-             InlineKeyboardButton("➖ Remove FSub", callback_data="fsp:delfsub")],
-            [InlineKeyboardButton("🔄 Replace FSub list", callback_data="fsp:setfsub")],
-            [InlineKeyboardButton("⏱ Auto-delete time", callback_data="fsp:autodel")],
-            [InlineKeyboardButton("🔄 Refresh", callback_data="fsp:refresh")],
+            [build_button("➕ Add Admin", callback_data="fsp:addadmin"),
+             build_button("➖ Remove Admin", callback_data="fsp:deladmin")],
+            [build_button("🔄 Replace Admins", callback_data="fsp:setadmins")],
+            [build_button("➕ Add FSub", callback_data="fsp:addfsub"),
+             build_button("➖ Remove FSub", callback_data="fsp:delfsub")],
+            [build_button("🔄 Replace FSub list", callback_data="fsp:setfsub")],
+            [build_button("⏱ Auto-delete time", callback_data="fsp:autodel")],
+            [build_button("🔄 Refresh", callback_data="fsp:refresh")],
         ])
         return text, kb
 
@@ -4563,23 +4587,23 @@ def register_handlers(bot):
             f"<b>Channels ({len(channels)}):</b>\n{ch_lines}\n\n"
             "<i>When enabled, creating or updating groups/pages on the website automatically posts the formatted update to all added channels.</i>"
         )
-        toggle_btn = InlineKeyboardButton(
+        toggle_btn = build_button(
             "❌ Disable" if enabled else "✅ Enable",
             callback_data="autoub:toggle",
         )
         rows = [
-            [toggle_btn, InlineKeyboardButton("➕ Add Channel", callback_data="autoub:add")],
+            [toggle_btn, build_button("➕ Add Channel", callback_data="autoub:add")],
             [
-                InlineKeyboardButton(f"📺 Series: {s_img.title()}", callback_data="autoub:img_series"),
-                InlineKeyboardButton(f"🎬 Movies: {m_img.title()}", callback_data="autoub:img_movie"),
+                build_button(f"📺 Series: {s_img.title()}", callback_data="autoub:img_series"),
+                build_button(f"🎬 Movies: {m_img.title()}", callback_data="autoub:img_movie"),
             ],
         ]
         if channels:
             rows.append([
-                InlineKeyboardButton("🔄 Replace Channel", callback_data="autoub:replace"),
-                InlineKeyboardButton("➖ Remove Channel", callback_data="autoub:remove"),
+                build_button("🔄 Replace Channel", callback_data="autoub:replace"),
+                build_button("➖ Remove Channel", callback_data="autoub:remove"),
             ])
-        rows.append([InlineKeyboardButton("🔄 Refresh", callback_data="autoub:refresh")])
+        rows.append([build_button("🔄 Refresh", callback_data="autoub:refresh")])
         return text, _kb(rows)
 
     async def _handle_autoupdate_text_input(client, message: Message, user):
@@ -4768,10 +4792,10 @@ def register_handlers(bot):
             if not cfg["channels"]:
                 return await callback.answer("No channels to remove", show_alert=True)
             rows = [
-                [InlineKeyboardButton(f"🗑 {c['title']} ({c['chat_id']})", callback_data=f"autoub:del:{c['chat_id']}")]
+                [build_button(f"🗑 {c['title']} ({c['chat_id']})", callback_data=f"autoub:del:{c['chat_id']}")]
                 for c in cfg["channels"]
             ]
-            rows.append([InlineKeyboardButton("⬅️ Back", callback_data="autoub:refresh")])
+            rows.append([build_button("⬅️ Back", callback_data="autoub:refresh")])
             await callback.answer()
             return await callback.message.edit_text(
                 "➖ <b>Select a channel to remove:</b>",
@@ -4791,10 +4815,10 @@ def register_handlers(bot):
             if not cfg["channels"]:
                 return await callback.answer("No channels to replace", show_alert=True)
             rows = [
-                [InlineKeyboardButton(f"🔄 {c['title']} ({c['chat_id']})", callback_data=f"autoub:rep:{c['chat_id']}")]
+                [build_button(f"🔄 {c['title']} ({c['chat_id']})", callback_data=f"autoub:rep:{c['chat_id']}")]
                 for c in cfg["channels"]
             ]
-            rows.append([InlineKeyboardButton("⬅️ Back", callback_data="autoub:refresh")])
+            rows.append([build_button("⬅️ Back", callback_data="autoub:refresh")])
             await callback.answer()
             return await callback.message.edit_text(
                 "🔄 <b>Select a channel to replace:</b>",
@@ -4856,7 +4880,7 @@ def register_handlers(bot):
         prompt, state = prompts[data]
         _awaiting_fspanel[user.id] = state
         await callback.answer()
-        await callback.message.reply(f"✏️ {prompt}\n\nSend /cancel to abort.", reply_markup=_kb([[InlineKeyboardButton("⬅️ Back", callback_data="fsp:refresh")]]))
+        await callback.message.reply(f"✏️ {prompt}\n\nSend /cancel to abort.", reply_markup=_kb([[build_button("⬅️ Back", callback_data="fsp:refresh")]]))
 
     # IMPORTANT: exclude every command that has its own handler registered later.
     # Overlapping filters on the same group mean only the first matching handler runs
@@ -5307,8 +5331,8 @@ def register_handlers(bot):
 
         kb = _kb([
             [
-                InlineKeyboardButton("📥 Download", callback_data=f"addg:dl:{token}"),
-                InlineKeyboardButton("▶️ Watch", callback_data=f"addg:wt:{token}"),
+                build_button("📥 Download", callback_data=f"addg:dl:{token}"),
+                build_button("▶️ Watch", callback_data=f"addg:wt:{token}"),
             ]
         ])
         title = page.get("title") or page_slug
@@ -5522,12 +5546,12 @@ def register_handlers(bot):
             p = "✅" if st["page"] else "⬜"
             return _kb([
                 [
-                    InlineKeyboardButton(f"{h} Home Grid Image", callback_data=f"cp:th:{tok}"),
-                    InlineKeyboardButton(f"{p} Page Image", callback_data=f"cp:tp:{tok}"),
+                    build_button(f"{h} Home Grid Image", callback_data=f"cp:th:{tok}"),
+                    build_button(f"{p} Page Image", callback_data=f"cp:tp:{tok}"),
                 ],
                 [
-                    InlineKeyboardButton("✨ Select Both", callback_data=f"cp:both:{tok}"),
-                    InlineKeyboardButton("💾 Done", callback_data=f"cp:done:{tok}"),
+                    build_button("✨ Select Both", callback_data=f"cp:both:{tok}"),
+                    build_button("💾 Done", callback_data=f"cp:done:{tok}"),
                 ],
             ])
 
@@ -5590,12 +5614,12 @@ def register_handlers(bot):
         p = "✅" if st["page"] else "⬜"
         kb = _kb([
             [
-                InlineKeyboardButton(f"{h} Home Grid Image", callback_data=f"cp:th:{token}"),
-                InlineKeyboardButton(f"{p} Page Image", callback_data=f"cp:tp:{token}"),
+                build_button(f"{h} Home Grid Image", callback_data=f"cp:th:{token}"),
+                build_button(f"{p} Page Image", callback_data=f"cp:tp:{token}"),
             ],
             [
-                InlineKeyboardButton("✨ Select Both", callback_data=f"cp:both:{token}"),
-                InlineKeyboardButton("💾 Done", callback_data=f"cp:done:{token}"),
+                build_button("✨ Select Both", callback_data=f"cp:both:{token}"),
+                build_button("💾 Done", callback_data=f"cp:done:{token}"),
             ],
         ])
         try:
@@ -5611,8 +5635,8 @@ def register_handlers(bot):
             return await message.reply("🚫 Admins only.")
         kb = _kb([
             [
-                InlineKeyboardButton("📦 Backup", callback_data="save:backup"),
-                InlineKeyboardButton("♻️ Restore", callback_data="save:restore"),
+                build_button("📦 Backup", callback_data="save:backup"),
+                build_button("♻️ Restore", callback_data="save:restore"),
             ]
         ])
         await message.reply(
@@ -6229,8 +6253,7 @@ def register_handlers(bot):
                     else:
                         sc = generate_short_code()
                         item["short_code"] = sc
-                        new_docs.append(
-                            FileMetadata(
+                        _fm = FileMetadata(
                                 file_id=item["file_id"],
                                 file_unique_id=item["file_unique_id"],
                                 filename=item["filename"],
@@ -6241,8 +6264,8 @@ def register_handlers(bot):
                                 chat_id=item["chat_id"],
                                 message_id=item["msg_id"],
                                 expiry_time=None,
-                            ).dict()
-                        )
+                            )
+                        new_docs.append(_fm.model_dump() if hasattr(_fm, 'model_dump') else _fm.dict())
                 if new_docs:
                     await files_col.insert_many(new_docs, ordered=False)
 
@@ -6347,7 +6370,7 @@ def register_handlers(bot):
                     await message.reply(err, parse_mode=ParseMode.HTML)
             except Exception:
                 try:
-                    await message.reply(f"Batch failed: {type(e).__name__}: {e}")
+                    await message.reply(f"Batch failed: {type(e).__name__}: {e}{_loc}")
                 except Exception:
                     pass
 
@@ -6385,14 +6408,14 @@ def register_handlers(bot):
         msg_id = target.id
         rows = [
             [
-                InlineKeyboardButton("1", callback_data=f"ss:{chat_id}:{msg_id}:1"),
-                InlineKeyboardButton("3", callback_data=f"ss:{chat_id}:{msg_id}:3"),
-                InlineKeyboardButton("5", callback_data=f"ss:{chat_id}:{msg_id}:5"),
+                build_button("1", callback_data=f"ss:{chat_id}:{msg_id}:1"),
+                build_button("3", callback_data=f"ss:{chat_id}:{msg_id}:3"),
+                build_button("5", callback_data=f"ss:{chat_id}:{msg_id}:5"),
             ],
             [
-                InlineKeyboardButton("10", callback_data=f"ss:{chat_id}:{msg_id}:10"),
-                InlineKeyboardButton("20", callback_data=f"ss:{chat_id}:{msg_id}:20"),
-                InlineKeyboardButton("30", callback_data=f"ss:{chat_id}:{msg_id}:30"),
+                build_button("10", callback_data=f"ss:{chat_id}:{msg_id}:10"),
+                build_button("20", callback_data=f"ss:{chat_id}:{msg_id}:20"),
+                build_button("30", callback_data=f"ss:{chat_id}:{msg_id}:30"),
             ],
         ]
         await message.reply(
@@ -6426,14 +6449,14 @@ def register_handlers(bot):
         msg_id = target.id
         rows = [
             [
-                InlineKeyboardButton("5s", callback_data=f"sv:{chat_id}:{msg_id}:5"),
-                InlineKeyboardButton("10s", callback_data=f"sv:{chat_id}:{msg_id}:10"),
-                InlineKeyboardButton("20s", callback_data=f"sv:{chat_id}:{msg_id}:20"),
+                build_button("5s", callback_data=f"sv:{chat_id}:{msg_id}:5"),
+                build_button("10s", callback_data=f"sv:{chat_id}:{msg_id}:10"),
+                build_button("20s", callback_data=f"sv:{chat_id}:{msg_id}:20"),
             ],
             [
-                InlineKeyboardButton("30s", callback_data=f"sv:{chat_id}:{msg_id}:30"),
-                InlineKeyboardButton("60s", callback_data=f"sv:{chat_id}:{msg_id}:60"),
-                InlineKeyboardButton("120s", callback_data=f"sv:{chat_id}:{msg_id}:120"),
+                build_button("30s", callback_data=f"sv:{chat_id}:{msg_id}:30"),
+                build_button("60s", callback_data=f"sv:{chat_id}:{msg_id}:60"),
+                build_button("120s", callback_data=f"sv:{chat_id}:{msg_id}:120"),
             ],
         ]
         await message.reply(
@@ -6715,8 +6738,8 @@ def register_handlers(bot):
         )
         rows = [
             [
-                _cbtn("📢 Post Channel", callback_data="btnpanel:channel", style="primary"),
-                InlineKeyboardButton(
+                build_button("📢 Post Channel", callback_data="btnpanel:channel", style="primary"),
+                build_button(
                     "🔤 Font" + (" (Bold ✅)" if bold_on else ""),
                     callback_data="btnpanel:font",
                     style="success" if bold_on else "primary",
@@ -6724,7 +6747,7 @@ def register_handlers(bot):
             ]
         ]
         if cid:
-            rows.append([_cbtn("🗑️ Clear Post Channel", callback_data="btnpanel:clear_channel", style="danger")])
+            rows.append([build_button("🗑️ Clear Post Channel", callback_data="btnpanel:clear_channel", style="danger")])
         return text, _kb(rows)
 
     def _button_font_text_kb(cfg: dict) -> tuple[str, InlineKeyboardMarkup]:
@@ -6736,12 +6759,12 @@ def register_handlers(bot):
         )
         rows = [
             [
-                _cbtn(
+                build_button(
                     "🅱️ Bold: ON ✅" if bold_on else "🅱️ Bold: OFF",
                     callback_data="btnpanel:toggle_bold", style="success" if bold_on else "primary",
                 )
             ],
-            [_cbtn("⬅️ Back", callback_data="btnpanel:home", style="primary")],
+            [build_button("⬅️ Back", callback_data="btnpanel:home", style="primary")],
         ]
         return text, _kb(rows)
 
@@ -6761,8 +6784,8 @@ def register_handlers(bot):
                     "⚠️ <b>Post Channel is not set!</b>\nPlease set a Post Channel first using the button below, then reply with <code>/button</code> again.",
                     reply_markup=_kb([
                         [
-                            _cbtn("📢 Post Channel", callback_data="btnpanel:channel", style="primary"),
-                            _cbtn("🔤 Font", callback_data="btnpanel:font", style="primary"),
+                            build_button("📢 Post Channel", callback_data="btnpanel:channel", style="primary"),
+                            build_button("🔤 Font", callback_data="btnpanel:font", style="primary"),
                         ]
                     ]),
                     parse_mode=ParseMode.HTML,
@@ -6949,8 +6972,8 @@ def register_handlers(bot):
                 return await cq.message.edit_text(
                     f"❌ <b>Cannot post to channel:</b> {html.escape(perm_err)}",
                     reply_markup=_kb([
-                        [_cbtn("🔄 Retry Post", callback_data=f"btnpanel:confirm_post:{tok}", style="success")],
-                        [_cbtn("❌ Cancel", callback_data=f"btnpanel:cancel_post:{tok}", style="danger")],
+                        [build_button("🔄 Retry Post", callback_data=f"btnpanel:confirm_post:{tok}", style="success")],
+                        [build_button("❌ Cancel", callback_data=f"btnpanel:cancel_post:{tok}", style="danger")],
                     ]),
                     parse_mode=ParseMode.HTML,
                 )
@@ -7000,8 +7023,8 @@ def register_handlers(bot):
                 return await cq.message.edit_text(
                     f"❌ <b>Failed to post:</b> {html.escape(send_err)}",
                     reply_markup=_kb([
-                        [_cbtn("🔄 Retry Post", callback_data=f"btnpanel:confirm_post:{tok}", style="success")],
-                        [_cbtn("❌ Cancel", callback_data=f"btnpanel:cancel_post:{tok}", style="danger")],
+                        [build_button("🔄 Retry Post", callback_data=f"btnpanel:confirm_post:{tok}", style="success")],
+                        [build_button("❌ Cancel", callback_data=f"btnpanel:cancel_post:{tok}", style="danger")],
                     ]),
                     parse_mode=ParseMode.HTML,
                 )
@@ -7110,7 +7133,7 @@ def register_handlers(bot):
             if not cid:
                 return await message.reply(
                     "❌ Post Channel is not set. Run /button to set it first.",
-                    reply_markup=_kb([[_cbtn("📢 Set Post Channel", callback_data="btnpanel:channel", style="primary")]]),
+                    reply_markup=_kb([[build_button("📢 Set Post Channel", callback_data="btnpanel:channel", style="primary")]]),
                 )
 
             raw_txt = str(state.get("text") or "")
@@ -7149,10 +7172,10 @@ def register_handlers(bot):
                 f"• <b>Button Rows:</b> {len(rows)}\n\n"
                 f"Tap <b>Post to Channel</b> to publish it now.",
                 reply_markup=_kb([
-                    [_cbtn("✅ Post to Channel", callback_data=f"btnpanel:confirm_post:{tok}", style="success")],
+                    [build_button("✅ Post to Channel", callback_data=f"btnpanel:confirm_post:{tok}", style="success")],
                     [
-                        _cbtn("✏️ Edit Buttons", callback_data=f"btnpanel:edit_buttons:{tok}", style="primary"),
-                        _cbtn("❌ Cancel", callback_data=f"btnpanel:cancel_post:{tok}", style="danger"),
+                        build_button("✏️ Edit Buttons", callback_data=f"btnpanel:edit_buttons:{tok}", style="primary"),
+                        build_button("❌ Cancel", callback_data=f"btnpanel:cancel_post:{tok}", style="danger"),
                     ],
                 ]),
                 parse_mode=ParseMode.HTML,
