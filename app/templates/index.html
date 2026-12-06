@@ -94,15 +94,44 @@
   <div class="trending-grid" id="trending-grid"></div>
 </section>
 
-<div class="cat-nav" id="category-nav"></div>
+<div class="cat-nav" id="category-nav">
+  <a class="chip active" href="/">All</a>
+  {% for c in initial_categories|default([], true) %}
+  <a class="chip" href="/?category={{ c.slug|urlencode }}">{{ c.name or c.slug }}</a>
+  {% endfor %}
+</div>
 
 <div class="section-head" id="catalog">
   <h2>Watch &amp; download movies and web series in HD</h2>
-  <span class="chip" id="result-count">Loading…</span>
+  <span class="chip" id="result-count">{% if initial_items %}{{ initial_items|length }} {{ 'title' if (initial_items|length) == 1 else 'titles' }}{% else %}Loading…{% endif %}</span>
 </div>
 
 <div class="poster-grid" id="catalog-grid">
-  <p class="muted" style="grid-column:1/-1;padding:48px 0;text-align:center">Loading titles…</p>
+  {% if initial_items %}
+    {% for p in initial_items[:12] %}
+    {% set _pimg = p.poster_path if (p.poster_path and p.poster_path.startswith('http')) else (('https://image.tmdb.org/t/p/w500' + p.poster_path) if p.poster_path else (p.backdrop_path if (p.backdrop_path and p.backdrop_path.startswith('http')) else (('https://image.tmdb.org/t/p/w780' + p.backdrop_path) if p.backdrop_path else '/static/images/poster.jpg'))) %}
+    <a class="poster-card" href="/title/{{ p.slug|urlencode }}">
+      <div class="card-media">
+        {% if (p.media_type or '')|lower == 'tv' %}<span class="badge-series">SERIES</span>{% endif %}
+        <img src="{{ _pimg }}" alt="{{ p.title or 'Poster' }} backdrop" loading="lazy" decoding="async">
+        <div class="play-hint"><span>▶</span></div>
+        {% if p.rating is not none and (p.rating|float) > 0 %}
+        <div class="card-top-badges"><span class="badge-rating">★ {{ '%.1f'|format(p.rating|float) }}</span></div>
+        {% endif %}
+      </div>
+      <div class="info">
+        <div class="title">{{ p.title or 'Untitled' }}</div>
+        <div class="card-meta-row">
+          <div class="meta">{% if p.release_date %}{{ p.release_date[:4] }} · {% elif p.first_air_date %}{{ p.first_air_date[:4] }} · {% endif %}{{ 'SERIES' if (p.media_type or '')|lower == 'tv' else 'MOVIE' }}</div>
+          {% if p.genres %}<span class="badge-genre">{{ p.genres[0]|upper }}</span>{% endif %}
+        </div>
+        {% if p.languages %}<div class="meta" style="font-size:11px;color:#93c5fd">🌐 {{ p.languages[:3]|join(', ') }}</div>{% endif %}
+      </div>
+    </a>
+    {% endfor %}
+  {% else %}
+    <p class="muted" style="grid-column:1/-1;padding:48px 0;text-align:center">Loading titles…</p>
+  {% endif %}
 </div>
 <div id="catalog-pagination" class="pager-bar" hidden aria-label="Catalog pagination"></div>
 

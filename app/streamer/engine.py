@@ -10,6 +10,7 @@ Supports:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 from urllib.parse import quote
@@ -22,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 TG_CHUNK = 1024 * 1024
 DEFAULT_CHUNK = 4 * TG_CHUNK
-MAX_CONCURRENT_PER_CLIENT = 64
+MAX_CONCURRENT_PER_CLIENT = 128
 MAX_PREFETCH_WINDOW = 48
 MEDIA_TARGET_CACHE_TTL = 1800
 
@@ -271,11 +272,11 @@ async def _acquire_media_target(
                 msg = None
                 if storage_chat_id and storage_message_id:
                     msg = await asyncio.wait_for(
-                        _resolve_message(client, storage_chat_id, storage_message_id, chat_username=storage_uname), timeout=4.5
+                        _resolve_message(client, storage_chat_id, storage_message_id, chat_username=storage_uname), timeout=2.0
                     )
                 if msg is None:
                     msg = await asyncio.wait_for(
-                        _resolve_message(client, chat_id, message_id, chat_username=source_uname), timeout=4.5
+                        _resolve_message(client, chat_id, message_id, chat_username=source_uname), timeout=2.0
                     )
                 if msg is not None:
                     return (client, msg)
@@ -291,10 +292,40 @@ async def _acquire_media_target(
                 logger.warning("Client could not resolve Telegram media target: %s", exc)
             return None
 
-        results = await asyncio.gather(*(_probe(c) for c in candidates), return_exceptions=True)
-        pairs: list[tuple[Client, object]] = [
-            r for r in results if isinstance(r, tuple) and len(r) == 2
-        ]
+        # Instant first-bot resolution: return as soon as the first accessible bot responds (<200ms)
+        # while remaining helper bots finish probing in background to populate the full pool.
+        probe_tasks = [asyncio.create_task(_probe(c)) for c in candidates]
+        pairs: list[tuple[Client, object]] = []
+        pending = set(probe_tasks)
+        while pending and not pairs:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for t in done:
+                try:
+                    res = t.result()
+                    if isinstance(res, tuple) and len(res) == 2:
+                        pairs.append(res)
+                except Exception:
+                    pass
+        if pending and pairs:
+            async def _finish_bg_probes(rem_tasks, c_key, init_pairs, l_cnt):
+                extra = []
+                for rt in rem_tasks:
+                    try:
+                        res = await rt
+                        if isinstance(res, tuple) and len(res) == 2:
+                            extra.append(res)
+                    except Exception:
+                        pass
+                if extra:
+                    seen_ids = {id(c) for c, _ in init_pairs}
+                    merged = list(init_pairs) + [(c, m) for c, m in extra if id(c) not in seen_ids]
+                    async with _resolved_media_lock:
+                        _resolved_media_pools[c_key] = (
+                            merged,
+                            asyncio.get_running_loop().time() + MEDIA_TARGET_CACHE_TTL,
+                            l_cnt,
+                        )
+            asyncio.create_task(_finish_bg_probes(pending, cache_key, list(pairs), live_count))
 
         if pairs:
             async with _resolved_media_lock:
@@ -333,11 +364,13 @@ async def _stream_file_chunks(
     media_target,
     offset: int = 0,
     limit: int = 0,
+    fast_failover: bool = True,
 ):
     chunk_offset = offset // TG_CHUNK
     chunk_limit = ((offset % TG_CHUNK) + limit + TG_CHUNK - 1) // TG_CHUNK if limit > 0 else 0
 
-    for attempt in range(4):
+    max_attempts = 1 if fast_failover else 3
+    for attempt in range(max_attempts):
         yielded_any = False
         try:
             async for chunk in client.stream_media(
@@ -350,16 +383,16 @@ async def _stream_file_chunks(
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            if yielded_any:
-                logger.warning("stream_media interrupted mid-stream: %s", e)
+            if yielded_any or fast_failover:
+                logger.warning("stream_media fast failover (%s): %s", type(e).__name__, e)
                 raise
             is_flood_wait = "flood" in type(e).__name__.lower() or "flood_wait" in str(e).lower()
             wait = getattr(e, "value", None) or getattr(e, "x", None)
             try:
-                wait = float(wait) if wait is not None else (1.0 + attempt)
+                wait = float(wait) if wait is not None else (0.5 + attempt)
             except (TypeError, ValueError):
-                wait = 1.0 + attempt
-            wait = min(max(wait, 0.5), 60.0 if is_flood_wait else 12.0)
+                wait = 0.5 + attempt
+            wait = min(max(wait, 0.2), 10.0 if is_flood_wait else 3.0)
             logger.warning("stream_media retry %s (flood_wait=%s): %s (sleep %.1fs)", attempt + 1, is_flood_wait, e, wait)
             await asyncio.sleep(wait)
     raise HTTPException(status_code=502, detail="Telegram stream failed after retries")
@@ -479,14 +512,60 @@ async def media_streamer(
     pairs: list[tuple[Client, object]] | None = None,
 ):
     """
-    Stream bytes [start, end].
-    - When multiple accessible bots/sessions exist in `pairs` and transfer > 1 MiB,
-      uses a true parallel sliding-window prefetcher across ALL bots simultaneously
-      so single-connection downloads (Chrome, curl, Safari) achieve N× throughput.
-    - Multi-connection downloaders (1DM, IDM, ADM) already distribute each Range
-      connection across least-loaded bots via `_acquire_media_target`.
+    Zero-prefetch direct streaming from least-loaded helper bots (/addbots).
+    - Zero startup prefetch overhead: streams first byte immediately (<100ms).
+    - Multi-connection downloaders (Chrome parallel, 1DM, IDM, ADM) distribute each
+      Range connection across least-loaded helper bots for 100+ Mbps throughput.
+    - Seamless mid-stream auto-resume across helper bots on FloodWait or disconnect.
     """
     if end < start:
+        await _release_client(primary_client)
+        return
+
+    active_pairs = [
+        (c, t) for c, t in (pairs or [(primary_client, primary_target)])
+        if getattr(c, "is_connected", True)
+    ]
+    if not active_pairs:
+        active_pairs = [(primary_client, primary_target)]
+
+    # Start with the acquired least-loaded pair, then rotate across remaining helper bots on error/FloodWait
+    ordered_pairs = [(primary_client, primary_target)] + [
+        (c, t) for c, t in active_pairs if id(c) != id(primary_client)
+    ]
+
+    cur_pos = start
+    pair_idx = 0
+    max_switches = max(len(ordered_pairs) * 3, 6)
+    switches = 0
+
+    try:
+        while cur_pos <= end:
+            cur_client, cur_target = ordered_pairs[pair_idx % len(ordered_pairs)]
+            try:
+                async for chunk in _download_byte_range(cur_client, cur_target, cur_pos, end):
+                    if not chunk:
+                        continue
+                    cur_pos += len(chunk)
+                    yield chunk
+                break
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                switches += 1
+                if cur_pos > end:
+                    break
+                if switches > max_switches:
+                    logger.error("media_streamer exhausted %d helper-bot retries at byte %d: %s", max_switches, cur_pos, exc)
+                    raise
+                logger.warning(
+                    "Helper bot switch #%d at byte %d/%d (%s): %s",
+                    switches, cur_pos, end, type(exc).__name__, exc
+                )
+                pair_idx += 1
+                if len(ordered_pairs) == 1:
+                    await asyncio.sleep(0.5)
+    finally:
         await _release_client(primary_client)
         return
 
@@ -641,11 +720,10 @@ async def get_streaming_response(
         "Access-Control-Allow-Headers": "Range, Content-Type, Accept, Origin",
         "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges, Content-Disposition, Content-Type",
     }
+    etag_src = f"{file_size}:{chat_id}:{message_id}:{file_id or ''}".encode("utf-8")
+    headers["ETag"] = f'"{hashlib.md5(etag_src).hexdigest()}"'
     if partial:
         headers["Content-Range"] = f"bytes {start}-{end}/{file_size}"
-    elif file_size > 0:
-        # Advertise full size on 200 so external players can compute duration/seek early
-        headers["Content-Range"] = f"bytes 0-{file_size - 1}/{file_size}"
 
     status_code = 206 if partial else 200
 

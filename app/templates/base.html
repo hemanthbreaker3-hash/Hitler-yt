@@ -579,6 +579,7 @@
       <button type="button" class="uc-later-btn" id="ucLaterBtn">Maybe Later</button>
     </div>
   </div>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script>
 (function initUpdateChannelPopup(){
   try { const tg = window.Telegram && window.Telegram.WebApp; if (tg && tg.initData && String(tg.initData).length > 0) return; } catch (_) {}
@@ -589,6 +590,7 @@
   if (!modal) return;
   const SEEN_KEY = 'uc_popup_seen_v1';
   function showPopup() {
+    try { const tg = window.Telegram && window.Telegram.WebApp; if (tg && tg.initData && String(tg.initData).length > 0) return; } catch (_) {}
     if (document.fullscreenElement || document.webkitFullscreenElement) return;
     try { if (sessionStorage.getItem(SEEN_KEY)) return; } catch (_) {}
     modal.classList.add('open');
@@ -711,7 +713,6 @@
 </script>
 
   <div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-message"></span></div>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script>
 (function initTelegramMiniApp(){
   try {
