@@ -424,8 +424,7 @@ async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None, new_gr
     page_url = f"{base_url}/title/{slug}" if slug else base_url
 
     all_groups = [g for g in (page_doc.get("groups") or []) if isinstance(g, dict)]
-    groups_for_link = [g for g in (new_groups or []) if isinstance(g, dict)] or all_groups
-    get_files_url = await _build_autoupdate_get_files_url(page_doc, groups_for_link)
+    get_files_url = await _build_autoupdate_get_files_url(page_doc, all_groups)
 
     # Check Force Mini App setting from runtime doc for Row 2 button
     runtime_doc = await db.site_settings.find_one({"_id": "runtime"}) or {}

@@ -652,13 +652,54 @@ def _fs_build_switch_kb(
     return text, _kb(rows)
 
 
-async def _fs_show_bundle_entry(client, user_id: int, bundle_token: str, reply_to_message: Message | None = None) -> tuple[int, str | None]:
-    tok = (bundle_token or "").strip()
+
+async def _fs_resolve_bundle_data(tok: str) -> tuple[dict | None, str, list[dict]]:
+    """Load bundle and dynamically pull ALL available groups from catalog_pages when slug exists."""
     doc = await db.filestore_bundles.find_one({"_id": f"grp:{tok}"}) or await db.filestore_bundles.find_one({"_id": tok})
     if not doc:
-        return -1, "Bundle not found or expired."
+        return None, "Files", []
+    slug = str(doc.get("slug") or "").strip()
+    title = str(doc.get("title") or slug or "Files")
     groups = [g for g in (doc.get("groups") or []) if isinstance(g, dict) and g.get("buttons")]
-    title = str(doc.get("title") or doc.get("slug") or "Files")
+    if slug:
+        try:
+            page = await db.catalog_pages.find_one({"slug": slug}, {"_id": 0, "title": 1, "groups": 1})
+            if page:
+                title = str(page.get("title") or title)
+                live_groups: list[dict] = []
+                for g_idx, g in enumerate(page.get("groups") or [], start=1):
+                    if not isinstance(g, dict):
+                        continue
+                    g_name = str(g.get("name") or f"Group {g_idx}").strip()
+                    g_btns: list[dict] = []
+                    for b in (g.get("buttons") or []):
+                        if not isinstance(b, dict):
+                            continue
+                        raw_u = str(b.get("url") or "").strip()
+                        sc = extract_short_code_from_media_url(raw_u)
+                        if not sc and "start=file_" in raw_u:
+                            m_st = re.search(r"start=file_([A-Za-z0-9_-]{3,64})", raw_u)
+                            if m_st:
+                                sc = m_st.group(1)
+                        if sc:
+                            g_btns.append({
+                                "name": str(b.get("name") or b.get("text") or "Download").strip() or "Download",
+                                "code": sc,
+                            })
+                    if g_btns:
+                        live_groups.append({"name": g_name, "buttons": g_btns})
+                if live_groups:
+                    groups = live_groups
+        except Exception:
+            pass
+    return doc, title, groups
+
+
+async def _fs_show_bundle_entry(client, user_id: int, bundle_token: str, reply_to_message: Message | None = None) -> tuple[int, str | None]:
+    tok = (bundle_token or "").strip()
+    doc, title, groups = await _fs_resolve_bundle_data(tok)
+    if not doc:
+        return -1, "Bundle not found or expired."
 
     if not groups:
         # Legacy flat-codes fallback
@@ -704,11 +745,9 @@ async def _handle_fsnav_callback(client, callback: CallbackQuery) -> None:
         return await callback.answer()
 
     tok = parts[2] if len(parts) > 2 else ""
-    doc = await db.filestore_bundles.find_one({"_id": f"grp:{tok}"}) or await db.filestore_bundles.find_one({"_id": tok})
+    doc, title, groups = await _fs_resolve_bundle_data(tok)
     if not doc:
         return await callback.answer("❌ Bundle expired or not found.", show_alert=True)
-    groups = [g for g in (doc.get("groups") or []) if isinstance(g, dict) and g.get("buttons")]
-    title = str(doc.get("title") or doc.get("slug") or "Files")
     sections = _fs_parse_bundle_sections(groups)
 
     if action == "slist":
