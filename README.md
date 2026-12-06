@@ -57,3 +57,20 @@ bash deploy.vps
 ```
 
 Copy `.env.example` to `.env` and fill in `API_ID`, `API_HASH`, `BOT_TOKEN`, `OWNER_ID`, `MONGODB_URI`, and `DATABASE_NAME=tg_media_bot` before running `bash deploy.vps`.
+
+## Rootless / Non-Root & Sudo Access Modes (`ACCESS`)
+
+`deploy.vps` automatically detects whether you have `root`/`sudo` privileges or need user-local non-root deployment:
+
+```bash
+# Auto-detect (default): uses sudo if available, or switches to nonroot if not in sudoers
+./deploy.vps
+
+# Force sudo/Docker mode (root/sudoers VPS)
+export ACCESS=sudo
+./deploy.vps
+
+# Force non-root mode (zero sudo; uses rootless Docker if available, else Python venv + $HOME/.local/bin)
+export ACCESS=nonroot
+./deploy.vps
+```

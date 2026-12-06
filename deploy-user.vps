@@ -1,0 +1,375 @@
+#!/usr/bin/env bash
+# User-local non-root deployment (zero sudo). Run from the repository root.
+set -Eeuo pipefail
+IFS=$'\n\t'
+
+GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RED='\033[0;31m'; NC='\033[0m'
+info(){ printf "${GREEN}[USER-DEPLOY]${NC} %s\n" "$*"; }
+warn(){ printf "${YELLOW}[WARN]${NC} %s\n" "$*"; }
+die(){ printf "${RED}[ERROR]${NC} %s\n" "$*" >&2; exit 1; }
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
+command -v python3 >/dev/null 2>&1 || die "Python 3 is required."
+PROJECT_SLUG="$(basename "$SCRIPT_DIR" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9_-]+/-/g; s/^-+|-+$//g')"
+PROJECT_SLUG="${PROJECT_SLUG:-app}"
+
+mkdir -p "$HOME/.local/bin" "$SCRIPT_DIR/logs"
+export PATH="$HOME/.local/bin:$PATH"
+
+# 0. Stop any previous user-local instance FIRST so its port is freed before port selection
+PID_FILE="$SCRIPT_DIR/.user-bot.pid"
+LOG_FILE="$SCRIPT_DIR/logs/user-bot.log"
+if [ -f "$PID_FILE" ]; then
+  OLD_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
+  if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
+    info "Stopping previous user-local instance (PID $OLD_PID)..."
+    kill "$OLD_PID" 2>/dev/null || true
+    sleep 2
+    kill -9 "$OLD_PID" 2>/dev/null || true
+  fi
+  rm -f "$PID_FILE"
+fi
+
+# 1. Auto-create minimal config.py if missing
+if [ ! -f config.py ]; then
+  info "Creating minimal config.py..."
+  cat << 'EOF_CFG' > config.py
+from app.database.connection import settings, Settings
+
+__all__ = ["settings", "Settings"]
+EOF_CFG
+fi
+
+# 2. Create Python virtualenv without root (fallback to virtualenv.pyz)
+if [ ! -x "$SCRIPT_DIR/venv/bin/python" ]; then
+  info "Creating Python virtual environment in ./venv ..."
+  if ! python3 -m venv "$SCRIPT_DIR/venv" 2>/dev/null; then
+    warn "python3 -m venv unavailable (missing python3-venv/ensurepip); using virtualenv.pyz..."
+    rm -rf "$SCRIPT_DIR/venv"
+    VPYZ="/tmp/${PROJECT_SLUG}-virtualenv.pyz"
+    if command -v curl >/dev/null 2>&1; then
+      curl -fsSL https://bootstrap.pypa.io/virtualenv.pyz -o "$VPYZ" || die "Failed to download virtualenv.pyz"
+    elif command -v wget >/dev/null 2>&1; then
+      wget -qO "$VPYZ" https://bootstrap.pypa.io/virtualenv.pyz || die "Failed to download virtualenv.pyz"
+    else
+      python3 -c "import urllib.request; urllib.request.urlretrieve('https://bootstrap.pypa.io/virtualenv.pyz', '$VPYZ')" || die "Failed to download virtualenv.pyz"
+    fi
+    python3 "$VPYZ" "$SCRIPT_DIR/venv" || die "virtualenv.pyz failed to create ./venv"
+    rm -f "$VPYZ"
+  fi
+fi
+
+# shellcheck disable=SC1091
+source "$SCRIPT_DIR/venv/bin/activate"
+info "Installing Python dependencies..."
+python -m pip install --upgrade pip -q >/dev/null 2>&1 || true
+pip install -r requirements.txt
+
+# 3. Install missing static tools into $HOME/.local/bin without sudo
+ARCH_RAW="$(uname -m)"
+case "$ARCH_RAW" in
+  x86_64|amd64) ARCH_CF="amd64"; ARCH_RC="amd64"; ARCH_7Z="x64"; ARCH_FF="amd64" ;;
+  aarch64|arm64) ARCH_CF="arm64"; ARCH_RC="arm64"; ARCH_7Z="arm64"; ARCH_FF="arm64" ;;
+  *) ARCH_CF="amd64"; ARCH_RC="amd64"; ARCH_7Z="x64"; ARCH_FF="amd64" ;;
+esac
+
+_dl() {
+  local url="$1" dest="$2"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL "$url" -o "$dest"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -qO "$dest" "$url"
+  else
+    python3 -c "import urllib.request; urllib.request.urlretrieve('$url', '$dest')"
+  fi
+}
+
+if ! command -v cloudflared >/dev/null 2>&1; then
+  info "Installing cloudflared into $HOME/.local/bin ..."
+  if _dl "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${ARCH_CF}" "$HOME/.local/bin/cloudflared"; then
+    chmod +x "$HOME/.local/bin/cloudflared"
+  else
+    warn "Could not install cloudflared automatically."
+  fi
+fi
+
+if ! command -v rclone >/dev/null 2>&1; then
+  info "Installing rclone into $HOME/.local/bin ..."
+  TMP_RC="/tmp/${PROJECT_SLUG}-rclone.zip"
+  if _dl "https://downloads.rclone.org/rclone-current-linux-${ARCH_RC}.zip" "$TMP_RC"; then
+    python3 - << PY_RC
+import os, shutil, zipfile
+z = zipfile.ZipFile("$TMP_RC")
+for n in z.namelist():
+    if n.endswith("/rclone"):
+        with z.open(n) as src, open(os.path.expanduser("~/.local/bin/rclone"), "wb") as dst:
+            shutil.copyfileobj(src, dst)
+        break
+PY_RC
+    chmod +x "$HOME/.local/bin/rclone" 2>/dev/null || true
+  else
+    warn "Could not install rclone automatically."
+  fi
+  rm -f "$TMP_RC"
+fi
+
+if ! command -v 7z >/dev/null 2>&1 && ! command -v 7zz >/dev/null 2>&1; then
+  info "Installing 7zz into $HOME/.local/bin ..."
+  TMP_7Z="/tmp/${PROJECT_SLUG}-7z.tar.xz"
+  SEVENZ_URL="$(python3 - << PY_7Z 2>/dev/null || true
+import re, urllib.request
+try:
+    html = urllib.request.urlopen("https://7-zip.org/download.html", timeout=8).read().decode("utf-8", "ignore")
+    m = re.search(r'href="(a/7z\d+-linux-${ARCH_7Z}\.tar\.xz)"', html)
+    if m: print("https://7-zip.org/" + m.group(1))
+except Exception:
+    pass
+PY_7Z
+)"
+  [ -z "$SEVENZ_URL" ] && SEVENZ_URL="https://7-zip.org/a/7z2409-linux-${ARCH_7Z}.tar.xz"
+  if _dl "$SEVENZ_URL" "$TMP_7Z"; then
+    tar -xJf "$TMP_7Z" -C "$HOME/.local/bin" 7zz 2>/dev/null || true
+    chmod +x "$HOME/.local/bin/7zz" 2>/dev/null || true
+    [ -x "$HOME/.local/bin/7zz" ] && ln -sf "$HOME/.local/bin/7zz" "$HOME/.local/bin/7z" || true
+  else
+    warn "Could not install 7zz automatically (optional)."
+  fi
+  rm -f "$TMP_7Z"
+fi
+
+if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+  info "Installing static ffmpeg & ffprobe into $HOME/.local/bin ..."
+  TMP_FF="/tmp/${PROJECT_SLUG}-ffmpeg.tar.xz"
+  if _dl "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-${ARCH_FF}-static.tar.xz" "$TMP_FF"; then
+    TMP_FF_DIR="/tmp/${PROJECT_SLUG}-ff"
+    mkdir -p "$TMP_FF_DIR"
+    tar -xJf "$TMP_FF" -C "$TMP_FF_DIR" --strip-components=1 2>/dev/null || true
+    [ -f "$TMP_FF_DIR/ffmpeg" ] && mv -f "$TMP_FF_DIR/ffmpeg" "$HOME/.local/bin/ffmpeg" && chmod +x "$HOME/.local/bin/ffmpeg" || true
+    [ -f "$TMP_FF_DIR/ffprobe" ] && mv -f "$TMP_FF_DIR/ffprobe" "$HOME/.local/bin/ffprobe" && chmod +x "$HOME/.local/bin/ffprobe" || true
+    rm -rf "$TMP_FF_DIR"
+  else
+    warn "Could not install static ffmpeg/ffprobe automatically."
+  fi
+  rm -f "$TMP_FF"
+fi
+
+# 4. Load variables: config.py -> .env -> exported shell vars (shell wins) + alias normalization + free port
+EXPLICIT_PORT_SET="0"
+if [ -n "${PORT:-}" ] || [ -n "${BASE_URL_PORT:-}" ]; then EXPLICIT_PORT_SET="1"; fi
+
+EXPLICIT_PORT_SET="$EXPLICIT_PORT_SET" python3 - << 'PY_ENV'
+import json, os, pathlib, re, secrets, socket
+
+def parse_kv(path):
+    res = {}
+    if not path.exists(): return res
+    for raw in path.read_text(encoding='utf-8', errors='ignore').splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#'): continue
+        if line.startswith('export '): line = line[7:].lstrip()
+        if '=' not in line: continue
+        k, v = line.split('=', 1)
+        k, v = k.strip(), v.strip()
+        if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', k): continue
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in ('"', "'"):
+            if v[0] == '"':
+                try: v = json.loads(v)
+                except Exception: v = v[1:-1]
+            else:
+                v = v[1:-1]
+        res[k] = v
+    return res
+
+def norm_dns(raw):
+    v = str(raw or '').strip().lower()
+    if v in ('duck', 'duckdns', 'duckdns.org'): return 'duckdns'
+    if v in ('dynu', 'dyno', 'dynu.com', 'dynu.net'): return 'dynu'
+    if v in ('dyn6', 'dynv6', 'dynv6.com', 'dynv6.net'): return 'dyn6'
+    if v in ('both', 'all'): return 'both'
+    if v in ('none', 'off', 'disabled', 'false', '0'): return 'none'
+    return 'auto' if not v else v
+
+def port_in_use(port_num):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind(('0.0.0.0', port_num))
+            return False
+        except OSError:
+            return True
+
+merged = {}
+cfg_p = pathlib.Path('config.py')
+if cfg_p.exists():
+    for raw in cfg_p.read_text(encoding='utf-8', errors='ignore').splitlines():
+        m = re.match(r'^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$', raw)
+        if m:
+            k, v = m.group(1), m.group(2).strip()
+            if len(v) >= 2 and v[0] == v[-1] and v[0] in ('"', "'"):
+                merged[k] = v[1:-1]
+            elif re.fullmatch(r'\d+', v):
+                merged[k] = v
+
+merged.update(parse_kv(pathlib.Path('.env.example')))
+merged.update(parse_kv(pathlib.Path('.env')))
+
+for k, v in os.environ.items():
+    if v != '' and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', k):
+        if k in merged or k in ('API_ID','APP_ID','TELEGRAM_API','API_HASH','TELEGRAM_HASH','BOT_TOKEN','OWNER_ID','MONGODB_URI','DATABASE_URI','DATABASE_URL','DATABASE_NAME','PORT','BASE_URL_PORT','CMD_SUFFIX','cmd_suffix','SESSIONS','TMDB_API_KEY','TUNNEL_PROVIDER','DNS_PROVIDER','dns','DUCKDNS_DOMAIN','DUCKDNS_TOKEN','DYNV6_ZONE','DYNV6_TOKEN','DYNU_HOST','DYNU_KEY'):
+            merged[k] = v
+
+api_id = merged.get('API_ID') or merged.get('APP_ID') or merged.get('TELEGRAM_API') or ''
+if api_id:
+    merged['API_ID'] = api_id
+    merged['TELEGRAM_API'] = api_id
+
+api_hash = merged.get('API_HASH') or merged.get('TELEGRAM_HASH') or ''
+if api_hash:
+    merged['API_HASH'] = api_hash
+    merged['TELEGRAM_HASH'] = api_hash
+
+db_uri = merged.get('MONGODB_URI') or merged.get('DATABASE_URI') or merged.get('DATABASE_URL') or ''
+if db_uri:
+    merged['MONGODB_URI'] = db_uri
+    merged['DATABASE_URL'] = db_uri
+
+cmd_sfx = merged.get('CMD_SUFFIX') or merged.get('cmd_suffix') or ''
+if cmd_sfx:
+    merged['CMD_SUFFIX'] = cmd_sfx
+
+if merged.get('dns') or os.environ.get('dns'):
+    merged['DNS_PROVIDER'] = norm_dns(os.environ.get('dns') or merged.get('dns'))
+elif merged.get('DNS_PROVIDER'):
+    merged['DNS_PROVIDER'] = norm_dns(merged.get('DNS_PROVIDER'))
+
+if merged.get('REDIS_URL') == 'redis://redis:6379/0':
+    merged['REDIS_URL'] = 'redis://127.0.0.1:6379/0'
+
+if not merged.get('ADMIN_PANEL_TOKEN') or merged.get('ADMIN_PANEL_TOKEN') == 'replace-with-a-long-random-secret':
+    import hashlib
+    seed = f"{merged.get('BOT_TOKEN','')}|{merged.get('API_HASH','')}|{merged.get('OWNER_ID','')}"
+    if seed.strip('|'):
+        merged['ADMIN_PANEL_TOKEN'] = hashlib.sha256(('amz-panel-token:' + seed).encode('utf-8')).hexdigest()[:40]
+    else:
+        merged['ADMIN_PANEL_TOKEN'] = secrets.token_urlsafe(32)
+
+explicit = os.environ.get('EXPLICIT_PORT_SET') == '1'
+raw_port = merged.get('BASE_URL_PORT') or merged.get('PORT') or '8000'
+try:
+    port_num = int(raw_port)
+except ValueError:
+    port_num = 8000
+
+if not explicit and port_in_use(port_num):
+    cand = 8080 if port_num != 8080 else 8081
+    while port_in_use(cand) and cand < 8999:
+        cand += 1
+    port_num = cand
+
+merged['PORT'] = str(port_num)
+merged['BASE_URL_PORT'] = str(port_num)
+
+def write_env_file(path, data):
+    lines = []
+    for k in sorted(data.keys()):
+        v = str(data[k])
+        if any(c in v for c in (' ', '#', '"', "'", '$', '\n')):
+            lines.append(f'{k}={json.dumps(v)}')
+        else:
+            lines.append(f'{k}={v}')
+    path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    os.chmod(path, 0o600)
+
+write_env_file(pathlib.Path('.env'), merged)
+write_env_file(pathlib.Path('.cdmlx-user.env'), merged)
+print(f"Configured .env and .cdmlx-user.env (PORT={port_num}, DNS_PROVIDER={merged.get('DNS_PROVIDER', 'auto')})")
+PY_ENV
+
+# 5. Generate run-user.sh
+cat << 'EOF_RUN' > "$SCRIPT_DIR/run-user.sh"
+#!/usr/bin/env bash
+set -Eeuo pipefail
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+export PATH="$HOME/.local/bin:$PATH"
+if [ -f "$SCRIPT_DIR/.cdmlx-user.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$SCRIPT_DIR/.cdmlx-user.env"
+  set +a
+elif [ -f "$SCRIPT_DIR/.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$SCRIPT_DIR/.env"
+  set +a
+fi
+# shellcheck disable=SC1091
+source "$SCRIPT_DIR/venv/bin/activate"
+exec python -m uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-${BASE_URL_PORT:-8000}}"
+EOF_RUN
+chmod +x "$SCRIPT_DIR/run-user.sh"
+
+# 6. Start in background with nohup + PID/log tracking
+info "Starting application in background via ./run-user.sh ..."
+nohup bash "$SCRIPT_DIR/run-user.sh" > "$LOG_FILE" 2>&1 &
+NEW_PID="$!"
+echo "$NEW_PID" > "$PID_FILE"
+
+PORT_VAL="$(grep -E '^PORT=' "$SCRIPT_DIR/.cdmlx-user.env" | head -n1 | cut -d= -f2- | tr -d '"')"
+PORT_VAL="${PORT_VAL:-8000}"
+HEALTH_URL="http://127.0.0.1:${PORT_VAL}/health"
+
+info "Waiting for health check at $HEALTH_URL (PID $NEW_PID)..."
+OK=0
+for _ in $(seq 1 30); do
+  if ! kill -0 "$NEW_PID" 2>/dev/null; then
+    tail -n 60 "$LOG_FILE" || true
+    die "Process exited unexpectedly. Check $LOG_FILE"
+  fi
+  if command -v curl >/dev/null 2>&1 && curl -fsS --max-time 3 "$HEALTH_URL" >/dev/null 2>&1; then
+    OK=1; break
+  elif python3 -c "import urllib.request; urllib.request.urlopen('$HEALTH_URL', timeout=2).read()" >/dev/null 2>&1; then
+    OK=1; break
+  fi
+  sleep 2
+done
+
+if [ "$OK" -eq 1 ]; then
+  info "User-local deployment is healthy! PID: $NEW_PID | Local: http://127.0.0.1:${PORT_VAL} | Logs: $LOG_FILE"
+  # Sync Dynu / DuckDNS / Dynv6 & show active public URLs
+  (
+    set -a
+    # shellcheck disable=SC1091
+    source "$SCRIPT_DIR/.cdmlx-user.env"
+    set +a
+    "$SCRIPT_DIR/venv/bin/python" - << 'PY_URLS' || true
+import asyncio, pathlib
+from app.utils.dynu import is_dynu_enabled_for_deployment, sync_activate
+from app.utils.duckdns import is_duckdns_enabled_for_deployment, sync_and_activate_duckdns
+from app.utils.dynv6 import is_dynv6_enabled_for_deployment, sync_and_activate_dynv6
+
+async def main():
+    if is_dynu_enabled_for_deployment():
+        ok, msg, ip, url, reach = await sync_activate()
+        if url: print(f"[USER-DEPLOY] Dynu URL: {url} (reachable={reach}, ip={ip})")
+    if is_duckdns_enabled_for_deployment():
+        ok, msg, ip, url, reach = await sync_and_activate_duckdns()
+        if url: print(f"[USER-DEPLOY] DuckDNS URL: {url} (reachable={reach}, ip={ip})")
+    if is_dynv6_enabled_for_deployment():
+        ok, msg, ip, url, reach = await sync_and_activate_dynv6()
+        if url: print(f"[USER-DEPLOY] Dynv6 URL: {url} (reachable={reach}, ip={ip})")
+    for p in (pathlib.Path("cloudflared-quick-tunnel.log"), pathlib.Path("/tmp/cloudflared-quick-tunnel.log")):
+        if p.exists():
+            import re
+            m = re.findall(r"https://[a-z0-9-]+\.trycloudflare\.com", p.read_text(errors="ignore"))
+            if m:
+                print(f"[USER-DEPLOY] Cloudflare Quick Tunnel: {m[-1]}")
+                break
+
+asyncio.run(main())
+PY_URLS
+  )
+else
+  warn "Health check timed out; process is still running (PID $NEW_PID). Tail logs with: tail -f $LOG_FILE"
+fi

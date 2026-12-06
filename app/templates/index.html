@@ -97,7 +97,7 @@
 <div class="cat-nav" id="category-nav"></div>
 
 <div class="section-head" id="catalog">
-  <h2>Now Showing</h2>
+  <h2>Watch &amp; download movies and web series in HD</h2>
   <span class="chip" id="result-count">Loading…</span>
 </div>
 
@@ -128,6 +128,9 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
   }
 
   function homeImageUrl(p) {
+    return tmdbUrl(p && p.poster_path, 'w500') || tmdbUrl(p && p.backdrop_path, 'w780') || '/static/images/poster.jpg';
+  }
+  function spotlightImageUrl(p) {
     if (p && p.backdrop_path) return tmdbUrl(p.backdrop_path, 'w1280');
     return tmdbUrl(p && p.poster_path, 'w780') || '/static/images/poster.jpg';
   }
@@ -286,6 +289,7 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
     play.className = 'play-hint';
     play.innerHTML = '<span>▶</span>';
 
+    if (String(p && p.media_type || '').toLowerCase() === 'tv') { const sb = document.createElement('span'); sb.className = 'badge-series'; sb.textContent = 'SERIES'; media.appendChild(sb); }
     const rVal = Number(p && p.rating);
     if (Number.isFinite(rVal) && rVal > 0) {
       const topBadges = document.createElement('div');
@@ -342,7 +346,7 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
       const title = document.getElementById('hero-title');
       const meta = document.getElementById('hero-meta');
       const cta = document.getElementById('hero-cta');
-      if (bg) bg.style.backgroundImage = 'url("' + homeImageUrl(pick).replace(/"/g, '\\"') + '")';
+      if (bg) bg.style.backgroundImage = 'url("' + spotlightImageUrl(pick).replace(/"/g, '\\"') + '")';
       if (title) title.textContent = pick.title || 'Untitled';
       const year = (pick.release_date || pick.first_air_date || '').toString().slice(0, 4);
       const kind = String(pick.media_type || '').toLowerCase() === 'tv' ? 'Series' : 'Movie';
@@ -363,7 +367,7 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([])|tojson }};
           b.className = 'hero-thumb-btn' + (i === 0 ? ' active' : '');
           b.setAttribute('aria-label', 'Preview ' + (p.title || 'title'));
           const im = document.createElement('img');
-          im.src = homeImageUrl(p);
+          im.src = spotlightImageUrl(p);
           im.alt = p.title || 'Preview';
           const sp = document.createElement('span');
           sp.textContent = p.title || 'Title';

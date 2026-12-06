@@ -781,6 +781,101 @@ function renderBaseLayout({ title = 'HITLER YT', headExtra = '', content = '' })
     .footer strong{color:var(--muted);font-family:var(--font-display)}
     .muted{color:var(--muted)}
 
+        /* NA Movies Layout + Dual Red & Blue Cinema Palette */
+    :root{
+      --bg:#08050a;--bg-elevated:#100912;--bg-card:rgba(19,11,18,.92);--bg-card-solid:#130b12;--bg-card-hover:rgba(28,16,28,.96);
+      --line:rgba(220,38,38,.2);--line-strong:rgba(59,130,246,.32);
+      --text:#ffffff;--muted:#a8a2b3;--accent:#dc2626;--accent-2:#2563eb;--accent-3:#3b82f6;
+      --accent-soft:rgba(220,38,38,.18);--cyan:#3b82f6;--green:#22c55e;--red:#ef4444;
+    }
+    body{
+      background:
+        radial-gradient(ellipse 72% 42% at 15% -10%,rgba(220,38,38,.18),transparent 58%),
+        radial-gradient(ellipse 60% 38% at 88% 0%,rgba(37,99,235,.18),transparent 55%),
+        #08050a!important;
+      color:#ffffff!important;
+    }
+    #bg-portrait-scrim{
+      background:
+        radial-gradient(ellipse 75% 45% at 15% 0%,rgba(220,38,38,.18),transparent 60%),
+        radial-gradient(ellipse 65% 42% at 88% 8%,rgba(37,99,235,.18),transparent 58%),
+        linear-gradient(180deg,rgba(8,5,10,.82),rgba(8,5,10,.92) 55%,rgba(8,5,10,.98))!important;
+    }
+    .topbar{
+      background:rgba(8,5,10,.86)!important;
+      border-bottom:1px solid rgba(220,38,38,.24)!important;
+      box-shadow:0 8px 28px rgba(0,0,0,.45),0 1px 0 rgba(37,99,235,.18)!important;
+      backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+    }
+    .topbar-inner{
+      flex-direction:row!important;justify-content:space-between!important;align-items:center!important;
+      gap:12px!important;padding:10px 0!important;text-align:left!important;flex-wrap:wrap;
+    }
+    .brand-lockup{flex-direction:row!important;align-items:center!important;gap:10px!important}
+    .brand-mark{display:grid!important;width:30px!important;height:36px!important}
+    .brand-mark::before{border-left-color:#dc2626!important;border-right-color:#2563eb!important}
+    .brand-mark span{background:linear-gradient(180deg,#ef4444,#3b82f6)!important;-webkit-background-clip:text!important;background-clip:text!important;color:transparent!important}
+    .brand-word{
+      font-size:clamp(1rem,2.3vw,1.35rem)!important;letter-spacing:.12em!important;
+      background:linear-gradient(95deg,#ffffff 12%,#fca5a5 52%,#60a5fa 100%)!important;
+      -webkit-background-clip:text!important;background-clip:text!important;color:transparent!important;
+    }
+    .brand-sub{display:block;font-size:9px!important;letter-spacing:.22em!important;color:#a8a2b3!important}
+    .topbar-links{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+    .topbar-links a{padding:7px 14px;border-radius:999px;font-size:12px;font-weight:700;color:#cbd5e1;border:1px solid transparent}
+    .topbar-links a:hover{color:#fff;background:rgba(37,99,235,.18);border-color:rgba(59,130,246,.38)}
+    .topbar-links a.active{color:#fff!important;background:linear-gradient(135deg,#dc2626,#2563eb)!important;border-color:transparent!important;box-shadow:0 4px 16px rgba(220,38,38,.32),0 2px 12px rgba(37,99,235,.28)}
+    .search-bar{
+      background:#140b14!important;border:1px solid rgba(59,130,246,.28)!important;border-radius:999px!important;
+      padding:5px 6px 5px 16px!important;
+    }
+    .search-bar:focus-within{border-color:#dc2626!important;box-shadow:0 0 0 3px rgba(220,38,38,.16),0 0 18px rgba(37,99,235,.2)!important}
+    .search-bar i{color:#60a5fa!important}
+    .search-bar button{background:linear-gradient(135deg,#dc2626,#2563eb)!important;color:#fff!important;border-radius:999px!important}
+    .search-bar button:hover{filter:brightness(1.1)}
+    .section-head h2::before{background:linear-gradient(180deg,#ef4444,#2563eb)!important}
+    .cat-nav{justify-content:flex-start!important;max-width:none!important;margin:0 0 18px!important;gap:8px!important}
+    .cat-nav .chip{background:#140b14!important;border:1px solid rgba(59,130,246,.24)!important;color:#e2e8f0!important;padding:8px 16px!important;font-size:12.5px!important}
+    .cat-nav .chip:hover{border-color:#dc2626!important;color:#fff!important}
+    .cat-nav .chip.active{background:linear-gradient(135deg,#dc2626,#2563eb)!important;color:#fff!important;border-color:transparent!important;box-shadow:0 6px 18px rgba(220,38,38,.3),0 4px 16px rgba(37,99,235,.28)!important}
+
+    /* 2:3 Portrait Poster Cards (6-col desktop / 3-col tablet / 2-col mobile) */
+    .poster-grid{
+      display:grid!important;
+      grid-template-columns:repeat(2,minmax(0,1fr))!important;
+      gap:14px!important;
+    }
+    @media(min-width:640px){.poster-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:16px!important}}
+    @media(min-width:1024px){.poster-grid{grid-template-columns:repeat(6,minmax(0,1fr))!important;gap:16px!important}}
+    .poster-card{
+      border-radius:14px!important;background:#120a12!important;border:1px solid rgba(220,38,38,.18)!important;
+      box-shadow:0 10px 26px rgba(0,0,0,.5)!important;overflow:hidden!important;
+    }
+    .poster-card:hover{
+      transform:translateY(-4px)!important;border-color:#3b82f6!important;
+      box-shadow:0 18px 36px rgba(0,0,0,.68),0 0 20px rgba(220,38,38,.28),0 0 24px rgba(37,99,235,.26)!important;
+    }
+    .poster-card .card-media{aspect-ratio:2/3!important;border-radius:0!important;background:#160c16!important}
+    .poster-card .card-media img{aspect-ratio:2/3!important;object-fit:cover!important}
+    .poster-card .card-media::after{background:linear-gradient(180deg,transparent 55%,rgba(8,5,10,.9) 100%)!important}
+    .poster-card .play-hint span{background:linear-gradient(135deg,#dc2626,#2563eb)!important;color:#fff!important}
+    .poster-card .badge-rating{background:rgba(8,5,10,.86)!important;border:1px solid rgba(251,191,36,.45)!important;color:#fbbf24!important}
+    .poster-card .badge-series{
+      position:absolute;top:8px;left:8px;z-index:3;background:linear-gradient(135deg,#dc2626,#b91c1c);color:#fff;
+      font-size:9.5px;font-weight:800;letter-spacing:.05em;padding:3px 8px;border-radius:6px;
+      box-shadow:0 4px 12px rgba(220,38,38,.45);
+    }
+    .poster-card .info{padding:10px 10px 12px!important;background:transparent!important}
+    .poster-card .title{font-size:13.5px!important;font-weight:700!important;color:#fff!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-webkit-line-clamp:unset!important;display:block!important}
+    .poster-card:hover .title{color:#60a5fa!important}
+    .poster-card .meta{font-size:11.5px!important;color:#a8a2b3!important}
+    .poster-card .badge-genre{background:rgba(37,99,235,.18)!important;color:#93c5fd!important;border:1px solid rgba(59,130,246,.32)!important}
+    .btn-yellow,.btn.accent,.btn-accent{background:linear-gradient(135deg,#dc2626,#2563eb)!important;color:#fff!important;border:0!important}
+    .btn-yellow:hover,.btn.accent:hover,.btn-accent:hover{filter:brightness(1.1);box-shadow:0 8px 24px rgba(220,38,38,.3),0 6px 20px rgba(37,99,235,.3)!important}
+    .pager-bar button.active,.related-pager button.active{background:linear-gradient(135deg,#dc2626,#2563eb)!important;color:#fff!important;box-shadow:0 6px 18px rgba(37,99,235,.32)!important}
+    .footer{border-top:1px solid rgba(59,130,246,.2)!important;color:#a8a2b3!important}
+
+
     /* Enhanced Glassmorphic UI & Smooth Interactions
 
     /* Streaming-Platform Card & Catalog Look */
@@ -1462,7 +1557,7 @@ window.__INITIAL_CATEGORIES__ = ${safeJsonForScript(initialCategories)};
         if (String(path).startsWith('http')) return path;
         return 'https://image.tmdb.org/t/p/' + size + path;
       }
-      let homeSrc = tmdbImg(p.backdrop_path, 'w1280');
+      let homeSrc = tmdbImg(p.poster_path, 'w500') || tmdbImg(p.backdrop_path, 'w780');
       if (!homeSrc && (p.tmdb_id || p.title)) {
         img.dataset.needsBackdrop = '1';
         if (p.tmdb_id) img.dataset.tmdbId = String(p.tmdb_id);
@@ -3212,7 +3307,7 @@ function renderWatchHtml(file, settings, streamBaseUrl, extra = {}) {
   <div>
     <div class="p4u-stage" id="playerWrapper">
   ${posterUrl ? `<div class="p4u-backdrop" style="background-image:url('${escapeHtml(posterUrl)}')"></div>` : ''}
-  <movi-player id="moviPlayer" playsinline controls preload="auto" spinnerdelay="800" subtitlepicker fastseek resume persist theme="dark" themecolor="#3b82f6" tabindex="0"></movi-player>
+  <movi-player id="moviPlayer" playsinline controls preload="auto" spinnerdelay="800" subtitlepicker fastseek resume persist theme="dark" themecolor="#dc2626" tabindex="0"></movi-player>
   <button type="button" class="p4u-center-play" id="centerPlayBtn" aria-label="Play or Pause">
     <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
   </button>

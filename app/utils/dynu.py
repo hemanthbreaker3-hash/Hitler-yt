@@ -94,6 +94,24 @@ class DynuAPIError(Exception):
 
 # ── Secure Credential Storage (AES-256-GCM via pycryptodome) ─────────────────
 
+def _derive_candidate_keys() -> list[bytes]:
+    admin_tok = str(getattr(settings, "ADMIN_PANEL_TOKEN", "") or os.getenv("ADMIN_PANEL_TOKEN", "")).strip()
+    bot_tok = str(getattr(settings, "BOT_TOKEN", "") or os.getenv("BOT_TOKEN", "")).strip()
+    api_hash = str(getattr(settings, "API_HASH", "") or os.getenv("API_HASH", "")).strip()
+    candidates = []
+    for parts in (
+        [admin_tok, bot_tok, api_hash],
+        [bot_tok, api_hash],
+        ["replace-with-a-long-random-secret", bot_tok, api_hash],
+        [],
+    ):
+        material = "|".join(p for p in parts if p) or "animovieszoneflix-fallback-key"
+        k = hashlib.sha256(b"animovieszoneflix-dynu-cred-v1:" + material.encode("utf-8")).digest()
+        if k not in candidates:
+            candidates.append(k)
+    return candidates
+
+
 def _derive_encryption_key() -> bytes:
     secret_parts = [
         str(getattr(settings, "ADMIN_PANEL_TOKEN", "") or os.getenv("ADMIN_PANEL_TOKEN", "")).strip(),
@@ -135,7 +153,8 @@ def decrypt_secret(stored: str | None) -> str:
     val = str(stored or "").strip()
     if not val:
         return ""
-    key = _derive_encryption_key()
+    keys = _derive_candidate_keys()
+    key = keys[0]
     if val.startswith("enc:v1:"):
         try:
             from Crypto.Cipher import AES  # type: ignore

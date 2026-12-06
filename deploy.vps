@@ -8,7 +8,62 @@ GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RED='\033[0;31m'; NC='\033[0m'
 info(){ printf "${GREEN}[%s]${NC} %s\n" "$APP_NAME" "$*"; }
 warn(){ printf "${YELLOW}[WARN]${NC} %s\n" "$*"; }
 die(){ printf "${RED}[ERROR]${NC} %s\n" "$*" >&2; exit 1; }
-run_root(){ if [ "$(id -u)" -eq 0 ]; then "$@"; elif command -v sudo >/dev/null 2>&1; then sudo "$@"; else die "Root privileges are required. Run as root or install sudo."; fi; }
+# Access mode: export ACCESS=sudo | export ACCESS=nonroot | export ACCESS=auto (default)
+RAW_ACCESS="${ACCESS:-${access:-auto}}"
+ACCESS_MODE="$(printf '%s' "$RAW_ACCESS" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]_-')"
+case "$ACCESS_MODE" in
+  sudo|root) ACCESS_MODE="sudo" ;;
+  nonroot|user|nosudo) ACCESS_MODE="nonroot" ;;
+  auto|"") ACCESS_MODE="auto" ;;
+  *) die "Invalid ACCESS='$RAW_ACCESS'. Use: auto, sudo, or nonroot (or 'NON ROOT')." ;;
+esac
+
+if [ "$ACCESS_MODE" = "auto" ]; then
+  if [ "$(id -u)" -eq 0 ]; then
+    ACCESS_MODE="sudo"
+  elif command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    ACCESS_MODE="nonroot"
+  elif ! command -v sudo >/dev/null 2>&1; then
+    warn "sudo is not installed; automatically switching to nonroot mode."
+    ACCESS_MODE="nonroot"
+  elif sudo -n true >/dev/null 2>&1; then
+    ACCESS_MODE="sudo"
+  else
+    SUDO_TEST_OUT="$(sudo -n true 2>&1 || true)"
+    USER_GROUPS="$(id -nG 2>/dev/null || true)"
+    if printf '%s' "$SUDO_TEST_OUT" | grep -qiE 'not in the sudoers|may not run sudo|not allowed to execute'; then
+      warn "No sudoers access detected; automatically switching to nonroot mode."
+      ACCESS_MODE="nonroot"
+    elif ! printf '%s' "$USER_GROUPS" | grep -qwE 'sudo|wheel|admin|root'; then
+      warn "Current user ($(id -un)) is not in sudo/wheel/admin group; automatically switching to nonroot mode."
+      ACCESS_MODE="nonroot"
+    else
+      ACCESS_MODE="sudo"
+    fi
+  fi
+fi
+
+run_root(){
+  if [ "$ACCESS_MODE" = "nonroot" ]; then
+    if [ "$(id -u)" -eq 0 ]; then "$@"; else return 0; fi
+  elif [ "$(id -u)" -eq 0 ]; then
+    "$@"
+  elif command -v sudo >/dev/null 2>&1; then
+    sudo "$@" || die "Command failed with sudo ($*). If this server has no sudo access, retry with: export ACCESS=nonroot"
+  else
+    die "Root privileges are required. Run as root, install sudo, or retry with: export ACCESS=nonroot"
+  fi
+}
+
+if [ "$ACCESS_MODE" = "nonroot" ]; then
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && { docker compose version >/dev/null 2>&1 || command -v docker-compose >/dev/null 2>&1; }; then
+    info "ACCESS=nonroot: using rootless/user-accessible Docker without sudo."
+  else
+    info "ACCESS=nonroot: Docker unavailable without sudo; launching user-local deployment (./deploy-user.vps)..."
+    chmod +x ./deploy-user.vps 2>/dev/null || true
+    exec bash ./deploy-user.vps "$@"
+  fi
+fi
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
@@ -20,7 +75,7 @@ PROJECT_SLUG="${PROJECT_SLUG:-app}"
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-$PROJECT_SLUG}"
 
 # Host prerequisites.
-if ! command -v curl >/dev/null 2>&1; then
+if [ "$ACCESS_MODE" = "sudo" ] && ! command -v curl >/dev/null 2>&1; then
   if command -v apt-get >/dev/null 2>&1; then
     run_root apt-get update -qq
     run_root apt-get install -y -qq curl ca-certificates
@@ -31,13 +86,13 @@ if ! command -v curl >/dev/null 2>&1; then
   fi
 fi
 
-if ! command -v docker >/dev/null 2>&1; then
+if [ "$ACCESS_MODE" = "sudo" ] && ! command -v docker >/dev/null 2>&1; then
   info "Installing Docker Engine and Compose plugin..."
   curl -fsSL https://get.docker.com -o /tmp/${PROJECT_SLUG}-get-docker.sh || die "Could not download Docker installer. Check VPS DNS/network access."
   run_root sh /tmp/${PROJECT_SLUG}-get-docker.sh
   rm -f /tmp/${PROJECT_SLUG}-get-docker.sh
 fi
-run_root systemctl enable --now docker || die "Docker service could not be started. Check: sudo systemctl status docker --no-pager"
+if [ "$ACCESS_MODE" = "sudo" ]; then run_root systemctl enable --now docker || die "Docker service could not be started. Check: sudo systemctl status docker --no-pager (or retry with: export ACCESS=nonroot)"; fi
 
 DOCKER=(docker)
 if ! docker info >/dev/null 2>&1; then
@@ -329,7 +384,7 @@ PY_DYN6
 
     # Conflict-free multi-deployment Caddy setup:
     # Each deployment manages ONLY /etc/caddy/conf.d/${PROJECT_SLUG}.caddy
-    if { [ -n "$DUCK_DOM" ] && [ -n "$DUCK_TOK" ]; } || [ -n "$DYNU_HOST" ] || { [ -n "$DYN6_ZONE" ] && [ -n "$DYN6_TOK" ]; }; then
+    if [ "$ACCESS_MODE" = "sudo" ] && { { [ -n "$DUCK_DOM" ] && [ -n "$DUCK_TOK" ]; } || [ -n "$DYNU_HOST" ] || { [ -n "$DYN6_ZONE" ] && [ -n "$DYN6_TOK" ]; }; }; then
       if ! command -v caddy >/dev/null 2>&1; then
         info "Installing Caddy for automatic HTTPS reverse proxy..."
         if command -v apt-get >/dev/null 2>&1; then

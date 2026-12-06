@@ -65,8 +65,8 @@
   {% if results %}
     {% for p in results %}
     {% set _img = '' %}
-    {% if p.backdrop_path %}
-      {% set _img = p.backdrop_path if p.backdrop_path.startswith('http') else 'https://image.tmdb.org/t/p/w1280' + p.backdrop_path %}
+    {% if p.poster_path %}
+      {% set _img = p.poster_path if p.poster_path.startswith('http') else 'https://image.tmdb.org/t/p/w1280' + p.poster_path %}
     {% elif p.poster_path %}
       {% set _img = p.poster_path if p.poster_path.startswith('http') else 'https://image.tmdb.org/t/p/w780' + p.poster_path %}
     {% else %}
@@ -75,7 +75,7 @@
     <a class="poster-card" href="/title/{{ p.slug }}" style="--stagger:{{ loop.index0 if loop.index0 < 8 else 0 }}">
       <div class="card-media">
         <img src="{{ _img }}"
-             {% if not p.backdrop_path and (p.tmdb_id or p.title) %}
+             {% if not p.poster_path and (p.tmdb_id or p.title) %}
              data-needs-backdrop="1"
              data-tmdb-id="{{ p.tmdb_id or '' }}"
              data-title="{{ p.title|e }}"
@@ -84,6 +84,7 @@
              {% endif %}
              alt="{{ p.title }} backdrop" loading="lazy" decoding="async">
         <div class="play-hint"><span>▶</span></div>
+        {% if (p.media_type or '')|lower == 'tv' %}<span class="badge-series">SERIES</span>{% endif %}
         <div class="card-top-badges">
           {% if p.rating is not none and p.rating > 0 %}<span class="badge-rating">★ {{ '%.1f'|format(p.rating|float) }}</span>{% endif %}
         </div>

@@ -163,7 +163,7 @@ async def _spawn_internal_cloudflared(port: int) -> None:
     if not cf_bin:
         return
 
-    log_path = Path("/tmp/cloudflared-quick-tunnel.log")
+    log_path = Path("cloudflared-quick-tunnel.log") if not Path("/app").exists() else Path("/tmp/cloudflared-quick-tunnel.log")
     try:
         log_file = log_path.open("w", encoding="utf-8")
         _cloudflared_proc = await asyncio.create_subprocess_exec(
