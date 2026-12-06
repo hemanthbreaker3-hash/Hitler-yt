@@ -6183,6 +6183,39 @@ def register_handlers(bot):
     # ------------------------------------------------------------------
     _BTN_CFG_ID = "button_post_config"
 
+    async def _save_button_draft(tok: str, draft: dict) -> None:
+        _pending_button_posts[tok] = draft
+        try:
+            await db.site_settings.update_one(
+                {"_id": f"btndraft:{tok}"},
+                {"$set": {**draft, "updated_at": datetime.datetime.utcnow()}},
+                upsert=True,
+            )
+        except Exception:
+            pass
+
+    async def _load_button_draft(tok: str) -> dict | None:
+        d = _pending_button_posts.get(tok)
+        if d:
+            return d
+        try:
+            doc = await db.site_settings.find_one({"_id": f"btndraft:{tok}"})
+            if doc:
+                doc.pop("_id", None)
+                _pending_button_posts[tok] = doc
+                return doc
+        except Exception:
+            pass
+        return None
+
+    async def _delete_button_draft(tok: str) -> None:
+        _pending_button_posts.pop(tok, None)
+        try:
+            await db.site_settings.delete_one({"_id": f"btndraft:{tok}"})
+        except Exception:
+            pass
+
+
     async def _get_button_config() -> dict:
         doc = await db.site_settings.find_one({"_id": _BTN_CFG_ID}) or {}
         cid = doc.get("channel_id")
@@ -6340,6 +6373,16 @@ def register_handlers(bot):
 
     @bot.on_callback_query(filters.regex(r"^btnpanel:"))
     async def button_panel_cb(client, cq: CallbackQuery):
+        try:
+            await _button_panel_cb_inner(client, cq)
+        except Exception as exc:
+            logger.exception("button_panel_cb failed")
+            try:
+                await cq.answer(f"❌ Error: {str(exc)[:180]}", show_alert=True)
+            except Exception:
+                pass
+
+    async def _button_panel_cb_inner(client, cq: CallbackQuery):
         user = cq.from_user
         if not user or not _is_admin_user(user.id):
             return await cq.answer("⛔ Admin only.", show_alert=True)
@@ -6431,15 +6474,21 @@ def register_handlers(bot):
         if action.startswith("confirm_post:"):
             from app.utils.autoupdate import verify_channel_post_permission
             tok = action.split(":", 1)[1]
-            draft = _pending_button_posts.get(tok)
+            draft = await _load_button_draft(tok)
             if not draft or draft.get("user_id") != user.id:
                 return await cq.answer("⚠️ Draft expired. Reply to the message with /button again.", show_alert=True)
             cid = cfg.get("channel_id")
             if not cid:
                 return await cq.answer("⚠️ Post Channel is not configured. Run /button to set it first.", show_alert=True)
 
-            await cq.answer("Posting to channel…")
-            await cq.message.edit_text("📤 Verifying channel permissions &amp; posting…", parse_mode=ParseMode.HTML)
+            try:
+                await cq.answer("Posting to channel…")
+            except Exception:
+                pass
+            try:
+                await cq.message.edit_text("📤 Verifying channel permissions &amp; posting…", parse_mode=ParseMode.HTML)
+            except Exception:
+                pass
             ok, info, perm_err = await verify_channel_post_permission(client, cid)
             if not ok:
                 return await cq.message.edit_text(
@@ -6502,7 +6551,7 @@ def register_handlers(bot):
                     parse_mode=ParseMode.HTML,
                 )
 
-            _pending_button_posts.pop(tok, None)
+            await _delete_button_draft(tok)
             msg_id = (res or {}).get("message_id")
             uname = cfg.get("channel_username")
             link_line = ""
@@ -6516,7 +6565,8 @@ def register_handlers(bot):
 
         if action.startswith("edit_buttons:"):
             tok = action.split(":", 1)[1]
-            draft = _pending_button_posts.pop(tok, None)
+            draft = await _load_button_draft(tok)
+            await _delete_button_draft(tok)
             if not draft or draft.get("user_id") != user.id:
                 return await cq.answer("⚠️ Draft expired.", show_alert=True)
             _awaiting_button[user.id] = {
@@ -6537,7 +6587,7 @@ def register_handlers(bot):
 
         if action.startswith("cancel_post:"):
             tok = action.split(":", 1)[1]
-            _pending_button_posts.pop(tok, None)
+            await _delete_button_draft(tok)
             await cq.answer("Cancelled")
             return await cq.message.edit_text("❌ Post cancelled.", parse_mode=ParseMode.HTML)
 
@@ -6628,13 +6678,13 @@ def register_handlers(bot):
 
             # 2. Store draft and show Post / Edit / Cancel controls
             tok = generate_short_code(10)
-            _pending_button_posts[tok] = {
+            await _save_button_draft(tok, {
                 "user_id": user.id,
                 "media_type": state.get("media_type"),
                 "file_id": state.get("file_id"),
                 "text": raw_txt,
                 "rows": rows,
-            }
+            })
             ch_title = html.escape(cfg.get("channel_title") or str(cid))
             font_lbl = "Bold ✅" if cfg.get("bold_enabled") else "Normal"
             return await message.reply(

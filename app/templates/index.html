@@ -244,7 +244,7 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([], true)|tojson }
       const poster = document.createElement('div');
       poster.className = 'rank-poster';
       const img = document.createElement('img');
-      img.src = homeImageUrl(p);
+      img.src = spotlightImageUrl(p);
       img.alt = p.title || 'Trending';
       img.loading = 'lazy';
       const ov = document.createElement('div');
@@ -302,7 +302,7 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([], true)|tojson }
     const media = document.createElement('div');
     media.className = 'card-media';
     const img = document.createElement('img');
-    img.src = homeImageUrl(p);
+    img.src = spotlightImageUrl(p);
     if (!(p && p.backdrop_path) && p && (p.tmdb_id || p.title)) {
       img.dataset.needsBackdrop = '1';
       if (p.tmdb_id) img.dataset.tmdbId = String(p.tmdb_id);
@@ -496,6 +496,7 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([], true)|tojson }
       nav.appendChild(chip('All', '', !category));
       cats.forEach(c => nav.appendChild(chip(c.name || c.slug, c.slug, category === c.slug)));
       if (!list.length) {
+        catalogItems = [];
         grid.innerHTML = '<p class="muted" style="grid-column:1/-1;padding:48px 0;text-align:center">No titles found. Publish movies or series from the bot or panel.</p>';
         document.getElementById('catalog-pagination').hidden = true;
         renderTrending([]);
@@ -503,7 +504,7 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([], true)|tojson }
         return;
       }
       const sig = (arr) => arr.slice(0, CATALOG_PER_PAGE).map(x => `${x.slug||''}:${x.updated_at||''}:${(x.groups||[]).length}`).join('|');
-      const sameFirstPage = catalogItems.length && sig(catalogItems) === sig(list) && catalogPage === 1 && grid.children.length > 0;
+      const sameFirstPage = catalogItems.length && sig(catalogItems) === sig(list) && catalogPage === 1 && !!grid.querySelector('.poster-card');
       catalogItems = list;
       if (!sameFirstPage) {
         renderSpotlight(list);

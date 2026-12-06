@@ -1373,7 +1373,7 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
 (function saveRecentWatched(){
   try {
     const key = 'amz_recent_watched_v1';
-    const list = JSON.parse(localStorage.getItem(key) || '[]').filter(x => x && x.code !== SHORT_CODE);
+    const list = JSON.parse(localStorage.getItem(key) || '[]').filter(x => x && (TITLE_SLUG ? x.slug !== TITLE_SLUG : x.code !== SHORT_CODE));
     list.unshift({
       code: SHORT_CODE,
       slug: TITLE_SLUG,
