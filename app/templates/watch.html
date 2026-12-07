@@ -112,15 +112,23 @@
 
   /* Popups */
   .p4u-pop{
-    position:absolute;z-index:65;min-width:220px;max-width:min(310px,88vw);
-    max-height:min(58dvh,340px);overflow-y:auto;
+    position:absolute;z-index:65;min-width:220px;max-width:min(320px,88vw);
+    max-height:min(calc(100% - 24px),58dvh,340px);overflow-y:auto;overflow-x:hidden;
     background:rgba(12,16,28,.96);backdrop-filter:blur(18px);
     border:1px solid rgba(255,42,75,.42);border-radius:16px;padding:8px;
     display:none;flex-direction:column;gap:3px;box-shadow:0 20px 48px rgba(0,0,0,.78);
     -webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain;
+    scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.32) transparent;
   }
+  .p4u-stage:fullscreen .p4u-pop,.p4u-stage:-webkit-full-screen .p4u-pop,.p4u-stage.is-pseudo-fs .p4u-pop{
+    max-height:min(68dvh,420px);
+  }
+  .p4u-pop::-webkit-scrollbar{width:6px}
+  .p4u-pop::-webkit-scrollbar-track{background:rgba(255,255,255,.04);border-radius:6px}
+  .p4u-pop::-webkit-scrollbar-thumb{background:rgba(255,255,255,.3);border-radius:6px}
+  .p4u-pop::-webkit-scrollbar-thumb:hover{background:rgba(255,42,75,.65)}
   .p4u-pop.open{display:flex}
-  .p4u-pop.quality-pop{right:16px;bottom:16px}
+  .p4u-pop.quality-pop,.p4u-pop.audio-pop,.p4u-pop.sub-pop{right:16px;bottom:16px}
   .p4u-pop.external-pop{right:16px;top:60px}
   .p4u-pop .pop-title{font-size:10px;color:#fda4af;padding:6px 10px 4px;text-transform:uppercase;font-weight:800;letter-spacing:.08em}
   .p4u-pop button,.p4u-pop a{
@@ -276,6 +284,12 @@
           </div>
         </div>
         <div class="p4u-top-actions">
+          <button type="button" class="p4u-circle-btn" id="pcTopAudioBtn" title="Audio Tracks" aria-label="Audio Tracks">
+            <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          </button>
+          <button type="button" class="p4u-circle-btn" id="pcTopSubBtn" title="Subtitles" aria-label="Subtitles">
+            <svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 13h4m2 0h4M7 9h2m2 0h6"/></svg>
+          </button>
           <button type="button" class="p4u-circle-btn" id="pcTopSwitchBtn" title="Switch Quality / Source" aria-label="Switch Quality or Source">
             <svg viewBox="0 0 24 24"><path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>
           </button>
@@ -312,6 +326,16 @@
         <div class="pop-title">Open in External Player</div>
         <div id="laptopPopList"></div>
       </div>
+
+      <div class="p4u-pop audio-pop" id="audioPop" role="menu">
+        <div class="pop-title">Audio Tracks</div>
+        <div id="audioPopList"></div>
+      </div>
+
+      <div class="p4u-pop sub-pop" id="subPop" role="menu">
+        <div class="pop-title">Subtitles / Captions</div>
+        <div id="subPopList"></div>
+      </div>
     </div>
 
     <div class="p4u-below-bar">
@@ -329,6 +353,8 @@
         {% if _wg and _wg|length >= 1 %}
         <button type="button" class="p4u-up-btn" id="episodesDrawerBtn">^ EPISODES</button>
         {% endif %}
+        <button type="button" class="p4u-up-btn" id="pcAudioBtn" title="Select Audio Track">🔊 Audio</button>
+        <button type="button" class="p4u-up-btn" id="pcSubBtn" title="Select Subtitles">💬 Subtitles</button>
         <button type="button" class="p4u-up-btn" id="pcSwitchBtn">Switch</button>
         <button type="button" class="p4u-up-btn" id="pcHideCtrlBtn" aria-pressed="false" title="Hide or show player overlay controls">👁 Hide Controls</button>
       </div>
@@ -657,6 +683,8 @@ function bindPlayerEvents(el) {
     if (!visible) {
       document.getElementById('switchPop')?.classList.remove('open');
       document.getElementById('laptopPop')?.classList.remove('open');
+      document.getElementById('audioPop')?.classList.remove('open');
+      document.getElementById('subPop')?.classList.remove('open');
     }
   }
 
@@ -1348,10 +1376,165 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
 
 (function rebrandPlayerShadow(){
   const brand = 'HITLER YT';
+  const SCROLL_STYLE_ID = 'amz-track-scroll-style';
+  const SCROLL_CSS = `
+    [role="menu"]:not([class*="bar"]),
+    [role="listbox"]:not([class*="bar"]),
+    [part*="menu"]:not([part*="bar"]),
+    [part*="popover"]:not([part*="bar"]),
+    [part*="settings"]:not([part*="bar"]),
+    [part*="dropdown"]:not([part*="bar"]),
+    [part*="panel"]:not([part*="bar"]),
+    [class*="menu"]:not([class*="bar"]):not([class*="btn"]):not([class*="button"]):not([class*="icon"]):not([class*="progress"]):not([class*="seek"]),
+    [class*="popover"]:not([class*="btn"]):not([class*="button"]),
+    [class*="dropdown"]:not([class*="btn"]):not([class*="button"]),
+    [class*="submenu"]:not([class*="btn"]),
+    [class*="track-list"],
+    [class*="audio-list"],
+    [class*="subtitle-list"],
+    [class*="caption-list"] {
+      max-height: min(calc(100% - 64px), 62vh, 280px) !important;
+      overflow-y: auto !important;
+      overflow-x: hidden !important;
+      -webkit-overflow-scrolling: touch !important;
+      overscroll-behavior: contain !important;
+      touch-action: pan-y !important;
+      pointer-events: auto !important;
+      scrollbar-width: thin !important;
+      scrollbar-color: rgba(255,255,255,.42) rgba(0,0,0,.22) !important;
+    }
+    [role="menu"]::-webkit-scrollbar,
+    [role="listbox"]::-webkit-scrollbar,
+    [class*="menu"]::-webkit-scrollbar,
+    [class*="popover"]::-webkit-scrollbar,
+    [class*="dropdown"]::-webkit-scrollbar,
+    [class*="list"]::-webkit-scrollbar {
+      width: 6px !important;
+      height: 6px !important;
+    }
+    [role="menu"]::-webkit-scrollbar-thumb,
+    [role="listbox"]::-webkit-scrollbar-thumb,
+    [class*="menu"]::-webkit-scrollbar-thumb,
+    [class*="popover"]::-webkit-scrollbar-thumb,
+    [class*="dropdown"]::-webkit-scrollbar-thumb,
+    [class*="list"]::-webkit-scrollbar-thumb {
+      background: rgba(255,255,255,.38) !important;
+      border-radius: 6px !important;
+    }
+  `;
+
+  const isScrollableCandidate = (el) => {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = (el.tagName || '').toLowerCase();
+    if (tag === 'video' || tag === 'canvas' || tag === 'svg' || tag === 'style') return false;
+    const cls = String(el.className || '') + ' ' + String(el.getAttribute('part') || '') + ' ' + String(el.getAttribute('role') || '');
+    if (/progress|seek|slider|scrubber|timeline/i.test(cls)) return false;
+    if (el.scrollHeight > el.clientHeight + 4 && el.clientHeight >= 60) return true;
+    if (/menu|popover|dropdown|listbox|panel|tracks|subtitles|audio|captions/i.test(cls)) {
+      const items = el.querySelectorAll('button,[role="menuitem"],[role="menuitemradio"],[role="option"],li');
+      if (items.length >= 3) return true;
+    }
+    return false;
+  };
+
+  const findScrollableInPath = (path) => {
+    for (const node of path || []) {
+      if (node && node.nodeType === 1 && isScrollableCandidate(node)) {
+        if (node.scrollHeight > node.clientHeight + 2) return node;
+        const inner = node.querySelector('[class*="list"],[class*="body"],[class*="content"],[class*="items"],ul,div');
+        if (inner && inner.scrollHeight > inner.clientHeight + 2) return inner;
+        return node;
+      }
+    }
+    return null;
+  };
+
+  const enforceShadowMenuScroll = (sr) => {
+    if (!sr) return;
+    try {
+      if (!sr.getElementById(SCROLL_STYLE_ID)) {
+        const st = document.createElement('style');
+        st.id = SCROLL_STYLE_ID;
+        st.textContent = SCROLL_CSS;
+        sr.appendChild(st);
+      }
+      const stageH = Math.max(160, (wrapper && wrapper.clientHeight) || 260);
+      const maxH = Math.max(130, Math.min(340, stageH - 56));
+      const candidates = sr.querySelectorAll('[role="menu"],[role="listbox"],[part*="menu"],[part*="popover"],[part*="settings"],[class*="menu"],[class*="popover"],[class*="dropdown"],[class*="panel"],[class*="list"]');
+      candidates.forEach((el) => {
+        const items = el.querySelectorAll('button,[role="menuitem"],[role="menuitemradio"],[role="option"],li');
+        if (items.length < 3) return;
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        if (rect.height < 64 && rect.width > stageH) return;
+        el.style.setProperty('max-height', maxH + 'px', 'important');
+        el.style.setProperty('overflow-y', 'auto', 'important');
+        el.style.setProperty('overflow-x', 'hidden', 'important');
+        el.style.setProperty('-webkit-overflow-scrolling', 'touch', 'important');
+        el.style.setProperty('overscroll-behavior', 'contain', 'important');
+        el.style.setProperty('touch-action', 'pan-y', 'important');
+        el.style.setProperty('pointer-events', 'auto', 'important');
+        if (el.parentElement && el.parentElement.nodeType === 1) {
+          const p = el.parentElement;
+          const pr = p.getBoundingClientRect();
+          if (pr.height > maxH + 40 && pr.height < stageH) {
+            p.style.setProperty('min-height', '0', 'important');
+          }
+        }
+      });
+    } catch (_) {}
+  };
+
+  const bindShadowScrollGuards = (sr) => {
+    if (!sr || sr._amzScrollGuarded) return;
+    sr._amzScrollGuarded = true;
+    let touchStartY = 0;
+    let activeScroller = null;
+    sr.addEventListener('wheel', (e) => {
+      const scroller = findScrollableInPath(e.composedPath ? e.composedPath() : []);
+      if (!scroller) return;
+      e.stopPropagation();
+      const before = scroller.scrollTop;
+      if (scroller.scrollHeight > scroller.clientHeight) {
+        const next = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, before + e.deltaY));
+        if (next !== before) {
+          scroller.scrollTop = next;
+          e.preventDefault();
+        }
+      }
+    }, { capture: true, passive: false });
+
+    sr.addEventListener('touchstart', (e) => {
+      const scroller = findScrollableInPath(e.composedPath ? e.composedPath() : []);
+      if (!scroller || !e.touches || !e.touches[0]) { activeScroller = null; return; }
+      activeScroller = scroller;
+      touchStartY = e.touches[0].clientY;
+      e.stopPropagation();
+    }, { capture: true, passive: true });
+
+    sr.addEventListener('touchmove', (e) => {
+      if (!activeScroller || !e.touches || !e.touches[0]) return;
+      e.stopPropagation();
+      if (activeScroller.scrollHeight > activeScroller.clientHeight) {
+        const curY = e.touches[0].clientY;
+        const dy = touchStartY - curY;
+        touchStartY = curY;
+        const before = activeScroller.scrollTop;
+        const next = Math.max(0, Math.min(activeScroller.scrollHeight - activeScroller.clientHeight, before + dy));
+        if (next !== before) {
+          activeScroller.scrollTop = next;
+          if (e.cancelable) e.preventDefault();
+        }
+      }
+    }, { capture: true, passive: false });
+  };
+
   const scrub = () => {
     try {
       const sr = mp && mp.shadowRoot;
       if (!sr) return;
+      enforceShadowMenuScroll(sr);
+      bindShadowScrollGuards(sr);
       const w = document.createTreeWalker(sr, NodeFilter.SHOW_TEXT, null);
       let n;
       while ((n = w.nextNode())) {
@@ -1371,6 +1554,267 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
       new MutationObserver(scrub).observe(sr, { childList: true, subtree: true, characterData: true });
     } catch (_) {}
   }, 250);
+})();
+
+(function setupAudioAndSubtitlePopups(){
+  const audioBtn = document.getElementById('pcAudioBtn');
+  const topAudioBtn = document.getElementById('pcTopAudioBtn');
+  const audioPop = document.getElementById('audioPop');
+  const audioList = document.getElementById('audioPopList');
+  const subBtn = document.getElementById('pcSubBtn');
+  const topSubBtn = document.getElementById('pcTopSubBtn');
+  const subPop = document.getElementById('subPop');
+  const subList = document.getElementById('subPopList');
+
+  function closeOtherPops(keep) {
+    ['switchPop', 'laptopPop', 'audioPop', 'subPop'].forEach((id) => {
+      if (id !== keep) document.getElementById(id)?.classList.remove('open');
+    });
+  }
+
+  function getMoviAudioTracks() {
+    const tracks = [];
+    try {
+      const raw = (typeof mp.getAudioTracks === 'function' ? mp.getAudioTracks() : null)
+        || mp.audioTracks
+        || (getMediaEl() && getMediaEl().audioTracks);
+      if (raw && typeof raw.length === 'number') {
+        for (let i = 0; i < raw.length; i++) {
+          const t = raw[i];
+          if (!t) continue;
+          const label = t.label || t.title || t.name || t.language || ('Audio Track ' + (i + 1));
+          const lang = t.language || t.lang || '';
+          const codec = t.codec || t.codecs || '';
+          const active = !!(t.enabled || t.active || t.selected || mp.audioTrack === i || mp.audioTrack === t.id);
+          tracks.push({ index: i, id: t.id != null ? t.id : i, label, lang, codec, active, raw: t });
+        }
+      }
+    } catch (_) {}
+    if (!tracks.length) {
+      try {
+        const sr = mp && mp.shadowRoot;
+        if (sr) {
+          const btns = Array.from(sr.querySelectorAll('button,[role="menuitem"],[role="menuitemradio"],[role="option"]'));
+          btns.forEach((b, idx) => {
+            const txt = (b.textContent || '').trim();
+            if (!txt || txt.length > 80) return;
+            const pCls = String((b.parentElement && b.parentElement.className) || '') + ' ' + String((b.closest('[class*="menu"],[class*="panel"],[class*="list"]')?.className) || '');
+            if (/audio/i.test(pCls) && !/back|close|settings|audio\s*tracks?/i.test(txt)) {
+              const active = b.getAttribute('aria-checked') === 'true' || /active|selected|checked/i.test(String(b.className || '')) || /✓/.test(txt);
+              tracks.push({ index: tracks.length, id: idx, label: txt.replace(/[✓✔]/g, '').trim(), lang: '', codec: '', active, domEl: b });
+            }
+          });
+        }
+      } catch (_) {}
+    }
+    return tracks;
+  }
+
+  function getMoviSubtitleTracks() {
+    const tracks = [];
+    try {
+      const raw = (typeof mp.getSubtitleTracks === 'function' ? mp.getSubtitleTracks() : null)
+        || (typeof mp.getTextTracks === 'function' ? mp.getTextTracks() : null)
+        || mp.subtitleTracks
+        || mp.textTracks
+        || (getMediaEl() && getMediaEl().textTracks);
+      if (raw && typeof raw.length === 'number') {
+        for (let i = 0; i < raw.length; i++) {
+          const t = raw[i];
+          if (!t) continue;
+          if (t.kind && !/subtitles|captions/i.test(t.kind)) continue;
+          const label = t.label || t.title || t.name || t.language || ('Subtitle ' + (i + 1));
+          const lang = t.language || t.lang || '';
+          const active = !!(t.mode === 'showing' || t.enabled || t.active || t.selected || mp.subtitleTrack === i || mp.textTrack === i);
+          tracks.push({ index: i, id: t.id != null ? t.id : i, label, lang, active, raw: t });
+        }
+      }
+    } catch (_) {}
+    if (!tracks.length) {
+      try {
+        const sr = mp && mp.shadowRoot;
+        if (sr) {
+          const btns = Array.from(sr.querySelectorAll('button,[role="menuitem"],[role="menuitemradio"],[role="option"]'));
+          btns.forEach((b, idx) => {
+            const txt = (b.textContent || '').trim();
+            if (!txt || txt.length > 80) return;
+            const pCls = String((b.parentElement && b.parentElement.className) || '') + ' ' + String((b.closest('[class*="menu"],[class*="panel"],[class*="list"]')?.className) || '');
+            if (/subtitle|caption/i.test(pCls) && !/back|close|settings|subtitles?|captions?/i.test(txt)) {
+              const active = b.getAttribute('aria-checked') === 'true' || /active|selected|checked/i.test(String(b.className || '')) || /✓/.test(txt);
+              tracks.push({ index: tracks.length, id: idx, label: txt.replace(/[✓✔]/g, '').trim(), lang: '', active, domEl: b });
+            }
+          });
+        }
+      } catch (_) {}
+    }
+    return tracks;
+  }
+
+  function selectAudioTrack(tr) {
+    try {
+      if (tr.domEl) {
+        tr.domEl.click();
+      } else if (typeof mp.setAudioTrack === 'function') {
+        mp.setAudioTrack(tr.id != null ? tr.id : tr.index);
+      } else {
+        const raw = mp.audioTracks || (getMediaEl() && getMediaEl().audioTracks);
+        if (raw && raw.length) {
+          for (let i = 0; i < raw.length; i++) {
+            try { raw[i].enabled = (i === tr.index); } catch (_) {}
+          }
+        }
+        try { mp.audioTrack = tr.index; } catch (_) {}
+      }
+      showToast('Audio: ' + tr.label);
+    } catch (_) {
+      showToast('Could not switch audio track');
+    }
+    setTimeout(renderAudioMenu, 120);
+  }
+
+  function selectSubtitleTrack(tr) {
+    try {
+      if (!tr) {
+        if (typeof mp.setSubtitleTrack === 'function') mp.setSubtitleTrack(-1);
+        else if (typeof mp.setTextTrack === 'function') mp.setTextTrack(-1);
+        const raw = mp.textTracks || (getMediaEl() && getMediaEl().textTracks);
+        if (raw && raw.length) {
+          for (let i = 0; i < raw.length; i++) {
+            try { raw[i].mode = 'disabled'; } catch (_) {}
+          }
+        }
+        showToast('Subtitles: Off');
+      } else if (tr.domEl) {
+        tr.domEl.click();
+        showToast('Subtitle: ' + tr.label);
+      } else if (typeof mp.setSubtitleTrack === 'function') {
+        mp.setSubtitleTrack(tr.id != null ? tr.id : tr.index);
+        showToast('Subtitle: ' + tr.label);
+      } else if (typeof mp.setTextTrack === 'function') {
+        mp.setTextTrack(tr.id != null ? tr.id : tr.index);
+        showToast('Subtitle: ' + tr.label);
+      } else {
+        const raw = mp.textTracks || (getMediaEl() && getMediaEl().textTracks);
+        if (raw && raw.length) {
+          for (let i = 0; i < raw.length; i++) {
+            try { raw[i].mode = (i === tr.index) ? 'showing' : 'disabled'; } catch (_) {}
+          }
+        }
+        showToast('Subtitle: ' + tr.label);
+      }
+    } catch (_) {
+      showToast('Could not switch subtitle');
+    }
+    setTimeout(renderSubMenu, 120);
+  }
+
+  function renderAudioMenu() {
+    if (!audioList) return;
+    const tracks = getMoviAudioTracks();
+    audioList.innerHTML = '';
+    if (audioBtn) {
+      audioBtn.textContent = tracks.length > 1 ? ('🔊 Audio (' + tracks.length + ')') : '🔊 Audio';
+    }
+    if (!tracks.length) {
+      const empty = document.createElement('div');
+      empty.style.cssText = 'padding:10px 12px;font-size:12px;color:#94a3b8;line-height:1.45';
+      empty.textContent = 'Audio tracks appear once playback metadata loads (or use the player gear icon).';
+      audioList.appendChild(empty);
+      return;
+    }
+    tracks.forEach((tr, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      if (tr.active) btn.className = 'active-opt';
+      const meta = [tr.lang ? tr.lang.toUpperCase() : '', tr.codec || ''].filter(Boolean).join(' · ');
+      btn.textContent = (idx + 1) + '. ' + tr.label + (meta && !tr.label.toUpperCase().includes(meta) ? ' (' + meta + ')' : '') + (tr.active ? ' ✓' : '');
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        selectAudioTrack(tr);
+        audioPop?.classList.remove('open');
+      };
+      audioList.appendChild(btn);
+    });
+  }
+
+  function renderSubMenu() {
+    if (!subList) return;
+    const tracks = getMoviSubtitleTracks();
+    subList.innerHTML = '';
+    if (subBtn) {
+      subBtn.textContent = tracks.length > 0 ? ('💬 Subtitles (' + tracks.length + ')') : '💬 Subtitles';
+    }
+    const offBtn = document.createElement('button');
+    offBtn.type = 'button';
+    const anyActive = tracks.some(t => t.active);
+    if (!anyActive && tracks.length) offBtn.className = 'active-opt';
+    offBtn.textContent = 'Off' + (!anyActive && tracks.length ? ' ✓' : '');
+    offBtn.onclick = (e) => {
+      e.stopPropagation();
+      selectSubtitleTrack(null);
+      subPop?.classList.remove('open');
+    };
+    subList.appendChild(offBtn);
+
+    if (!tracks.length) {
+      const empty = document.createElement('div');
+      empty.style.cssText = 'padding:8px 12px;font-size:12px;color:#94a3b8;line-height:1.45';
+      empty.textContent = 'No embedded subtitles detected yet.';
+      subList.appendChild(empty);
+      return;
+    }
+    tracks.forEach((tr, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      if (tr.active) btn.className = 'active-opt';
+      const meta = tr.lang ? (' (' + tr.lang.toUpperCase() + ')') : '';
+      btn.textContent = (idx + 1) + '. ' + tr.label + (meta && !tr.label.toUpperCase().includes(tr.lang.toUpperCase()) ? meta : '') + (tr.active ? ' ✓' : '');
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        selectSubtitleTrack(tr);
+        subPop?.classList.remove('open');
+      };
+      subList.appendChild(btn);
+    });
+  }
+
+  function toggleAudioPop(e) {
+    e?.stopPropagation();
+    closeOtherPops('audioPop');
+    renderAudioMenu();
+    audioPop?.classList.toggle('open');
+  }
+  function toggleSubPop(e) {
+    e?.stopPropagation();
+    closeOtherPops('subPop');
+    renderSubMenu();
+    subPop?.classList.toggle('open');
+  }
+
+  audioBtn?.addEventListener('click', toggleAudioPop);
+  topAudioBtn?.addEventListener('click', toggleAudioPop);
+  subBtn?.addEventListener('click', toggleSubPop);
+  topSubBtn?.addEventListener('click', toggleSubPop);
+
+  document.addEventListener('click', (e) => {
+    if (audioPop && !audioPop.contains(e.target) && e.target !== audioBtn && !topAudioBtn?.contains(e.target)) {
+      audioPop.classList.remove('open');
+    }
+    if (subPop && !subPop.contains(e.target) && e.target !== subBtn && !topSubBtn?.contains(e.target)) {
+      subPop.classList.remove('open');
+    }
+  });
+
+  ['loadedmetadata', 'loadeddata', 'canplay', 'playing'].forEach((ev) => {
+    mp?.addEventListener(ev, () => {
+      renderAudioMenu();
+      renderSubMenu();
+    });
+  });
+  setInterval(() => {
+    if (audioPop?.classList.contains('open')) renderAudioMenu();
+    if (subPop?.classList.contains('open')) renderSubMenu();
+  }, 1500);
 })();
 
 function forceMoviSoftwareAttributeReload() {
