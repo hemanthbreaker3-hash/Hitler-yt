@@ -1162,38 +1162,7 @@ function renderBaseLayout({ title = 'HITLER YT', headExtra = '', content = '' })
     }
 
   
-    /* Adaptive Portrait & Landscape Masonry Grid on Homepage */
-    #catalog-grid.poster-grid{
-      display:block!important;
-      column-count:2!important;
-      column-gap:12px!important;
-      margin-top:10px!important;
-    }
-    @media(min-width:640px){#catalog-grid.poster-grid{column-count:3!important;column-gap:14px!important}}
-    @media(min-width:960px){#catalog-grid.poster-grid{column-count:4!important;column-gap:16px!important}}
-    @media(min-width:1240px){#catalog-grid.poster-grid{column-count:5!important;column-gap:18px!important}}
-    #catalog-grid .poster-card{
-      display:inline-flex!important;
-      width:100%!important;
-      break-inside:avoid!important;
-      -webkit-column-break-inside:avoid!important;
-      margin-bottom:12px!important;
-    }
-    @media(min-width:640px){#catalog-grid .poster-card{margin-bottom:14px!important}}
-    @media(min-width:960px){#catalog-grid .poster-card{margin-bottom:16px!important}}
-    @media(min-width:1240px){#catalog-grid .poster-card{margin-bottom:18px!important}}
-    #catalog-grid .poster-card .card-media.is-landscape-card,
-    #catalog-grid .poster-card .card-media.is-landscape-card img{
-      aspect-ratio:16/9!important;
-      object-fit:cover!important;
-      object-position:center center!important;
-    }
-    #catalog-grid .poster-card .card-media.is-portrait-card,
-    #catalog-grid .poster-card .card-media.is-portrait-card img{
-      aspect-ratio:2/3!important;
-      object-fit:cover!important;
-      object-position:center top!important;
-    }
+    
 
   </style>
   ${headExtra}
