@@ -14,7 +14,7 @@ High-speed Telegram media streaming, FileStore delivery, Mini App integration, a
 - **Watch Page Controls**: **Switch** (qualities & `⚡ Force Software Decode`), **External Players** (VLC, MX Player, MPV, PotPlayer, IINA, `.M3U`), **📦 Get Full Season / Extra / All** (with quality switch picker `480p` / `720p` / `1080p`), and responsive **Episodes / Seasons / EXTRA** sidebar.
 
 ### 2. Catalog UI & Mobile Experience (`base.html`, `index.html`, `title.html`, `search.html`)
-- **Red + Blue Cinema UI**: `2:3` portrait catalog grid (`2` cols mobile, `3` tablet, `5` laptop, `6` desktop), `16:9` **Hero Spotlight** & **Top Trending**, **Continue Watching** deduplicated by series, and swipeable mobile navigation/category strips.
+- **Red + Blue Cinema UI**: Adaptive portrait (`2:3`) & landscape (`16:9`) masonry catalog grid (`2` cols mobile, `3` tablet, `4` laptop, `5` desktop), `16:9` **Hero Spotlight** & **Top Trending**, **Continue Watching** deduplicated by series, and swipeable mobile navigation/category strips.
 - **Consistent Base URL**: All bots and FileStore deliveries prioritize the admin-configured `/baseurl` (or active website/tunnel URL) for both Watch and Download links.
 
 ### 3. Multi-Bot System (`app/bot/main.py`, `app/utils/button_build.py`)
@@ -41,7 +41,7 @@ High-speed Telegram media streaming, FileStore delivery, Mini App integration, a
 | `/batch <range> [filter] [-new]` | Cached batch link generator (`.txt` export if >3 messages) |
 | `/link` | Generate watch & download links for media |
 | `/genlink` | Reply to any file/media/message for a FileStore deep link |
-| `/addgroups <slug>` + `/done` | Collect and publish Watch/Download episode groups |
+| `/addgroups <name/slug/url>` + `/done` | Search existing website pages by name or slug and publish Watch/Download groups |
 | `/autoubdate` | Manage auto-update channels & Portrait/Landscape posters |
 | `/button` | Build and preview channel posts with colored URL buttons |
 | `/miniapp` | Configure dedicated Website Mini App bot & Force Subscribe |

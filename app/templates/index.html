@@ -109,7 +109,7 @@
 <div class="poster-grid" id="catalog-grid">
   {% if initial_items %}
     {% for p in initial_items[:12] %}
-    {% set _pimg = p.poster_path if (p.poster_path and p.poster_path.startswith('http')) else (('https://image.tmdb.org/t/p/w500' + p.poster_path) if p.poster_path else (p.backdrop_path if (p.backdrop_path and p.backdrop_path.startswith('http')) else (('https://image.tmdb.org/t/p/w780' + p.backdrop_path) if p.backdrop_path else '/static/images/poster.jpg'))) %}
+    {% set _pos = p.poster_path if (p.poster_path and p.poster_path.startswith('http')) else (('https://image.tmdb.org/t/p/w500' + p.poster_path) if p.poster_path else '') %}{% set _bdr = p.backdrop_path if (p.backdrop_path and p.backdrop_path.startswith('http')) else (('https://image.tmdb.org/t/p/w780' + p.backdrop_path) if p.backdrop_path else '') %}{% set _pimg = (_bdr if (_bdr and loop.index0 % 2 == 1) else _pos) or _bdr or '/static/images/poster.jpg' %}
     <a class="poster-card" href="/title/{{ p.slug|urlencode }}">
       <div class="card-media">
         {% if (p.media_type or '')|lower == 'tv' %}<span class="badge-series">SERIES</span>{% endif %}
@@ -158,25 +158,33 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([], true)|tojson }
 
 
   function applySmartImageFit(media, img, srcUrl) {
-    img.onload = () => {
+    const syncAspect = () => {
       try {
-        if (img.naturalWidth && img.naturalHeight && img.naturalWidth > img.naturalHeight * 1.18) {
-          media.classList.add('is-landscape-art');
-          let bg = media.querySelector('.card-blur-bg');
-          if (!bg) {
-            bg = document.createElement('div');
-            bg.className = 'card-blur-bg';
-            media.insertBefore(bg, img);
-          }
-          bg.style.backgroundImage = 'url("' + (img.currentSrc || srcUrl || '') + '")';
+        if (!img.naturalWidth || !img.naturalHeight) return;
+        if (img.naturalWidth > img.naturalHeight * 1.15) {
+          media.classList.remove('is-portrait-card', 'is-landscape-art');
+          media.classList.add('is-landscape-card');
+        } else {
+          media.classList.remove('is-landscape-card', 'is-landscape-art');
+          media.classList.add('is-portrait-card');
         }
       } catch (_) {}
     };
+    img.onload = syncAspect;
+    if (img.complete) syncAspect();
     img.onerror = () => { img.onerror = null; img.src = '/static/images/poster.jpg'; };
   }
 
   function homeImageUrl(p) {
-    return tmdbUrl(p && p.poster_path, 'w500') || tmdbUrl(p && p.backdrop_path, 'w780') || '/static/images/poster.jpg';
+    const pos = tmdbUrl(p && p.poster_path, 'w500');
+    const bdr = tmdbUrl(p && p.backdrop_path, 'w780');
+    if (pos && bdr) {
+      let h = 0;
+      const s = String((p && p.slug) || (p && p.title) || '');
+      for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+      return (Math.abs(h) % 2 === 0) ? pos : bdr;
+    }
+    return pos || bdr || '/static/images/poster.jpg';
   }
   function spotlightImageUrl(p) {
     if (p && p.backdrop_path) return tmdbUrl(p.backdrop_path, 'w1280');
@@ -576,4 +584,4 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([], true)|tojson }
 </script>
 {% endblock %}
 
-<script>document.querySelectorAll('#catalog-grid .card-media img').forEach(im=>{const m=im.parentElement;if(!m)return;const fn=()=>{try{if(im.naturalWidth&&im.naturalHeight&&im.naturalWidth>im.naturalHeight*1.18){m.classList.add('is-landscape-art');let b=m.querySelector('.card-blur-bg');if(!b){b=document.createElement('div');b.className='card-blur-bg';m.insertBefore(b,im);}b.style.backgroundImage='url("'+(im.currentSrc||im.src)+'")';}}catch(_){}};if(im.complete)fn();else im.addEventListener('load',fn,{once:true});});</script>
+<script>document.querySelectorAll('#catalog-grid .card-media img').forEach(im=>{const m=im.parentElement;if(!m)return;const fn=()=>{try{if(!im.naturalWidth||!im.naturalHeight)return;if(im.naturalWidth>im.naturalHeight*1.15){m.classList.remove('is-portrait-card','is-landscape-art');m.classList.add('is-landscape-card');}else{m.classList.remove('is-landscape-card','is-landscape-art');m.classList.add('is-portrait-card');}}catch(_){}};if(im.complete)fn();else im.addEventListener('load',fn,{once:true});});</script>

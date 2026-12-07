@@ -2195,6 +2195,7 @@ async def setup_bot_commands(bot):
             BotCommand("filestore", "Set FileStore bot for deep-link downloads (admin)"),
             BotCommand("miniapp", "Configure Website Mini App bot & force subscribe (admin)"),
             BotCommand("button", "Post messages with colored URL buttons to channel (admin)"),
+            BotCommand("ubdate", "Manually post an existing page to /autoubdate channels (admin)"),
             BotCommand("fspanel", "FileStore panel: admins, fsub, auto-delete (admin)"),
             BotCommand("genlink", "Reply to file/message for deep link (admin)"),
             BotCommand("stats", "FileStore & bot statistics (admin)"),
@@ -4841,6 +4842,56 @@ def register_handlers(bot):
             parse_mode=ParseMode.HTML,
         )
 
+    
+    @bot.on_message(filters.command(["ubdate", "update"]) & filters.private)
+    async def ubdate_manual_cmd(client, message: Message):
+        """Manually post an existing catalog page (with all existing groups & auto-detected audio) to /autoubdate channels."""
+        user = message.from_user
+        if not user or not _is_admin_user(user.id):
+            return await message.reply("⛔ Admin only command.")
+
+        raw = (message.text or "").strip()
+        parts = raw.split(maxsplit=1)
+        ref = parts[1].strip() if len(parts) > 1 else ""
+        if not ref and message.reply_to_message:
+            ref = (getattr(message.reply_to_message, "text", None) or getattr(message.reply_to_message, "caption", None) or "").strip()
+        if not ref:
+            return await message.reply(
+                "📢 <b>Manual Channel Update</b>\n\n"
+                "Usage: <code>/ubdate https://yoursite.com/title/slug</code> or <code>/ubdate slug</code>\n"
+                "<i>You can also reply to a message containing the page link with</i> <code>/ubdate</code>.",
+                parse_mode=ParseMode.HTML,
+            )
+
+        slug = _extract_page_slug_from_ref(ref)
+        page_doc = await db.catalog_pages.find_one({"slug": slug}, {"_id": 0}) if slug else None
+        if not page_doc:
+            return await message.reply(f"❌ Page not found for <code>{html.escape(slug or ref)}</code>.", parse_mode=ParseMode.HTML)
+
+        from app.utils.autoupdate import get_autoupdate_config, broadcast_autoupdate
+        cfg = await get_autoupdate_config()
+        if not cfg.get("channels"):
+            return await message.reply(
+                "⚠️ <b>No channels configured in /autoubdate!</b>\nAdd a channel in /autoubdate first.",
+                reply_markup=_kb([[build_button("📢 Open /autoubdate", callback_data="autoub:refresh", style="primary")]]),
+                parse_mode=ParseMode.HTML,
+            )
+
+        status = await message.reply(f"📤 Posting <b>{html.escape(str(page_doc.get('title') or slug))}</b> to configured channels…", parse_mode=ParseMode.HTML)
+        sent = await broadcast_autoupdate(page_doc, client=client, force=True)
+        if sent > 0:
+            return await status.edit_text(
+                f"✅ <b>Manual update posted!</b>\n\n"
+                f"• <b>Page:</b> {html.escape(str(page_doc.get('title') or slug))}\n"
+                f"• <b>Channels Sent:</b> <code>{sent}/{len(cfg['channels'])}</code>",
+                parse_mode=ParseMode.HTML,
+            )
+        return await status.edit_text(
+            "❌ <b>Could not post to any configured channel.</b>\nCheck bot admin/post permissions in /autoubdate.",
+            parse_mode=ParseMode.HTML,
+        )
+
+
     @bot.on_message(filters.command(["autoubdate", "autoupdate"]) & filters.private)
     async def autoubdate_handler(client, message: Message):
         user = message.from_user
@@ -5375,74 +5426,87 @@ def register_handlers(bot):
         source_text = ""
         if reply:
             source_text = (getattr(reply, "text", None) or getattr(reply, "caption", None) or "")
-            # Prefer href from entities if the link is hyperlinked
             for ent in (getattr(reply, "entities", None) or getattr(reply, "caption_entities", None) or []):
                 url = getattr(ent, "url", None)
                 if url and "/title/" in url:
                     source_text = f"{source_text} {url}"
-        # Keep full argument text — do not truncate long slugs/URLs
         parts = (message.text or "").split(maxsplit=1)
-        if len(parts) > 1:
-            source_text = (source_text + " " + parts[1]).strip()
+        arg_text = parts[1].strip() if len(parts) > 1 else ""
+        if arg_text:
+            source_text = (source_text + " " + arg_text).strip()
 
         page_slug = None
-        # Support arbitrarily long slugs (letters, digits, hyphen, underscore)
         match = re.search(r"/title/([A-Za-z0-9][A-Za-z0-9_-]{0,500})", source_text or "", re.I)
         if match:
             page_slug = match.group(1).lower().rstrip("/")
-        elif parts and len(parts) > 1:
-            # Bare slug or full URL without needing /title/ only once
-            bare = parts[1].strip()
-            # If it's a full URL, extract last path segment
-            url_m = re.search(r"https?://[^\s]+/title/([A-Za-z0-9][A-Za-z0-9_-]{0,500})", bare, re.I)
+        elif arg_text:
+            url_m = re.search(r"https?://[^\s]+/title/([A-Za-z0-9][A-Za-z0-9_-]{0,500})", arg_text, re.I)
             if url_m:
                 page_slug = url_m.group(1).lower().rstrip("/")
             else:
-                bare = bare.strip("/").split("?")[0].split("#")[0]
-                # Allow very long slug names
+                bare = arg_text.strip("/").split("?")[0].split("#")[0]
                 if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,500}", bare):
                     page_slug = bare.lower()
 
-        if not page_slug:
+        if not source_text and not arg_text:
             suggestions = await catalog_page_suggestions("", limit=8)
-            tip = "\n".join(suggestions) if suggestions else "_No pages in database yet. Create one with /search or the website panel._"
+            tip = "\n".join(suggestions) if suggestions else "_No pages in database yet. Create one with /search._"
             return await message.reply(
                 "📌 **Usage**\n"
+                "• `/addgroups naruto` — search existing website pages by name\n"
                 "• Reply to a `/title/...` page link with `/addgroups`\n"
-                "• Or: `/addgroups https://yoursite.vercel.app/title/very-long-slug-name-here`\n"
-                "• Or: `/addgroups very-long-slug-name-here`\n\n"
-                "Long slug names are fully supported.\n\n"
+                "• Or: `/addgroups https://yoursite.com/title/slug`\n\n"
                 f"**Recent pages:**\n{tip}"
             )
 
-        page = await find_catalog_page(page_slug)
+        page = await find_catalog_page(page_slug) if page_slug else None
         if not page:
-            suggestions = await catalog_page_suggestions(page_slug, limit=8)
-            tip = "\n".join(suggestions) if suggestions else (
-                "_No matching pages. Check `DATABASE_NAME` matches the Vercel MongoDB "
-                "(often `tg_media_bot` or `animovieszoneflix`), and that the page was published._"
-            )
-            return await message.reply(
-                f"❌ Catalog page `{page_slug}` not found in the bot database.\n\n"
-                f"**Closest matches:**\n{tip}\n\n"
-                "If the website shows this page but the bot cannot, the bot and Vercel "
-                "may be using different MongoDB database names."
-            )
+            q_raw = (arg_text or page_slug or "").strip()
+            safe_q = re.escape(q_raw[:80])
+            matches = []
+            if safe_q:
+                matches = await db.catalog_pages.find(
+                    {"$or": [
+                        {"title": {"$regex": safe_q, "$options": "i"}},
+                        {"slug": {"$regex": safe_q, "$options": "i"}},
+                    ]},
+                    {"_id": 0, "slug": 1, "title": 1, "media_type": 1},
+                ).sort([("updated_at", -1), ("created_at", -1)]).to_list(10)
+
+            if not matches:
+                return await message.reply(
+                    f"❌ Not available on website for <code>{html.escape(q_raw)}</code>.",
+                    parse_mode=ParseMode.HTML,
+                )
+
+            if len(matches) == 1:
+                page = matches[0]
+            else:
+                pick_rows = []
+                for m in matches:
+                    mslug = m.get("slug") or ""
+                    mtitle = str(m.get("title") or mslug)
+                    kind = "TV" if str(m.get("media_type") or "").lower() == "tv" else "Movie"
+                    tok = secrets.token_hex(4)
+                    _addgroups_slug_tokens[tok] = mslug
+                    pick_rows.append([build_button(f"📁 {mtitle[:38]} · {kind}", callback_data=f"addg:pick:{tok}", style="primary")])
+                return await message.reply(
+                    f"🔎 <b>Found {len(matches)} pages matching</b> <code>{html.escape(q_raw)}</code>:\nSelect one to add groups:",
+                    reply_markup=_kb(pick_rows),
+                    parse_mode=ParseMode.HTML,
+                )
 
         page_slug = page.get("slug") or page_slug
-        # Telegram callback_data max 64 bytes — never put long slugs in it.
-        # Use a short token mapped to the full slug.
         token = secrets.token_hex(4)
         _addgroups_slug_tokens[token] = page_slug
-        # Prevent unbounded growth
         if len(_addgroups_slug_tokens) > 500:
             for k in list(_addgroups_slug_tokens.keys())[:200]:
                 _addgroups_slug_tokens.pop(k, None)
 
         kb = _kb([
             [
-                build_button("📥 Download", callback_data=f"addg:dl:{token}"),
-                build_button("▶️ Watch", callback_data=f"addg:wt:{token}"),
+                build_button("📥 Download", callback_data=f"addg:dl:{token}", style="success"),
+                build_button("▶️ Watch", callback_data=f"addg:wt:{token}", style="primary"),
             ]
         ])
         title = page.get("title") or page_slug
@@ -5454,14 +5518,37 @@ def register_handlers(bot):
             parse_mode=ParseMode.HTML,
         )
 
-    @bot.on_callback_query(filters.regex(r"^addg:(dl|wt):"))
+    @bot.on_callback_query(filters.regex(r"^addg:(dl|wt|pick):"))
     async def addgroups_box_callback(client, callback: CallbackQuery):
         user = callback.from_user
         if not user or not _is_admin_user(user.id):
             return await callback.answer("Admins only", show_alert=True)
+
         parts = (callback.data or "").split(":")
         if len(parts) < 3:
             return await callback.answer("Invalid data", show_alert=True)
+        if parts[1] == "pick":
+            tok = parts[2]
+            pslug = _addgroups_slug_tokens.get(tok) or tok
+            pg = await find_catalog_page(pslug)
+            if not pg:
+                return await callback.answer("Page not found in bot DB", show_alert=True)
+            pslug = pg.get("slug") or pslug
+            ptitle = pg.get("title") or pslug
+            kb = _kb([
+                [
+                    build_button("📥 Download", callback_data=f"addg:dl:{tok}", style="success"),
+                    build_button("▶️ Watch", callback_data=f"addg:wt:{tok}", style="primary"),
+                ]
+            ])
+            await callback.message.edit_text(
+                f"📁 <b>Add Groups</b> for <b>{html.escape(str(ptitle))}</b>\n"
+                f"<code>/title/{html.escape(pslug)}</code>\n\n"
+                f"Choose which section to configure:",
+                reply_markup=kb,
+                parse_mode=ParseMode.HTML,
+            )
+            return await callback.answer()
         box = "download" if parts[1] == "dl" else "watch"
         token_or_slug = parts[2]
         # Resolve short token → full slug (supports unlimited-length slugs)

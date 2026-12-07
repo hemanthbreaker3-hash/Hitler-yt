@@ -496,10 +496,10 @@ def format_autoupdate_post(page_doc: dict, base_url: str, detected_audio_label: 
     )
 
 
-async def broadcast_autoupdate(page_doc: dict | None, client=None, new_groups: list[dict] | None = None) -> int:
+async def broadcast_autoupdate(page_doc: dict | None, client=None, new_groups: list[dict] | None = None, force: bool = False) -> int:
     """Post the formatted update to all configured channels when Auto-Update is enabled."""
     try:
-        return await _broadcast_autoupdate_inner(page_doc, client=client, new_groups=new_groups)
+        return await _broadcast_autoupdate_inner(page_doc, client=client, new_groups=new_groups, force=force)
     except Exception as top_exc:
         logger.warning("broadcast_autoupdate error: %s", top_exc)
         return 0
@@ -556,14 +556,14 @@ async def _build_autoupdate_get_files_url(page_doc: dict, target_groups: list[di
     )
     return f"https://t.me/{fs_user}?start=grp_{tok}"
 
-async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None, new_groups: list[dict] | None = None) -> int:
+async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None, new_groups: list[dict] | None = None, force: bool = False) -> int:
     import base64
     from app.utils.button_build import send_colored_message
 
-    if not isinstance(page_doc, dict) or not page_doc.get("published"):
+    if not isinstance(page_doc, dict) or (not force and not page_doc.get("published")):
         return 0
     cfg = await get_autoupdate_config()
-    if not cfg.get("enabled") or not cfg.get("channels"):
+    if not cfg.get("channels") or (not force and not cfg.get("enabled")):
         return 0
 
     if client is None:
