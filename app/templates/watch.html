@@ -138,6 +138,25 @@
   .p4u-pop button:hover,.p4u-pop a:hover{background:rgba(255,42,75,.2)}
   .p4u-pop button.active-opt{background:rgba(255,42,75,.22);color:#fda4af}
 
+  /* Synchronized Seeking Line */
+  .p4u-seek-row{
+    display:flex;align-items:center;gap:10px;margin-top:10px;padding:8px 14px;
+    background:var(--bg-card);backdrop-filter:blur(16px);
+    border:1px solid var(--line-strong);border-radius:14px;
+  }
+  .p4u-seek-time{font-size:11.5px;font-weight:700;color:#cbd5e1;font-variant-numeric:tabular-nums;min-width:42px;text-align:center}
+  .p4u-seek-range{
+    flex:1;min-width:0;-webkit-appearance:none;appearance:none;height:6px;border-radius:999px;
+    background:rgba(255,255,255,.16);outline:none;cursor:pointer;accent-color:var(--accent,#ff9000);
+  }
+  .p4u-seek-range::-webkit-slider-thumb{
+    -webkit-appearance:none;appearance:none;width:14px;height:14px;border-radius:50%;
+    background:var(--accent,#ff9000);border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.5);cursor:pointer;
+  }
+  .p4u-seek-range::-moz-range-thumb{
+    width:14px;height:14px;border-radius:50%;
+    background:var(--accent,#ff9000);border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.5);cursor:pointer;
+  }
   /* Below-Player Glass Control Bar */
   .p4u-below-bar{
     display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
@@ -198,25 +217,38 @@
   .side-ep-btn .ep-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .side-ep-count{font-size:11px;color:var(--muted)}
 
+  @media(max-width:1024px){
+    .watch-grid{grid-template-columns:1fr;margin-top:10px;gap:14px}
+  }
   @media(max-width:768px){
-    .watch-grid{margin-top:8px;gap:12px}
+    .watch-grid{margin-top:6px;gap:12px}
     .p4u-stage:not(:fullscreen):not(:-webkit-full-screen):not(.is-pseudo-fs){
-      width:calc(100% + 28px)!important;max-width:none!important;margin-left:-14px!important;margin-right:-14px!important;
+      width:calc(100% + 32px)!important;max-width:none!important;margin-left:-16px!important;margin-right:-16px!important;
       border-radius:0!important;border-left:0!important;border-right:0!important;
-    }
-    @media(max-width:600px){
-      .p4u-stage:not(:fullscreen):not(:-webkit-full-screen):not(.is-pseudo-fs){
-        width:calc(100% + 20px)!important;margin-left:-10px!important;margin-right:-10px!important;
-      }
-      .p4u-top{padding:8px 10px 12px!important}
-      .p4u-circle-btn,.p4u-back-btn{width:32px!important;height:32px!important}
-      .p4u-below-bar{gap:6px;padding:8px}
-      .p4u-below-bar .p4u-ep-pill,.p4u-below-bar .p4u-up-btn{padding:7px 10px;font-size:11px}
     }
     .p4u-stage:not(:fullscreen):not(:-webkit-full-screen):not(.is-pseudo-fs) .p4u-pop.open{
       position:fixed!important;left:12px!important;right:12px!important;bottom:14px!important;top:auto!important;
       width:auto!important;max-width:none!important;max-height:68dvh!important;z-index:10020!important;
     }
+  }
+  @media(max-width:640px){
+    .p4u-stage:not(:fullscreen):not(:-webkit-full-screen):not(.is-pseudo-fs){
+      width:calc(100% + 24px)!important;margin-left:-12px!important;margin-right:-12px!important;
+    }
+    .p4u-top{padding:8px 10px 12px!important;gap:8px!important}
+    .p4u-top-actions{flex-wrap:nowrap!important;overflow-x:auto;scrollbar-width:none;max-width:62%}
+    .p4u-top-actions::-webkit-scrollbar{display:none}
+    .p4u-circle-btn,.p4u-back-btn{width:34px!important;height:34px!important;flex:0 0 auto}
+    .p4u-seek-row{padding:8px 10px;gap:8px}
+    .p4u-seek-range::-webkit-slider-thumb{width:18px;height:18px}
+    .p4u-below-bar{gap:6px;padding:8px}
+    .p4u-ctrl-group{width:100%;justify-content:center}
+    .p4u-below-bar .p4u-ep-pill{flex:1 1 auto;justify-content:center;padding:8px 10px;font-size:11.5px}
+    .p4u-below-bar .p4u-up-btn,.p4u-below-bar .p4u-speed-sel{padding:7px 10px;font-size:11.5px;height:36px}
+    .watch-tools{grid-template-columns:1fr!important}
+  }
+  @media(max-width:360px){
+    .ext-grid{grid-template-columns:1fr!important}
   }
   @media(max-height:520px) and (orientation:landscape){
     .p4u-stage:not(:fullscreen):not(:-webkit-full-screen):not(.is-pseudo-fs){
@@ -336,6 +368,12 @@
         <div class="pop-title">Subtitles / Captions</div>
         <div id="subPopList"></div>
       </div>
+    </div>
+
+    <div class="p4u-seek-row" id="p4uSeekRow">
+      <span class="p4u-seek-time" id="p4uCurTime">0:00</span>
+      <input type="range" class="p4u-seek-range" id="p4uSeekRange" min="0" max="1000" value="0" step="1" aria-label="Seek video">
+      <span class="p4u-seek-time" id="p4uDurTime">0:00</span>
     </div>
 
     <div class="p4u-below-bar">
@@ -833,11 +871,16 @@ function renderSwitchMenu() {
 function toggleSwitchPop(e) {
   e.stopPropagation();
   lpPop?.classList.remove('open');
+  document.getElementById('audioPop')?.classList.remove('open');
+  document.getElementById('subPop')?.classList.remove('open');
   if (wrapper.classList.contains('controls-hidden') && typeof window.togglePlayerControls === 'function') {
     window.togglePlayerControls(true);
   }
   renderSwitchMenu();
   swPop?.classList.toggle('open');
+  if (swPop?.classList.contains('open')) {
+    try { const r = wrapper.getBoundingClientRect(); if (r.bottom < 160 || r.top < -80) wrapper.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {}
+  }
 }
 swPop?.addEventListener('click', (e) => e.stopPropagation());
 lpPop?.addEventListener('click', (e) => e.stopPropagation());
@@ -1378,6 +1421,9 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
   const brand = 'HITLER YT';
   const SCROLL_STYLE_ID = 'amz-track-scroll-style';
   const SCROLL_CSS = `
+    [part*="progress"],[part*="seek"],[class*="progress-bar"],[class*="seek-bar"],[class*="timeline"]{
+      opacity:1 !important;visibility:visible !important;min-height:6px !important;
+    }
     [role="menu"]:not([class*="bar"]),
     [role="listbox"]:not([class*="bar"]),
     [part*="menu"]:not([part*="bar"]),
@@ -1780,15 +1826,27 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
 
   function toggleAudioPop(e) {
     e?.stopPropagation();
+    if (wrapper.classList.contains('controls-hidden') && typeof window.togglePlayerControls === 'function') {
+      window.togglePlayerControls(true);
+    }
     closeOtherPops('audioPop');
     renderAudioMenu();
     audioPop?.classList.toggle('open');
+    if (audioPop?.classList.contains('open')) {
+      try { const r = wrapper.getBoundingClientRect(); if (r.bottom < 160 || r.top < -80) wrapper.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {}
+    }
   }
   function toggleSubPop(e) {
     e?.stopPropagation();
+    if (wrapper.classList.contains('controls-hidden') && typeof window.togglePlayerControls === 'function') {
+      window.togglePlayerControls(true);
+    }
     closeOtherPops('subPop');
     renderSubMenu();
     subPop?.classList.toggle('open');
+    if (subPop?.classList.contains('open')) {
+      try { const r = wrapper.getBoundingClientRect(); if (r.bottom < 160 || r.top < -80) wrapper.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {}
+    }
   }
 
   audioBtn?.addEventListener('click', toggleAudioPop);
@@ -1797,10 +1855,11 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
   topSubBtn?.addEventListener('click', toggleSubPop);
 
   document.addEventListener('click', (e) => {
-    if (audioPop && !audioPop.contains(e.target) && e.target !== audioBtn && !topAudioBtn?.contains(e.target)) {
+    const t = e.target;
+    if (audioPop && !audioPop.contains(t) && !t?.closest?.('#pcAudioBtn, #pcTopAudioBtn')) {
       audioPop.classList.remove('open');
     }
-    if (subPop && !subPop.contains(e.target) && e.target !== subBtn && !topSubBtn?.contains(e.target)) {
+    if (subPop && !subPop.contains(t) && !t?.closest?.('#pcSubBtn, #pcTopSubBtn')) {
       subPop.classList.remove('open');
     }
   });
@@ -2026,12 +2085,69 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
       slug: TITLE_SLUG,
       title: {{ (title_page.title if title_page else file.filename)|tojson }},
       group: {{ _cur_group_name|tojson }},
-      img: {{ (_bg if _bg else '/static/images/poster.jpg')|tojson }},
+      {% set _cw_poster = '/static/images/poster.jpg' %}
+{% if title_page is defined and title_page and title_page.poster_path %}
+  {% set _cw_poster = title_page.poster_path if title_page.poster_path.startswith('http') else ('https://image.tmdb.org/t/p/w500' + title_page.poster_path) %}
+{% elif _bg %}
+  {% set _cw_poster = _bg %}
+{% endif %}
+      img: {{ _cw_poster|tojson }},
       href: location.pathname + location.search,
       ts: Date.now()
     });
     localStorage.setItem(key, JSON.stringify(list.slice(0, 8)));
   } catch (_) {}
+})();
+(function setupCustomSeekBar(){
+  const range = document.getElementById('p4uSeekRange');
+  const curEl = document.getElementById('p4uCurTime');
+  const durEl = document.getElementById('p4uDurTime');
+  if (!range || !mp) return;
+  let dragging = false;
+  const fmt = (sec) => {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    return h > 0 ? (h + ':' + String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0')) : (m + ':' + String(r).padStart(2, '0'));
+  };
+  const sync = () => {
+    if (dragging) return;
+    const m = getMediaEl();
+    const cur = Number((mp && mp.currentTime) || (m && m.currentTime) || 0);
+    const dur = Number((mp && mp.duration) || (m && m.duration) || 0);
+    if (curEl) curEl.textContent = fmt(cur);
+    if (durEl) durEl.textContent = dur > 0 && isFinite(dur) ? fmt(dur) : '0:00';
+    if (dur > 0 && isFinite(dur)) {
+      const pct = Math.min(1000, Math.max(0, Math.round((cur / dur) * 1000)));
+      range.value = String(pct);
+      range.style.background = 'linear-gradient(90deg, var(--accent, #ff9000) ' + (pct / 10) + '%, rgba(255,255,255,.18) ' + (pct / 10) + '%)';
+    }
+  };
+  range.addEventListener('input', () => {
+    dragging = true;
+    const m = getMediaEl();
+    const dur = Number((mp && mp.duration) || (m && m.duration) || 0);
+    if (dur > 0 && isFinite(dur)) {
+      const pct = Number(range.value) / 1000;
+      if (curEl) curEl.textContent = fmt(pct * dur);
+      range.style.background = 'linear-gradient(90deg, var(--accent, #ff9000) ' + (pct * 100) + '%, rgba(255,255,255,.18) ' + (pct * 100) + '%)';
+    }
+  });
+  range.addEventListener('change', () => {
+    const m = getMediaEl();
+    const dur = Number((mp && mp.duration) || (m && m.duration) || 0);
+    if (dur > 0 && isFinite(dur)) {
+      const target = (Number(range.value) / 1000) * dur;
+      try { mp.currentTime = target; } catch (_) {}
+      try { if (m && m !== mp) m.currentTime = target; } catch (_) {}
+    }
+    dragging = false;
+  });
+  ['timeupdate', 'loadedmetadata', 'durationchange', 'seeked', 'playing'].forEach((ev) => {
+    mp.addEventListener(ev, sync);
+  });
+  setInterval(sync, 500);
 })();
 window.__bootMoviPlayer();
 </script>

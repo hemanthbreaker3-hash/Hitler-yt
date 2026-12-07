@@ -1,100 +1,120 @@
 {% extends "base.html" %}
 {% block title %}{% if query %}Search: {{ query }}{% else %}Search{% endif %} · HITLER YT{% endblock %}
-{% block nav_search %}active{% endblock %}
 {% block head %}
 <style>
-  .filters select.chip{
-    appearance:none;-webkit-appearance:none;padding-right:32px;
+  .search-hero{margin:4px 0 14px}
+  .search-hero h1{margin:0 0 4px;font-size:clamp(1.25rem,3vw,1.7rem);font-weight:800;letter-spacing:-.02em}
+  .search-hero p{margin:0;font-size:13px;color:var(--muted)}
+  .search-page-bar{
+    display:flex;align-items:center;gap:10px;padding:6px 6px 6px 14px;
+    border-radius:14px;background:rgba(16,20,30,.85);border:1px solid var(--line-strong);
+    margin:12px 0 10px;max-width:640px;
+  }
+  .search-page-bar:focus-within{border-color:var(--accent)}
+  .search-page-bar input{
+    flex:1;min-width:0;background:transparent;border:0;outline:0;color:var(--text);
+    font:500 14px var(--font);padding:6px 0;
+  }
+  .search-page-bar button{
+    border:0;border-radius:10px;background:var(--accent);color:#111;font:800 13px var(--font);
+    padding:9px 16px;cursor:pointer;flex:0 0 auto;
+  }
+  .search-filters{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 18px}
+  .search-filters select{
+    appearance:none;-webkit-appearance:none;background:rgba(16,20,30,.85);
+    border:1px solid var(--line-strong);color:var(--text);border-radius:10px;
+    padding:8px 30px 8px 12px;font:600 12.5px var(--font);cursor:pointer;outline:0;
     background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
-    background-position:calc(100% - 16px) calc(50% - 2px),calc(100% - 11px) calc(50% - 2px);
+    background-position:calc(100% - 14px) calc(50% - 2px),calc(100% - 9px) calc(50% - 2px);
     background-size:5px 5px,5px 5px;background-repeat:no-repeat;
   }
+  .search-filters select:hover{border-color:var(--accent)}
+  .search-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:6px 0 14px}
+  .search-head h2{margin:0;font-size:17px;font-weight:800}
+  @media(max-width:640px){
+    .search-page-bar{max-width:none}
+    .search-filters select{flex:1 1 calc(50% - 4px);min-width:130px}
+  }
+  .search-count{font-size:12px;font-weight:700;color:var(--muted);padding:4px 10px;border-radius:999px;background:rgba(255,255,255,.06);border:1px solid var(--line)}
 </style>
 {% endblock %}
 {% block content %}
-<div class="page-hero">
+<div class="search-hero">
   <h1>{% if query %}Results for "{{ query }}"{% else %}Browse the catalog{% endif %}</h1>
   <p>Find anime, movies and series by title, year, genre or category.</p>
 </div>
 
-<form class="search-bar" action="/search" method="get" role="search">
-  <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-  <input name="q" value="{{ query }}" placeholder="Search here…" autocomplete="off" maxlength="100" aria-label="Search">
+<form class="search-page-bar" action="/search" method="get" role="search">
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--muted);flex:0 0 auto"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+  <input name="q" value="{{ query }}" placeholder="Search anime, movies, series…" autocomplete="off" maxlength="100" aria-label="Search">
   <button type="submit">Search</button>
 </form>
 
-<form action="/search" method="get" class="filters" style="margin:8px 0">
+<form action="/search" method="get" class="search-filters">
   {% if query %}<input type="hidden" name="q" value="{{ query }}">{% endif %}
-  <div class="cat-nav">
-    <select name="type" class="chip" onchange="this.form.submit()" aria-label="Type">
-      <option value="">All types</option>
-      <option value="movie" {% if type_filter == 'movie' %}selected{% endif %}>Movies</option>
-      <option value="tv" {% if type_filter == 'tv' %}selected{% endif %}>Web series</option>
-    </select>
-    <select name="year" class="chip" onchange="this.form.submit()" aria-label="Year">
-      <option value="">All years</option>
-      {% for y in range(2026, 1990, -1) %}
-      <option value="{{ y }}" {% if year_filter == y|string %}selected{% endif %}>{{ y }}</option>
-      {% endfor %}
-    </select>
-    {% if genres %}
-    <select name="genre" class="chip" onchange="this.form.submit()" aria-label="Genre">
-      <option value="">All genres</option>
-      {% for g in genres %}
-      <option value="{{ g }}" {% if genre_filter == g %}selected{% endif %}>{{ g }}</option>
-      {% endfor %}
-    </select>
-    {% endif %}
-    {% if categories %}
-    <select name="category" class="chip" onchange="this.form.submit()" aria-label="Category">
-      <option value="">All categories</option>
-      {% for c in categories %}
-      <option value="{{ c.slug }}" {% if category_filter == c.slug %}selected{% endif %}>{{ c.name }}</option>
-      {% endfor %}
-    </select>
-    {% endif %}
-  </div>
+  <select name="type" onchange="this.form.submit()" aria-label="Type">
+    <option value="">All types</option>
+    <option value="movie" {% if type_filter == 'movie' %}selected{% endif %}>Movies</option>
+    <option value="tv" {% if type_filter == 'tv' %}selected{% endif %}>Web series</option>
+  </select>
+  <select name="year" onchange="this.form.submit()" aria-label="Year">
+    <option value="">All years</option>
+    {% for y in range(2026, 1990, -1) %}
+    <option value="{{ y }}" {% if year_filter == y|string %}selected{% endif %}>{{ y }}</option>
+    {% endfor %}
+  </select>
+  {% if genres %}
+  <select name="genre" onchange="this.form.submit()" aria-label="Genre">
+    <option value="">All genres</option>
+    {% for g in genres %}
+    <option value="{{ g }}" {% if genre_filter == g %}selected{% endif %}>{{ g }}</option>
+    {% endfor %}
+  </select>
+  {% endif %}
+  {% if categories %}
+  <select name="category" onchange="this.form.submit()" aria-label="Category">
+    <option value="">All categories</option>
+    {% for c in categories %}
+    <option value="{{ c.slug }}" {% if category_filter == c.slug %}selected{% endif %}>{{ c.name }}</option>
+    {% endfor %}
+  </select>
+  {% endif %}
 </form>
 
-<div class="section-head">
+<div class="search-head">
   <h2>All titles</h2>
-  <span class="chip">{{ results|length if results is defined else 0 }} titles</span>
+  <span class="search-count">{{ results|length if results is defined else 0 }} titles</span>
 </div>
 
-<div class="poster-grid" id="search-grid">
+<div class="row-track" id="search-grid">
   {% if results %}
     {% for p in results %}
-    {% set _img = '' %}
+    {% set _img = '/static/images/poster.jpg' %}
     {% if p.poster_path %}
-      {% set _img = p.poster_path if p.poster_path.startswith('http') else 'https://image.tmdb.org/t/p/w1280' + p.poster_path %}
-    {% elif p.poster_path %}
-      {% set _img = p.poster_path if p.poster_path.startswith('http') else 'https://image.tmdb.org/t/p/w780' + p.poster_path %}
-    {% else %}
-      {% set _img = '/static/images/poster.jpg' %}
+      {% set _img = p.poster_path if p.poster_path.startswith('http') else 'https://image.tmdb.org/t/p/w500' + p.poster_path %}
+    {% elif p.backdrop_path %}
+      {% set _img = p.backdrop_path if p.backdrop_path.startswith('http') else 'https://image.tmdb.org/t/p/w780' + p.backdrop_path %}
     {% endif %}
-    <a class="poster-card" href="/title/{{ p.slug }}" style="--stagger:{{ loop.index0 if loop.index0 < 8 else 0 }}">
-      <div class="card-media">
-        <img src="{{ _img }}"
-             {% if not p.poster_path and (p.tmdb_id or p.title) %}
-             data-needs-backdrop="1"
-             data-tmdb-id="{{ p.tmdb_id or '' }}"
-             data-title="{{ p.title|e }}"
-             data-slug="{{ p.slug|e }}"
-             data-media-type="{{ p.media_type or 'movie' }}"
-             {% endif %}
-             alt="{{ p.title }} backdrop" loading="lazy" decoding="async">
-        <div class="play-hint"><span>▶</span></div>
-        {% if (p.media_type or '')|lower == 'tv' %}<span class="badge-series">SERIES</span>{% endif %}
-        <div class="card-top-badges">
-          {% if p.rating is not none and p.rating > 0 %}<span class="badge-rating">★ {{ '%.1f'|format(p.rating|float) }}</span>{% endif %}
-        </div>
+    {% set _is_tv = (p.media_type or '')|lower == 'tv' %}
+    {% set _yr = (p.release_date or '')[:4] %}
+    {% set _langs = p.languages or [] %}
+    <a class="card" href="/title/{{ p.slug }}">
+      <div class="poster">
+        <div class="poster-blur-bg" style="background-image:url('{{ _img }}')"></div>
+        <img src="{{ _img }}" alt="{{ p.title|e }} poster" loading="lazy" decoding="async" onload="window.applyAutoFitPoster&&window.applyAutoFitPoster(this)">
+        <span class="badge-season">{{ 'SERIES' if _is_tv else 'MOVIE' }}</span>
+        {% if p.rating is not none and p.rating > 0 %}
+        <span class="badge-age">★ {{ '%.1f'|format(p.rating|float) }}</span>
+        {% endif %}
+        {% if _langs %}
+        <span class="badge-langs">{{ _langs[:2]|join(' · ')|upper }}</span>
+        {% endif %}
+        <div class="card-play">▶</div>
       </div>
-      <div class="info">
-        <div class="title">{{ p.title }}</div>
-        <div class="card-meta-row">
-          <div class="meta">{% if p.release_date %}{{ p.release_date[:4] }} · {% endif %}{{ 'SERIES' if (p.media_type or '')|lower == 'tv' else 'MOVIE' }}</div>
-          {% if p.genres %}<span class="badge-genre">{{ p.genres[0]|upper }}</span>{% endif %}
-        </div>
+      <div class="title">{{ p.title }}</div>
+      <div class="meta">
+        <span>{{ _yr or ('Series' if _is_tv else 'Movie') }}</span>
+        {% if p.genres %}<span>• {{ p.genres[0] }}</span>{% endif %}
       </div>
     </a>
     {% endfor %}
@@ -104,25 +124,4 @@
     </p>
   {% endif %}
 </div>
-<script>
-(async () => {
-  const imgs = Array.from(document.querySelectorAll('#search-grid img[data-needs-backdrop="1"]'));
-  for (let i = 0; i < imgs.length; i += 6) {
-    await Promise.all(imgs.slice(i, i + 6).map(async (img) => {
-      const qs = new URLSearchParams({ type: (img.dataset.mediaType || 'movie').toLowerCase() === 'tv' ? 'tv' : 'movie' });
-      if (img.dataset.tmdbId) qs.set('id', img.dataset.tmdbId);
-      if (img.dataset.title) qs.set('title', img.dataset.title);
-      if (img.dataset.slug) qs.set('slug', img.dataset.slug);
-      try {
-        const r = await fetch('/api/tmdb-backdrop?' + qs.toString(), { cache: 'force-cache' });
-        if (!r.ok) return;
-        const d = await r.json();
-        if (d && d.backdrop_path) {
-          img.src = d.backdrop_path.startsWith('http') ? d.backdrop_path : ('https://image.tmdb.org/t/p/w1280' + d.backdrop_path);
-        }
-      } catch (_) {}
-    }));
-  }
-})();
-</script>
 {% endblock %}

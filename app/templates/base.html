@@ -1118,7 +1118,11 @@ body.is-watch-view .side-browse { display: none; }
 @media(max-width:960px){.poster-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:640px){.poster-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 10px}}
 @media(max-width:380px){.poster-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.btn,.btn-accent,.btn-yellow{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:10px 18px;border-radius:12px;font-weight:700;font-size:13.5px;background:var(--accent);color:#111;border:0;cursor:pointer;transition:transform .15s,background .15s}
+    .backdrop-hero{position:relative;border-radius:20px;overflow:hidden;border:1px solid var(--line-strong);background:var(--bg-card);margin-bottom:20px;box-shadow:0 20px 50px rgba(0,0,0,.5)}
+    .backdrop-img{position:absolute;inset:0;background-size:cover;background-position:center;filter:blur(2px) brightness(.45);transform:scale(1.04)}
+    .backdrop-scrim{position:absolute;inset:0;background:linear-gradient(180deg,rgba(9,11,18,.35) 0%,rgba(9,11,18,.88) 70%,#090b12 100%)}
+    .backdrop-content{position:relative;z-index:2;padding:clamp(20px,4vw,38px)}
+    .btn,.btn-accent,.btn-yellow{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:10px 18px;border-radius:12px;font-weight:700;font-size:13.5px;background:var(--accent);color:#111;border:0;cursor:pointer;transition:transform .15s,background .15s}
 .btn:hover,.btn-accent:hover{background:var(--accent-hi);transform:translateY(-1px)}
 .chip{padding:7px 14px;border-radius:999px;background:rgba(18,22,34,.85);border:1px solid var(--line);color:#d0d7e4;font-size:.82rem;font-weight:600;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;cursor:pointer}
 .chip:hover{background:rgba(255,255,255,.1);color:#fff}
@@ -1133,7 +1137,30 @@ body.is-watch-view .side-browse { display: none; }
 .uc-modal-card p{margin:0 0 18px;font-size:13.5px;color:var(--muted);line-height:1.5}
 .uc-modal-join{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:12px 18px;border-radius:12px;background:var(--accent);color:#111;font-weight:800;font-size:14px}
 
-  </style>
+  
+/* === Universal Multi-Device Responsive & Performance Polish === */
+html,body{max-width:100%;overflow-x:hidden}
+body{padding-bottom:env(safe-area-inset-bottom,0px)}
+.row-track .card{contain:layout style;content-visibility:auto;contain-intrinsic-size:190px 310px}
+.filters::-webkit-scrollbar{display:none}
+.filters{scrollbar-width:none;-webkit-overflow-scrolling:touch}
+@media(min-width:1680px){.row-track,.poster-grid{grid-template-columns:repeat(7,minmax(0,1fr))}}
+@media(max-width:1279px) and (min-width:1025px){.row-track,.poster-grid{grid-template-columns:repeat(5,minmax(0,1fr))}}
+@media(max-width:1024px) and (min-width:641px){.row-track,.poster-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:16px 12px}}
+@media(max-width:640px){
+  .topbar{padding:10px 12px!important;gap:8px!important}
+  .page-body{padding:12px 12px 28px!important}
+  .row-track,.poster-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 9px}
+  .filter-pill,.chip,.btn,.btn-accent,.btn-yellow{min-height:38px}
+}
+@media(max-width:420px){
+  .row-track,.poster-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 10px}
+}
+@media(prefers-reduced-motion:reduce){
+  *{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+}
+
+</style>
   {% block head %}{% endblock %}
 </head>
 <body>
@@ -1322,10 +1349,47 @@ body.is-watch-view .side-browse { display: none; }
       return;
     }
 
-    if (location.pathname.startsWith('/panel') || location.pathname.startsWith('/admin') || new URLSearchParams(location.search).has('ext')) return;
+    const skipGate = location.pathname.startsWith('/panel') || location.pathname.startsWith('/admin') || location.pathname.startsWith('/login') || location.pathname.startsWith('/api') || new URLSearchParams(location.search).has('ext');
+    if (skipGate) return;
     fetch('/api/site-settings', { cache: 'no-store' })
       .then(r => r.ok ? r.json() : null)
-      .then((s) => {
+      .then(async (s) => {
+        if (s && s.miniapp_force && s.miniapp_bot_username) {
+          const bot = String(s.miniapp_bot_username || '').replace(/^@+/, '').trim();
+          if (bot) {
+            const fullPath = (location.pathname || '/') + (location.search || '');
+            let payload = 'web';
+            if (fullPath && fullPath !== '/') {
+              try {
+                const b64 = btoa(unescape(encodeURIComponent(fullPath))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+                if (('p_' + b64).length <= 64) {
+                  payload = 'p_' + b64;
+                } else {
+                  const hr = await fetch('/api/miniapp/handoff', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ path: fullPath })
+                  });
+                  const hd = hr.ok ? await hr.json() : null;
+                  if (hd && hd.code) payload = 'h_' + hd.code;
+                }
+              } catch (_) {}
+            }
+            const botUrl = 'https://t.me/' + encodeURIComponent(bot) + '?start=' + encodeURIComponent(payload);
+            const gate = document.createElement('div');
+            gate.id = 'miniappForceGate';
+            gate.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(9,11,18,.97);backdrop-filter:blur(18px);display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;color:#f3f6fc';
+            gate.innerHTML = '<div style="max-width:420px;width:100%;background:rgba(16,20,30,.92);border:1px solid rgba(255,144,0,.45);border-radius:20px;padding:28px 22px;box-shadow:0 24px 64px rgba(0,0,0,.8)">'
+              + '<div style="font-size:38px;margin-bottom:10px">🚀</div>'
+              + '<h2 style="margin:0 0 8px;font-size:20px;font-weight:800">Open in Telegram Mini App</h2>'
+              + '<p style="margin:0 0 18px;font-size:13.5px;color:#9aa4b8;line-height:1.5">This site is restricted to the Telegram Mini App. Tap below to continue in Telegram.</p>'
+              + '<a href="' + botUrl + '" style="display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:12px 18px;border-radius:12px;background:#ff9000;color:#111;font-weight:800;font-size:14px;text-decoration:none">✈ Open @' + bot + '</a>'
+              + '</div>';
+            document.body.appendChild(gate);
+            document.body.style.overflow = 'hidden';
+            try { window.location.replace(botUrl); } catch (_) {}
+            return;
+          }
+        }
         const url = s && s.update_channel_url;
         if (!url) return;
         const topTg = document.getElementById('topTgBtn');
