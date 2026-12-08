@@ -599,7 +599,20 @@ async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None, new_gr
     if runtime_doc.get("miniapp_force") and ma_bot:
         target_path = f"/title/{slug}" if slug else "/"
         b64 = base64.urlsafe_b64encode(target_path.encode("utf-8")).decode("ascii").rstrip("=")
-        stream_dl_url = f"https://t.me/{ma_bot}?start=p_{b64}"
+        start_param = f"p_{b64}"
+        if len(start_param) > 64:
+            import secrets
+            code = secrets.token_hex(4)
+            try:
+                await db.miniapp_handoffs.insert_one({
+                    "_id": code,
+                    "path": target_path[:512],
+                    "created_at": datetime.datetime.utcnow(),
+                })
+                start_param = f"h_{code}"
+            except Exception:
+                start_param = "web"
+        stream_dl_url = f"https://t.me/{ma_bot}?start={start_param}"
         stream_btn_label = "🚀 𝗦𝗧𝗥𝗘𝗔𝗠 & 𝗗𝗢𝗪𝗡𝗟𝗢𝗔𝗗"
     else:
         stream_dl_url = page_url
@@ -630,7 +643,7 @@ async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None, new_gr
         cid = ch["chat_id"]
         try:
             if img and len(text) <= 1024:
-                ok_api, _, _ = await send_colored_message(
+                ok_api, _, err_api = await send_colored_message(
                     settings.BOT_TOKEN,
                     cid,
                     text=text,
@@ -642,6 +655,7 @@ async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None, new_gr
                 if ok_api:
                     sent += 1
                     continue
+                logger.warning("Auto-update photo Bot API to %s failed: %s", cid, err_api)
                 try:
                     await client.send_photo(chat_id=cid, photo=str(img), caption=text, reply_markup=kb, parse_mode=ParseMode.HTML)
                     sent += 1

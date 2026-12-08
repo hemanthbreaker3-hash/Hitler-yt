@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#090b12" />
+  <meta name="theme-color" content="#0b0e14" />
   <meta name="color-scheme" content="dark" />
   <title>{% block title %}{{ BRANDING or 'HiTLER YT' }}{% endblock %}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Unbounded:wght@600;700;800&family=Figtree:wght@400;500;600;700;800&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" media="print" onload="this.media='all'" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
@@ -1160,6 +1160,61 @@ body{padding-bottom:env(safe-area-inset-bottom,0px)}
   *{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
 }
 
+
+/* === Play4u.org Exact Theme & UI Alignment === */
+:root{
+  --bg:#0b0e14;
+  --bg-elev:rgba(19,23,32,.9);
+  --glass:rgba(19,23,32,.72);
+  --glass-strong:rgba(9,11,16,.94);
+  --line:rgba(255,255,255,.08);
+  --line-strong:rgba(255,255,255,.14);
+  --ink:#f3f4f6;
+  --muted:#9ca3af;
+  --accent:#f59e0b;
+  --accent-hi:#fbbf24;
+  --accent-soft:rgba(245,158,11,.16);
+  --tg:#0ea5e9;
+}
+body{font-family:"Plus Jakarta Sans","Figtree",ui-sans-serif,system-ui,sans-serif;background-color:#0b0e14}
+body::before{
+  background:
+    radial-gradient(900px 520px at 10% -5%,rgba(124,58,237,.08),transparent 65%),
+    radial-gradient(900px 600px at 92% 6%,rgba(14,165,233,.07),transparent 65%);
+}
+.sidebar{background:#090b10!important;border-right:1px solid #1e232e!important}
+.side-link.active{background:#f59e0b!important;color:#000!important}
+.brand-mark{background:linear-gradient(135deg,#7c3aed,#6366f1)!important;box-shadow:0 6px 18px rgba(124,58,237,.35)!important}
+.brand-wordmark,.section-title,.row-head h2,.search-head h2{font-family:"Unbounded","Syne",sans-serif!important;letter-spacing:-.02em}
+.brand-wordmark span{color:#7c3aed!important}
+.search-form{background:#131720!important;border:1px solid #242936!important;border-radius:9999px!important}
+.tg-btn{background:#0f253d!important;border:1px solid rgba(14,165,233,.3)!important;color:#38bdf8!important;border-radius:11px!important}
+.foot-tg{background:#0ea5e9!important;color:#fff!important;border-radius:9999px!important}
+.filter-pill{background:#131720!important;border:1px solid #242936!important;color:#d1d5db!important;border-radius:9999px!important}
+.filter-pill.active{background:#f59e0b!important;border-color:#f59e0b!important;color:#000!important;font-weight:800!important}
+.card .poster{border-radius:11px!important;background:#131720;border:1px solid rgba(255,255,255,.07)}
+.card .poster::after{content:"";position:absolute;inset:auto 0 0 0;height:52%;background:linear-gradient(180deg,transparent,rgba(9,11,16,.88));pointer-events:none;z-index:1}
+.card .badge-season{background:#f59e0b!important;color:#000!important;font-weight:800!important;z-index:2}
+.card .badge-langs{z-index:2;background:rgba(11,14,20,.82)!important;border:1px solid rgba(255,255,255,.16)!important}
+.card .badge-age{z-index:2}
+.card .card-play{display:none!important}
+.pager .pg-btn.active{background:#f59e0b!important;color:#000!important;border-color:#f59e0b!important}
+.site-foot{border-top:1px solid #1e232e!important}
+.p4u-notice{font-size:12.5px;color:#9ca3af;margin:6px 0 14px}
+
+
+/* === Play4u Rail & All-Device Refinement === */
+:root{--sidebar-w:64px;--sidebar-expanded-w:220px}
+@media(hover:hover){
+  .card:hover .poster{border-color:rgba(245,158,11,.48)!important;transform:translateY(-2px);transition:transform .18s ease,border-color .18s ease}
+}
+@media(max-width:720px){
+  .site-foot{flex-direction:column!important;align-items:flex-start!important;gap:14px!important}
+  .foot-links{flex-wrap:wrap;gap:10px 14px!important}
+  .pager{flex-wrap:wrap;gap:6px!important}
+  .pager .pg-btn{min-width:36px;height:36px;padding:0 10px;font-size:12.5px}
+}
+
 </style>
   {% block head %}{% endblock %}
 </head>
@@ -1217,7 +1272,7 @@ body{padding-bottom:env(safe-area-inset-bottom,0px)}
         <svg class="search-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
         </svg>
-        <input id="searchInput" name="q" class="search-input" type="search" placeholder="Title, year, genre, language…" autocomplete="off" maxlength="100" />
+        <input id="searchInput" name="q" class="search-input" type="search" placeholder="Title, year, IMDb, TMDB, genre, lang..." autocomplete="off" maxlength="100" />
         <button type="button" class="search-clear" id="searchClearBtn" aria-label="Clear search">✕</button>
         <kbd class="search-kbd">/</kbd>
       </form>
@@ -1236,7 +1291,7 @@ body{padding-bottom:env(safe-area-inset-bottom,0px)}
     <footer class="site-foot">
       <div style="display:flex;align-items:center;gap:12px;">
         <span class="brand-wordmark" style="font-size:1.05rem;">HiTLER<span>YT</span></span>
-        <span>© 2026 {{ BRANDING or 'HiTLER YT' }}. Stream &amp; download in HD.</span>
+        <span>© 2026 {{ BRANDING or 'HiTLER YT' }}. Watch movies in HD.</span>
       </div>
       <nav class="foot-links" aria-label="Legal">
         <button type="button" data-legal="Privacy Policy">Privacy Policy</button>

@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block title %}{{ page.title }} · HITLER YT{% endblock %}
 {% block head %}
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="preload" as="script" href="https://cdn.jsdelivr.net/npm/movi-player@0.4.1/dist/element.global.js" crossorigin>
 <style>
   .detail{display:block;margin-top:12px}
   .meta{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
@@ -260,6 +262,13 @@
     const params = new URLSearchParams(window.location.search);
     const skip = params.get('stay') === '1' || params.get('noredir') === '1';
     if (!skip && dest) {
+      try {
+        const m = dest.match(/\/watch\/([A-Za-z0-9_-]+)/);
+        if (m && m[1]) {
+          fetch('/stream/' + m[1], { headers: { Range: 'bytes=0-131071' }, keepalive: true }).catch(() => {});
+        }
+        fetch(dest, { keepalive: true }).catch(() => {});
+      } catch (_) {}
       window.location.replace(dest);
     } else {
       const banner = document.getElementById('autoOpenBanner');

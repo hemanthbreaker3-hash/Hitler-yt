@@ -881,6 +881,13 @@ async def create_page(data: PageInput, _: bool = Depends(admin_auth)):
             pass
     doc['updated_at'] = doc['created_at']
     await pages.insert_one(doc)
+    if doc.get('published'):
+        try:
+            import asyncio
+            from app.utils.autoupdate import broadcast_autoupdate
+            asyncio.create_task(broadcast_autoupdate(doc))
+        except Exception:
+            pass
     web_base = (await get_active_website_url()) or settings.BASE_URL.rstrip('/')
     return {'slug': slug, 'url': f"{web_base.rstrip('/')}/title/{slug}"}
 
@@ -896,6 +903,15 @@ async def edit_page(slug: str, data: PageInput, _: bool = Depends(admin_auth)):
     result = await pages.update_one({'slug': slug}, {'$set': doc})
     if not result.matched_count:
         raise HTTPException(404, 'Page not found')
+    if doc.get('published'):
+        try:
+            import asyncio
+            from app.utils.autoupdate import broadcast_autoupdate
+            updated_doc = await pages.find_one({'slug': slug})
+            if updated_doc:
+                asyncio.create_task(broadcast_autoupdate(updated_doc))
+        except Exception:
+            pass
     return {'ok': True, 'groups': doc['groups']}
 
 

@@ -2504,6 +2504,42 @@ def register_handlers(bot):
 
     # ─── /addbots Command & Interactive Inline Button Flow ────────────────────
 
+    @bot.on_message(filters.command("help") & filters.private)
+    async def main_help_handler(client, message: Message):
+        user = message.from_user
+        if not user or user.is_bot:
+            return
+        await refresh_runtime_admin_cache()
+        is_adm = _is_admin_user(user.id)
+        lines = [
+            "📖 <b>Bot Commands</b>\n",
+            "• /start — Home &amp; quick status",
+            "• /ping — Check bot latency",
+            "• /help — Show this help menu",
+        ]
+        if is_adm:
+            lines.extend([
+                "\n<b>Admin Commands:</b>",
+                "• /search &lt;name&gt; — Search TMDB &amp; create page",
+                "• /addgroups &lt;name&gt; — Add Watch/Download buttons to page",
+                "• /ubdate &lt;page/slug&gt; — Manually post page to /autoubdate channels",
+                "• /autoubdate — Configure Auto-Update channels",
+                "• /button — Custom colored-button channel post builder",
+                "• /filestore — Configure FileStore bot",
+                "• /miniapp — Configure Mini App &amp; Force Subscribe",
+                "• /fspanel — Admins, FSub &amp; Auto-Delete settings",
+                "• /panel — Web admin panel credentials &amp; URL",
+            ])
+        await message.reply("\n".join(lines), parse_mode=ParseMode.HTML)
+
+    @bot.on_message(filters.command("ping") & filters.private)
+    async def main_ping_handler(client, message: Message):
+        import time
+        t0 = time.monotonic()
+        m = await message.reply("🏓 Pinging…")
+        ms = int((time.monotonic() - t0) * 1000)
+        await m.edit_text(f"🏓 <b>Pong!</b> <code>{ms} ms</code>", parse_mode=ParseMode.HTML)
+
     @bot.on_message(filters.command("addbots") & filters.private)
     async def addbots_command_handler(client, message: Message):
         user = message.from_user
@@ -3441,7 +3477,7 @@ def register_handlers(bot):
                     }
                 except Exception:
                     logger.exception("TMDB details lookup failed; publishing search metadata only")
-            await db.catalog_pages.insert_one({
+            new_page_doc = {
                 "slug": slug,
                 "title": pending["title"],
                 "overview": pending.get("overview", ""),
@@ -3455,7 +3491,13 @@ def register_handlers(bot):
                 "created_at": datetime.datetime.utcnow(),
                 "updated_at": datetime.datetime.utcnow(),
                 **extra,
-            })
+            }
+            await db.catalog_pages.insert_one(new_page_doc)
+            try:
+                from app.utils.autoupdate import broadcast_autoupdate
+                asyncio.create_task(broadcast_autoupdate(new_page_doc, client=client))
+            except Exception:
+                pass
             await db.cms_pending.delete_one({"_id": pending_id})
             web_base = (
                 (await get_watch_page_base_url())
@@ -4930,6 +4972,21 @@ def register_handlers(bot):
             except Exception:
                 pass
             return await callback.answer("Enabled" if new_enabled else "Disabled")
+
+        if action in ("img_series", "img_movie"):
+            cur_s = cfg.get("series_image_mode", "landscape")
+            cur_m = cfg.get("movie_image_mode", "landscape")
+            if action == "img_series":
+                cur_s = "portrait" if cur_s == "landscape" else "landscape"
+            else:
+                cur_m = "portrait" if cur_m == "landscape" else "landscape"
+            await save_autoupdate_config(cfg["enabled"], cfg["channels"], series_image_mode=cur_s, movie_image_mode=cur_m)
+            text, kb = await _autoupdate_panel_text_kb()
+            try:
+                await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+            except Exception:
+                pass
+            return await callback.answer(f"Updated to {(cur_s if action == 'img_series' else cur_m).title()}")
 
         if action == "add":
             _awaiting_autoupdate[user.id] = {"action": "add"}

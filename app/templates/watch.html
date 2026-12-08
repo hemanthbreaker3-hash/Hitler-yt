@@ -316,6 +316,49 @@
     bottom:92px!important;max-height:calc(100% - 148px)!important;
   }
 
+
+  /* === Unified Play4u Watch Page Theme & Multi-Device Polish === */
+  .p4u-stage{
+    border:1px solid rgba(255,255,255,.12)!important;
+    box-shadow:0 24px 64px rgba(0,0,0,.78),0 0 28px rgba(245,158,11,.08)!important;
+    background:#06080d!important;
+  }
+  .p4u-seek-row,.p4u-below-bar,.watch-info-card,.watch-side-card{
+    background:rgba(19,23,32,.92)!important;
+    border:1px solid rgba(255,255,255,.09)!important;
+  }
+  .p4u-seek-play:hover,.p4u-up-btn:hover,.p4u-ep-pill:hover:not(:disabled),.p4u-fs-btn:hover{
+    border-color:#f59e0b!important;
+    background:rgba(245,158,11,.18)!important;
+    box-shadow:0 4px 14px rgba(245,158,11,.16)!important;
+  }
+  .p4u-up-btn.is-active,.side-ep-btn.active,.p4u-pop button.active-opt{
+    background:rgba(245,158,11,.22)!important;
+    border-color:#f59e0b!important;
+    color:#fde68a!important;
+  }
+  .p4u-pop{
+    background:rgba(13,17,26,.97)!important;
+    border-color:rgba(245,158,11,.42)!important;
+  }
+  .p4u-pop .pop-title{color:#fbbf24!important}
+  .p4u-pop button:hover,.p4u-pop a:hover{background:rgba(245,158,11,.16)!important}
+  .watch-meta-pills span{
+    background:rgba(245,158,11,.12)!important;
+    border-color:rgba(245,158,11,.28)!important;
+    color:#fde68a!important;
+  }
+  .p4u-spinner{border-top-color:#f59e0b!important}
+
+
+  .p4u-frame-preview{
+    position:absolute;inset:0;width:100%;height:100%;object-fit:contain;
+    z-index:2;pointer-events:none;background:transparent;
+    opacity:1;transition:opacity .22s ease;
+  }
+  .p4u-stage.is-playing:not(.is-loading) .p4u-frame-preview{opacity:0}
+  .p4u-stage.has-live-frame:not(.is-loading):not(.is-paused-preview) .p4u-frame-preview{opacity:0}
+
 </style>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
@@ -342,8 +385,9 @@
   <div>
     <div class="p4u-stage" id="playerWrapper">
       {% if _bg %}<div class="p4u-backdrop" style="background-image:url('{{ _bg }}')"></div>{% endif %}
+      <img id="p4uFramePreview" class="p4u-frame-preview" src="{{ _bg or '/static/images/poster.jpg' }}" alt="" aria-hidden="true">
 
-      <movi-player id="moviPlayer" engine="wasm" playsinline controls preload="auto" spinnerdelay="400" subtitlepicker fastseek resume persist theme="dark" themecolor="#dc2626" tabindex="0"></movi-player>
+      <movi-player id="moviPlayer" engine="wasm" playsinline controls preload="auto" spinnerdelay="400" subtitlepicker fastseek resume persist theme="dark" themecolor="#f59e0b" tabindex="0"></movi-player>
 
       <button type="button" class="p4u-center-play" id="centerPlayBtn" aria-label="Play or Pause">
         <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
@@ -562,6 +606,42 @@ function showToast(msg) {
   clearTimeout(showToast._timer);
   showToast._timer = setTimeout(() => t?.classList.remove('active'), 2400);
 }
+
+const framePreviewEl = document.getElementById('p4uFramePreview');
+let _snapCanvas = null;
+function captureVideoFrameSnapshot() {
+  try {
+    if (!framePreviewEl || !mp) return false;
+    const sr = mp.shadowRoot;
+    const vid = (sr && sr.querySelector('video')) || null;
+    const cvs = (sr && sr.querySelector('canvas')) || null;
+    let srcEl = null, w = 0, h = 0;
+    if (vid && vid.readyState >= 2 && vid.videoWidth > 0 && vid.videoHeight > 0) {
+      srcEl = vid; w = vid.videoWidth; h = vid.videoHeight;
+    } else if (cvs && cvs.width > 0 && cvs.height > 0) {
+      srcEl = cvs; w = cvs.width; h = cvs.height;
+    }
+    if (!srcEl || !w || !h) return false;
+    const maxW = 960;
+    const scale = w > maxW ? (maxW / w) : 1;
+    const tw = Math.max(1, Math.round(w * scale));
+    const th = Math.max(1, Math.round(h * scale));
+    if (!_snapCanvas) _snapCanvas = document.createElement('canvas');
+    _snapCanvas.width = tw;
+    _snapCanvas.height = th;
+    const ctx = _snapCanvas.getContext('2d');
+    if (!ctx) return false;
+    ctx.drawImage(srcEl, 0, 0, tw, th);
+    const dataUrl = _snapCanvas.toDataURL('image/jpeg', 0.82);
+    if (dataUrl && dataUrl.length > 200) {
+      framePreviewEl.src = dataUrl;
+      wrapper.classList.add('has-live-frame');
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
 function showLoading() { loadingEl?.classList.add('active'); clearTimeout(showLoading._t); showLoading._t = setTimeout(hideLoading, 3500); }
 function hideLoading() { clearTimeout(showLoading._t); loadingEl?.classList.remove('active'); }
 
@@ -638,6 +718,13 @@ function goToGroupButton(gi, bi) {
     document.querySelectorAll('#sideEpList .side-ep-btn').forEach((el) => {
       el.classList.toggle('active', Number(el.dataset.gidx) === GROUP_INDEX);
     });
+    const langEl = document.querySelector('.p4u-lang');
+    if (langEl && btn.name) langEl.textContent = btn.name;
+    const titleEl = document.querySelector('.p4u-title');
+    if (titleEl && g.name) {
+      const baseTitle = {{ (title_page.title if title_page else file.filename)|tojson }};
+      titleEl.textContent = baseTitle + ' · ' + g.name;
+    }
     if (typeof renderSwitchMenu === 'function') renderSwitchMenu();
     if (typeof window.__refreshWatchBundleButtons === 'function') window.__refreshWatchBundleButtons();
     if (typeof window.__refreshExternalPlayers === 'function') window.__refreshExternalPlayers();
@@ -678,6 +765,7 @@ function setPlaybackSpeed(rate) {
 }
 
 function loadStreamOnActive(url, resumeAt, toastMsg) {
+  captureVideoFrameSnapshot();
   const el = activeEl();
   if (!el) return;
   const targetSeek = (typeof resumeAt === 'number' && isFinite(resumeAt) && resumeAt > 0.2) ? resumeAt : 0;
@@ -720,8 +808,8 @@ function bindPlayerEvents(el) {
   if (!el || el._p4uBound) return;
   el._p4uBound = true;
   el.addEventListener('play', () => { if (el === activeEl()) syncPlayUI(); });
-  el.addEventListener('playing', () => { if (el === activeEl()) { stallRetries = 0; isBuffering = false; lastProgressAt = Date.now(); syncPlayUI(); hideLoading(); scheduleStallRecovery(); } });
-  el.addEventListener('pause', () => { if (el === activeEl()) { syncPlayUI(); clearStallWatch(); } });
+  el.addEventListener('playing', () => { if (el === activeEl()) { wrapper.classList.remove('is-paused-preview'); setTimeout(captureVideoFrameSnapshot, 350); stallRetries = 0; isBuffering = false; lastProgressAt = Date.now(); syncPlayUI(); hideLoading(); scheduleStallRecovery(); } });
+  el.addEventListener('pause', () => { if (el === activeEl()) { captureVideoFrameSnapshot(); wrapper.classList.add('is-paused-preview'); syncPlayUI(); clearStallWatch(); } });
   el.addEventListener('ended', () => { if (el === activeEl()) { syncPlayUI(); clearStallWatch(); } });
   el.addEventListener('waiting', () => { if (el === activeEl()) { isBuffering = true; showLoading(); if (!recoveryInFlight) scheduleStallRecovery(); } });
   el.addEventListener('stalled', () => { if (el === activeEl()) { isBuffering = true; showLoading(); if (!recoveryInFlight) scheduleStallRecovery(); } });
@@ -744,6 +832,7 @@ function bindPlayerEvents(el) {
     }
   });
   el.addEventListener('loadedmetadata', () => {
+    if (el === activeEl()) hideLoading();
     if (el === activeEl() && pendingResume > 5) {
       try { el.currentTime = pendingResume; } catch (_) {}
       pendingResume = 0;
@@ -819,7 +908,7 @@ function togglePlay() {
   const el = activeEl();
   const m = getMediaEl();
   if (!m && !el) return;
-  const isPlaying = !!((m && m.paused === false && !m.ended) || (el && el.paused === false && !el.ended));
+  const isPlaying = !!(wrapper.classList.contains('is-playing') || (m && m.paused === false && !m.ended) || (el && el.paused === false && !el.ended));
   if (!isPlaying) {
     forceUnmuteActive();
     let called = false;
@@ -1196,12 +1285,14 @@ document.getElementById('pcShareBtn')?.addEventListener('click', (e) => {
     return;
   }
   if (navigator.share) {
-    navigator.share({ title: document.title, url: location.href }).catch((err) => {
+    navigator.share({ title: document.title, url: location.href }).then(() => {
+      showToast('Shared!');
+    }).catch((err) => {
       if (err && err.name === 'AbortError') return;
-      copyTextSafe(location.href, 'Link copied!');
+      copyTextSafe(location.href, 'Watch link copied!');
     });
   } else {
-    copyTextSafe(location.href, 'Link copied!');
+    copyTextSafe(location.href, 'Watch link copied!');
   }
 });
 
@@ -1221,7 +1312,7 @@ function syncFullscreenUI() {
   const lsBtn = document.getElementById('pcLandscapeBtn');
   if (lsBtn) lsBtn.textContent = isFull ? '✕ Exit' : '⛶ Landscape';
 }
-async function toggleLandscapeFullscreen() {
+function toggleLandscapeFullscreen() {
   if (isFullscreenActive()) {
     wrapper.classList.remove('is-landscape-rot');
     try { if (screen.orientation && typeof screen.orientation.unlock === 'function') screen.orientation.unlock(); } catch (_) {}
@@ -1235,27 +1326,31 @@ async function toggleLandscapeFullscreen() {
   }
   const isPortrait = window.innerHeight > window.innerWidth;
   toggleFullscreen();
-  let locked = false;
   try {
     if (screen.orientation && typeof screen.orientation.lock === 'function') {
-      await screen.orientation.lock('landscape');
-      locked = true;
+      Promise.resolve(screen.orientation.lock('landscape')).catch(() => {
+        if (isPortrait && window.innerHeight > window.innerWidth) {
+          if (document.fullscreenElement || document.webkitFullscreenElement) {
+            const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
+            try { Promise.resolve(exitFn && exitFn.call(document)).catch(() => {}); } catch (_) {}
+          }
+          wrapper.classList.remove('is-pseudo-fs');
+          wrapper.classList.add('is-landscape-rot');
+          document.body.classList.add('p4u-fs-lock');
+          syncFullscreenUI();
+        }
+      });
+    } else if (isPortrait) {
+      setTimeout(() => {
+        if (window.innerHeight > window.innerWidth) {
+          wrapper.classList.remove('is-pseudo-fs');
+          wrapper.classList.add('is-landscape-rot');
+          document.body.classList.add('p4u-fs-lock');
+          syncFullscreenUI();
+        }
+      }, 150);
     }
   } catch (_) {}
-  if (!locked && isPortrait) {
-    setTimeout(() => {
-      if (window.innerHeight > window.innerWidth) {
-        if (document.fullscreenElement || document.webkitFullscreenElement) {
-          const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
-          try { Promise.resolve(exitFn && exitFn.call(document)).catch(() => {}); } catch (_) {}
-        }
-        wrapper.classList.remove('is-pseudo-fs');
-        wrapper.classList.add('is-landscape-rot');
-        document.body.classList.add('p4u-fs-lock');
-        syncFullscreenUI();
-      }
-    }, 180);
-  }
 }
 document.getElementById('pcLandscapeBtn')?.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -1319,8 +1414,16 @@ if (WATCH_GROUPS.length) {
 
 document.getElementById('episodesDrawerBtn')?.addEventListener('click', (e) => {
   e.stopPropagation();
-  if (isFullscreenActive()) toggleFullscreen();
-  setTimeout(() => { document.getElementById('sideEpsCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 80);
+  const card = document.getElementById('sideEpsCard');
+  const btn = document.getElementById('episodesDrawerBtn');
+  if (!card) return;
+  const collapsed = card.classList.toggle('is-collapsed');
+  card.style.display = collapsed ? 'none' : '';
+  if (btn) btn.textContent = collapsed ? 'v EPISODES' : '^ EPISODES';
+  if (!collapsed) {
+    if (isFullscreenActive()) toggleFullscreen();
+    setTimeout(() => { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 80);
+  }
 });
 document.addEventListener('click', (e) => {
   const t = e.target;
@@ -2259,7 +2362,7 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
         }
       }
     if (!gotMeta) { hideLoading(); syncPlayUI(); }
-    }, 8000);
+    }, 3500);
     (typeof mp.play === 'function' ? mp.play() : null)?.catch(() => {
       try {
         mp.muted = true;
@@ -2380,7 +2483,7 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
   fsAudio?.addEventListener('click', (e) => { e.stopPropagation(); document.getElementById('pcTopAudioBtn')?.click(); });
   fsSub?.addEventListener('click', (e) => { e.stopPropagation(); document.getElementById('pcTopSubBtn')?.click(); });
   fsSw?.addEventListener('click', (e) => { e.stopPropagation(); document.getElementById('pcTopSwitchBtn')?.click(); });
-  fsHide?.addEventListener('click', (e) => { e.stopPropagation(); if (typeof window.togglePlayerControls === 'function') window.togglePlayerControls(false); });
+  fsHide?.addEventListener('click', (e) => { e.stopPropagation(); if (typeof window.togglePlayerControls === 'function') window.togglePlayerControls(); });
   fsExit?.addEventListener('click', (e) => { e.stopPropagation(); toggleLandscapeFullscreen(); });
 
   if (fsRange && mp) {
