@@ -1,6 +1,8 @@
 """Auto-Update Channel broadcaster for newly added / updated catalog pages."""
 from __future__ import annotations
 
+import asyncio
+
 import datetime
 import html
 import logging
@@ -20,6 +22,8 @@ from app.database.connection import (
 logger = logging.getLogger(__name__)
 
 _SETTINGS_ID = "autoupdate"
+_recent_autoupdate_posts: dict[str, float] = {}
+_autoupdate_lock = asyncio.Lock()
 
 _SEASON_EP_PATTERNS = (
     re.compile(r"S0*([0-9]{1,3})[ ._\-]*E(?:p|pisode)?[ ._\-]*0*([0-9]{1,4})", re.I),
@@ -290,7 +294,8 @@ def _format_audio_label(codes: list[str], track_count: int = 0) -> str:
 
 
 async def _detect_audio_languages(page_doc: dict, client=None) -> str:
-    """Detect audio tracks from watch page / files_col / ffprobe and format Dual/Triple/Multi Audio."""
+    """Detect audio tracks from first/majority groups (watch/files_col/ffprobe) and format Dual/Triple/Multi Audio."""
+    from collections import Counter
     from app.database.connection import files_col
     from app.utils.helpers import extract_short_code_from_media_url
 
@@ -301,12 +306,17 @@ async def _detect_audio_languages(page_doc: dict, client=None) -> str:
     elif isinstance(manual_raw, list):
         manual_codes = [str(x).strip() for x in manual_raw if str(x).strip()]
 
-    detected_codes: list[str] = []
+    all_groups = [g for g in (page_doc.get("groups") or []) if isinstance(g, dict)]
+    watch_groups = [g for g in all_groups if str(g.get("box") or "watch").strip().lower() in ("watch", "")]
+    ordered_groups = watch_groups + [g for g in all_groups if g not in watch_groups]
+
+    first_group_codes: list[str] = []
+    group_code_lists: list[list[str]] = []
     max_track_count = 0
 
-    all_groups = [g for g in (page_doc.get("groups") or []) if isinstance(g, dict)]
-    sample_codes: list[str] = []
-    for g in all_groups[:4]:
+    for g in ordered_groups[:8]:
+        g_codes: list[str] = []
+        g_tracks_count = 0
         for b in (g.get("buttons") or [])[:2]:
             if not isinstance(b, dict):
                 continue
@@ -316,63 +326,73 @@ async def _detect_audio_languages(page_doc: dict, client=None) -> str:
                 m_st = re.search(r"start=file_([A-Za-z0-9_-]{3,64})", raw_u)
                 if m_st:
                     sc = m_st.group(1)
-            if sc and sc not in sample_codes:
-                sample_codes.append(sc)
-            if len(sample_codes) >= 3:
-                break
-        if len(sample_codes) >= 3:
-            break
-
-    for sc in sample_codes:
-        try:
-            fdoc = await files_col.find_one({"short_code": sc})
-            if not fdoc:
+            if not sc:
                 continue
-            tinfo = fdoc.get("tracks_info")
-            if (not tinfo or tinfo.get("error")) and client is not None:
-                try:
-                    from app.streamer.engine import probe_tracks
-                    cid = fdoc.get("chat_id") or fdoc.get("storage_chat_id")
-                    mid = fdoc.get("message_id") or fdoc.get("storage_message_id")
-                    if cid and mid:
-                        msg = await client.get_messages(cid, mid)
-                        if isinstance(msg, list):
-                            msg = msg[0] if msg else None
-                        if msg and not getattr(msg, "empty", False):
-                            tinfo = await probe_tracks(client, msg, int(fdoc.get("file_size") or 0))
-                            if tinfo and not tinfo.get("error"):
-                                await files_col.update_one({"short_code": sc}, {"$set": {"tracks_info": tinfo}})
-                except Exception:
-                    pass
-            atracks = (tinfo or {}).get("audio_tracks") or []
-            if isinstance(atracks, list) and len(atracks) > max_track_count:
-                max_track_count = len(atracks)
-            for tr in atracks:
-                if not isinstance(tr, dict):
+            try:
+                fdoc = await files_col.find_one({"short_code": sc})
+                if not fdoc:
                     continue
-                for cand in (tr.get("language"), tr.get("title")):
-                    nc = _norm_lang_code(cand)
-                    if nc and nc not in detected_codes:
-                        detected_codes.append(nc)
-                        break
-            # Also parse language hints from filename
-            fname = str(fdoc.get("filename") or "")
-            for m in _LANG_TEXT_PAT.findall(fname):
-                nc = _norm_lang_code(m)
-                if nc and nc not in detected_codes:
-                    detected_codes.append(nc)
-            if detected_codes:
-                break
-        except Exception:
-            pass
+                tinfo = fdoc.get("tracks_info")
+                if (not tinfo or tinfo.get("error")) and client is not None:
+                    try:
+                        from app.streamer.engine import probe_tracks
+                        cid = fdoc.get("chat_id") or fdoc.get("storage_chat_id")
+                        mid = fdoc.get("message_id") or fdoc.get("storage_message_id")
+                        if cid and mid:
+                            msg = await client.get_messages(cid, mid)
+                            if isinstance(msg, list):
+                                msg = msg[0] if msg else None
+                            if msg and not getattr(msg, "empty", False):
+                                tinfo = await probe_tracks(client, msg, int(fdoc.get("file_size") or 0))
+                                if tinfo and not tinfo.get("error"):
+                                    await files_col.update_one({"short_code": sc}, {"$set": {"tracks_info": tinfo}})
+                    except Exception:
+                        pass
+                atracks = (tinfo or {}).get("audio_tracks") or []
+                if isinstance(atracks, list) and len(atracks) > g_tracks_count:
+                    g_tracks_count = len(atracks)
+                for tr in atracks:
+                    if not isinstance(tr, dict):
+                        continue
+                    for cand in (tr.get("language"), tr.get("title")):
+                        nc = _norm_lang_code(cand)
+                        if nc and nc not in g_codes:
+                            g_codes.append(nc)
+                            break
+                fname = str(fdoc.get("filename") or "")
+                for m in _LANG_TEXT_PAT.findall(fname):
+                    nc = _norm_lang_code(m)
+                    if nc and nc not in g_codes:
+                        g_codes.append(nc)
+                if g_codes:
+                    break
+            except Exception:
+                pass
 
-    # Fallback: parse language hints from group names if no track languages found
-    if not detected_codes:
-        for g in all_groups[:6]:
+        if not g_codes:
             for m in _LANG_TEXT_PAT.findall(str(g.get("name") or "")):
                 nc = _norm_lang_code(m)
-                if nc and nc not in detected_codes:
-                    detected_codes.append(nc)
+                if nc and nc not in g_codes:
+                    g_codes.append(nc)
+
+        if g_tracks_count > max_track_count:
+            max_track_count = g_tracks_count
+        if g_codes:
+            if not first_group_codes:
+                first_group_codes = g_codes
+            group_code_lists.append(g_codes)
+
+    detected_codes: list[str] = []
+    if group_code_lists:
+        sig_counts = Counter(tuple(sorted(c)) for c in group_code_lists)
+        top_sig, top_cnt = sig_counts.most_common(1)[0]
+        if top_cnt >= 2 and top_cnt >= (len(group_code_lists) / 2):
+            for gl in group_code_lists:
+                if tuple(sorted(gl)) == top_sig:
+                    detected_codes = gl
+                    break
+        if not detected_codes:
+            detected_codes = first_group_codes
 
     final_codes = detected_codes or manual_codes
     if not manual_codes and detected_codes and page_doc.get("slug"):
@@ -386,7 +406,6 @@ async def _detect_audio_languages(page_doc: dict, client=None) -> str:
             pass
 
     return _format_audio_label(final_codes, track_count=max_track_count)
-
 
 def _extract_languages(page_doc: dict, detected_label: str | None = None) -> str:
     raw = page_doc.get("languages")
@@ -436,13 +455,6 @@ def format_autoupdate_post(page_doc: dict, base_url: str, detected_audio_label: 
     raw_date = str(page_doc.get("release_date") or page_doc.get("first_air_date") or page_doc.get("year") or "").strip()
     today_year = datetime.datetime.now().year
     start_year = raw_date[:4] if len(raw_date) >= 4 and raw_date[:4].isdigit() else str(today_year)
-    today_2d = str(today_year)[-2:]
-    if start_year != str(today_year):
-        header_year = f"{start_year}-{today_2d}"
-        year_line = f"{start_year} - {today_year}"
-    else:
-        header_year = str(today_year)
-        year_line = str(today_year)
 
     all_groups = [g for g in (page_doc.get("groups") or []) if isinstance(g, dict)]
     watch_groups = [g for g in all_groups if str(g.get("box") or "watch").strip().lower() in ("watch", "")]
@@ -452,54 +464,76 @@ def format_autoupdate_post(page_doc: dict, base_url: str, detected_audio_label: 
     seasons_sorted = sorted(season_counts.keys())
     genres_line = _extract_genres(page_doc)
     langs_line = _extract_languages(page_doc, detected_audio_label)
+    qualities_line = _extract_qualities(target_groups)
     page_url = f"{base_url.rstrip('/')}/title/{slug}" if slug else base_url.rstrip("/")
 
+    rating_val = page_doc.get("rating")
+    rating_line = ""
+    try:
+        if rating_val is not None and float(rating_val) > 0:
+            rating_line = f"\n⭐ <b>Rating:</b> {float(rating_val):.1f}/10"
+    except Exception:
+        pass
+
     if _is_movie_doc(page_doc, seasons_sorted):
-        qualities_line = _extract_qualities(target_groups)
         return (
-            f"<b>🎬 {html.escape(title.upper())} ({start_year})\n\n"
-            f"🍿 Name: {html.escape(title)}\n"
-            f"🎭 Genre: {html.escape(genres_line)}\n"
-            f"📅 Year: {html.escape(start_year)}\n"
-            f"🔊 Languages: {html.escape(langs_line)}\n"
-            f"🎞️ Qualities: {html.escape(qualities_line)}\n\n"
-            f"📥 Watch &amp; Download:</b>\n"
+            f"🎬 <b>{html.escape(title.upper())} ({html.escape(start_year)})</b>\n\n"
+            f"🍿 <b>Name:</b> {html.escape(title)}\n"
+            f"📅 <b>Year:</b> {html.escape(start_year)}"
+            f"{rating_line}\n"
+            f"🎭 <b>Genres:</b> {html.escape(genres_line)}\n"
+            f"🔊 <b>Audio:</b> {html.escape(langs_line)}\n"
+            f"🎞️ <b>Qualities:</b> {html.escape(qualities_line)}\n\n"
+            f"📥 <b>Watch &amp; Download:</b>\n"
             f"🌐 {html.escape(page_url)}"
         )
+
+    header_year = f"{start_year}-{str(today_year)[-2:]}" if (len(seasons_sorted) > 1 and start_year != str(today_year)) else start_year
+    year_line = f"{start_year} - {today_year}" if (len(seasons_sorted) > 1 and start_year != str(today_year)) else start_year
 
     if len(seasons_sorted) == 1:
         season_line = f"Season {seasons_sorted[0]}"
     elif len(seasons_sorted) > 1:
-        season_line = "Season " + ", ".join(str(s) for s in seasons_sorted[:-1]) + f" and {seasons_sorted[-1]}"
+        season_line = "Season " + ", ".join(str(s) for s in seasons_sorted[:-1]) + f" &amp; {seasons_sorted[-1]}"
     else:
         season_line = "Season 1"
 
     if seasons_sorted:
-        ep_parts = [f"S{s:02d} - {season_counts[s]} EPISODES" for s in seasons_sorted]
-        if len(ep_parts) == 1:
-            episodes_line = ep_parts[0]
-        else:
-            episodes_line = ", ".join(ep_parts[:-1]) + " AND " + ep_parts[-1]
+        ep_parts = [f"S{s:02d} ({season_counts[s]} Episodes)" for s in seasons_sorted]
+        episodes_line = ", ".join(ep_parts)
     else:
-        episodes_line = f"{max(1, len(target_groups))} Link Group(s)"
+        episodes_line = f"{max(1, len(target_groups))} Group(s)"
 
     return (
-        f"<b>{html.escape(title.upper())} ({header_year})\n\n"
-        f"🎬 Name: {html.escape(title)}\n"
-        f"📅 Year: {year_line}\n"
-        f"📺 Season: {season_line}\n"
-        f"🎞️ Episodes: {episodes_line}\n"
-        f"🎭 Genres: {html.escape(genres_line)}\n"
-        f"🌐 Languages: {html.escape(langs_line)}\n\n"
-        f"📥 Watch &amp; Download:</b>\n"
+        f"📺 <b>{html.escape(title.upper())} ({html.escape(header_year)})</b>\n\n"
+        f"🎬 <b>Name:</b> {html.escape(title)}\n"
+        f"📅 <b>Year:</b> {html.escape(year_line)}"
+        f"{rating_line}\n"
+        f"📺 <b>Season:</b> {html.escape(season_line)}\n"
+        f"🎞️ <b>Episodes:</b> {html.escape(episodes_line)}\n"
+        f"🎭 <b>Genres:</b> {html.escape(genres_line)}\n"
+        f"🔊 <b>Audio:</b> {html.escape(langs_line)}\n"
+        f"🎞️ <b>Qualities:</b> {html.escape(qualities_line)}\n\n"
+        f"📥 <b>Watch &amp; Download:</b>\n"
         f"🌐 {html.escape(page_url)}"
     )
 
-
 async def broadcast_autoupdate(page_doc: dict | None, client=None, new_groups: list[dict] | None = None, force: bool = False) -> int:
-    """Post the formatted update to all configured channels when Auto-Update is enabled."""
+    """Post the formatted update to all configured channels once (deduped for automatic triggers)."""
     try:
-        return await _broadcast_autoupdate_inner(page_doc, client=client, new_groups=new_groups, force=force)
+        import time
+        slug = str((page_doc or {}).get("slug") or "").strip()
+        async with _autoupdate_lock:
+            if not force and slug:
+                now = time.monotonic()
+                last = _recent_autoupdate_posts.get(slug, 0.0)
+                if now - last < 20.0:
+                    return 0
+                _recent_autoupdate_posts[slug] = now
+                if len(_recent_autoupdate_posts) > 200:
+                    for k in [k for k, v in _recent_autoupdate_posts.items() if now - v > 60.0]:
+                        _recent_autoupdate_posts.pop(k, None)
+            return await _broadcast_autoupdate_inner(page_doc, client=client, new_groups=new_groups, force=force)
     except Exception as top_exc:
         logger.warning("broadcast_autoupdate error: %s", top_exc)
         return 0
@@ -575,8 +609,10 @@ async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None, new_gr
     if client is None:
         return 0
 
+    from app.database.connection import get_admin_base_url
     base_url = (
-        (await get_watch_page_base_url())
+        (await get_admin_base_url())
+        or (await get_watch_page_base_url())
         or (await get_active_cloudflare_url())
         or settings.BASE_URL
         or settings.WEBSITE_URL
@@ -639,8 +675,13 @@ async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None, new_gr
         img = f"https://image.tmdb.org/t/p/{tmdb_size}{img}"
 
     sent = 0
+    seen_cids: set[str] = set()
     for ch in cfg["channels"]:
         cid = ch["chat_id"]
+        cid_key = str(cid).strip()
+        if cid_key in seen_cids:
+            continue
+        seen_cids.add(cid_key)
         try:
             if img and len(text) <= 1024:
                 ok_api, _, err_api = await send_colored_message(

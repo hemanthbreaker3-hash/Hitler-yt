@@ -312,20 +312,22 @@ async def _auto_delete_messages(client, chat_id: int, message_ids: list[int], de
 
 
 async def _resolve_preferred_base_url() -> str:
-    """Return admin-configured base_url first, then watch/website/tunnel URL for all Watch & Download links."""
+    """Return permanent /baseurl override first, then watch/website/tunnel URL for all bots."""
     try:
-        base_doc, watch_fb, web_fb, cf_fb = await asyncio.gather(
+        admin_url, base_doc, watch_fb, web_fb, cf_fb = await asyncio.gather(
+            get_admin_base_url(),
             settings_col.find_one({"key": "base_url"}, {"value": 1}),
             get_watch_page_base_url(),
             get_active_website_url(),
             get_active_cloudflare_url(),
         )
         for cand in (
-            (base_doc or {}).get("value"),
-            getattr(settings, "BASE_URL", None),
+            admin_url,
             watch_fb,
             web_fb,
+            (base_doc or {}).get("value"),
             cf_fb,
+            getattr(settings, "BASE_URL", None),
             getattr(settings, "WEBSITE_URL", None),
         ):
             s = str(cand or "").strip()
@@ -1248,8 +1250,11 @@ _miniapp_keepalive_task = None
 
 
 async def _get_miniapp_website_url() -> str:
+    admin_url = await get_admin_base_url()
     runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
     candidates = []
+    if admin_url:
+        candidates.append(str(admin_url))
     if runtime.get("admin_base_url"):
         candidates.append(str(runtime["admin_base_url"]))
     for u in (runtime.get("website_urls") or []):
@@ -2833,7 +2838,7 @@ def register_handlers(bot):
 
         # Prefer Vercel website for Watch Online; tunnel still used as fallback
         media_base = await get_active_cloudflare_url()
-        watch_base = await get_watch_page_base_url()
+        watch_base = (await get_admin_base_url()) or (await get_watch_page_base_url())
         if watch_base or media_base:
             base_url = watch_base or media_base
             links_ready = True
@@ -4220,6 +4225,7 @@ def register_handlers(bot):
         raw_arg = args[1].strip()
         if raw_arg.lower() in ("off", "clear", "reset", "auto"):
             await settings_col.delete_one({"key": "admin_base_url"})
+            await db.site_settings.update_one({"_id": "runtime"}, {"$unset": {"admin_base_url": ""}})
             fallback = (await get_active_cloudflare_url()) or settings.BASE_URL
             return await message.reply(
                 "🔄 **Admin Base URL Override Cleared**\n\n"
@@ -4252,6 +4258,16 @@ def register_handlers(bot):
             settings.WEBSITE_URL = new_url
             os.environ["BASE_URL"] = new_url
             os.environ["WEBSITE_URL"] = new_url
+            await db.site_settings.update_one(
+                {"_id": "runtime"},
+                {"$set": {"admin_base_url": new_url, "updated_at": now}},
+                upsert=True,
+            )
+            if _miniapp_client_token:
+                try:
+                    await _set_miniapp_menu_button(_miniapp_client_token, new_url)
+                except Exception:
+                    pass
             rewritten = await rewrite_all_stored_catalog_buttons(new_url)
             await message.reply(
                 "🌐 **Base URL Updated Everywhere!**\n\n"
