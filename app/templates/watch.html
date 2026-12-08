@@ -377,6 +377,38 @@
     background-repeat:no-repeat!important;
   }
 
+
+  /* === Mobile Watch Zero-Cutoff & Clean Responsive Layout (v72) === */
+  .watch-grid > *, .watch-side, .watch-info-card, .watch-side-card, .p4u-seek-row, .p4u-below-bar{
+    min-width:0;max-width:100%;box-sizing:border-box;
+  }
+  .p4u-stage{touch-action:pan-y}
+  @media(max-width:768px){
+    .watch-grid{margin-top:6px;gap:12px;width:100%;max-width:100%}
+    .p4u-stage:not(:fullscreen):not(:-webkit-full-screen):not(.is-pseudo-fs):not(.is-landscape-rot){
+      width:100%!important;max-width:100%!important;margin-left:0!important;margin-right:0!important;
+      border-radius:14px!important;
+    }
+  }
+  @media(max-width:640px){
+    .p4u-stage:not(:fullscreen):not(:-webkit-full-screen):not(.is-pseudo-fs):not(.is-landscape-rot){
+      width:100%!important;margin-left:0!important;margin-right:0!important;border-radius:12px!important;
+    }
+    .p4u-top{padding:8px 10px 12px!important;gap:6px!important}
+    .p4u-titles{max-width:44%;min-width:0}
+    .p4u-top-actions{max-width:54%!important;gap:4px!important}
+    .p4u-seek-row{padding:8px 10px!important;gap:6px!important;flex-wrap:nowrap!important}
+    .p4u-seek-play{padding:0 9px!important;height:32px!important;font-size:11.5px!important}
+    .p4u-seek-time{min-width:34px!important;font-size:11px!important}
+    .p4u-below-bar{padding:8px 10px!important;gap:8px!important}
+    .p4u-ctrl-group{gap:5px!important}
+    .p4u-ep-nav-row .p4u-ep-pill{max-width:none!important;font-size:12px!important;padding:8px 10px!important}
+    .watch-info-card,.watch-side-card{padding:14px!important;border-radius:14px!important}
+    .watch-info-card h1{font-size:1.15rem!important;word-break:break-word}
+    .side-ep-tools{flex-wrap:wrap;gap:8px}
+    .side-ep-tools select,.side-ep-tools input{width:100%!important;min-width:0!important;flex:1 1 100%!important}
+  }
+
 </style>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">

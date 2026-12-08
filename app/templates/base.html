@@ -1139,7 +1139,7 @@ body.is-watch-view .side-browse { display: none; }
 
   
 /* === Universal Multi-Device Responsive & Performance Polish === */
-html,body{max-width:100%;overflow-x:hidden}
+html,body{max-width:100%;overflow-x:clip}
 body{padding-bottom:env(safe-area-inset-bottom,0px)}
 .row-track .card{contain:layout style;content-visibility:auto;contain-intrinsic-size:190px 310px}
 .filters::-webkit-scrollbar{display:none}
@@ -1213,6 +1213,24 @@ body::before{
   .foot-links{flex-wrap:wrap;gap:10px 14px!important}
   .pager{flex-wrap:wrap;gap:6px!important}
   .pager .pg-btn{min-width:36px;height:36px;padding:0 10px;font-size:12.5px}
+}
+
+
+/* === Mobile Scroll & Zero Right-Side Cutoff Fix (v72) === */
+html{max-width:100%;overflow-x:clip!important;-webkit-text-size-adjust:100%}
+body{max-width:100%;overflow-x:clip!important;touch-action:pan-y;-webkit-overflow-scrolling:touch}
+.main-wrap,.page-body{min-width:0;width:100%;max-width:100%;box-sizing:border-box}
+.main-wrap{overflow-x:clip}
+@media(max-width:640px){
+  .topbar{padding:10px 12px!important;gap:8px!important}
+  .page-body{padding:12px 12px 28px!important}
+  .brand-wordmark{font-size:1.05rem!important}
+  .search-form{min-width:0;width:100%}
+  .search-input{min-width:0;width:100%;font-size:14px}
+  .filters{gap:7px!important}
+  .filter-pill{padding:7px 12px!important;font-size:12.5px!important;white-space:nowrap;flex:0 0 auto}
+  .section-head{gap:8px;flex-wrap:wrap}
+  .section-title{font-size:1.05rem!important}
 }
 
 </style>
