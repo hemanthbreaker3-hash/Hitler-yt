@@ -756,15 +756,38 @@ function togglePlay() {
   const el = activeEl();
   const m = getMediaEl();
   if (!m && !el) return;
-  const target = m || el;
-  if (target.paused !== false) {
+  const isPlaying = !!((m && m.paused === false && !m.ended) || (el && el.paused === false && !el.ended));
+  if (!isPlaying) {
     forceUnmuteActive();
-    const p = (el && typeof el.play === 'function') ? el.play() : (target.play && target.play());
-    if (p && p.catch) p.catch(() => {});
+    let called = false;
+    if (el && typeof el.play === 'function') {
+      called = true;
+      const p = el.play();
+      if (p && p.catch) p.catch(() => {});
+    } else if (m && typeof m.play === 'function') {
+      called = true;
+      const p = m.play();
+      if (p && p.catch) p.catch(() => {});
+    }
+    if (!called && el && el.shadowRoot) {
+      const btn = el.shadowRoot.querySelector('button[aria-label*="play" i], button[title*="play" i]');
+      if (btn) btn.click();
+    }
   } else {
-    if (el && typeof el.pause === 'function') el.pause();
-    else if (target.pause) target.pause();
+    let paused = false;
+    try {
+      if (el && typeof el.pause === 'function') { el.pause(); paused = true; }
+      if (m && m !== el && typeof m.pause === 'function') { m.pause(); paused = true; }
+    } catch (_) {}
+    if (!paused || (el && el.paused === false)) {
+      try {
+        const btn = el && el.shadowRoot && el.shadowRoot.querySelector('button[aria-label*="pause" i], button[title*="pause" i]');
+        if (btn) btn.click();
+      } catch (_) {}
+    }
   }
+  syncPlayUI();
+  setTimeout(syncPlayUI, 80);
 }
 centerPlayBtn?.addEventListener('click', (e) => { e.stopPropagation(); togglePlay(); });
 
