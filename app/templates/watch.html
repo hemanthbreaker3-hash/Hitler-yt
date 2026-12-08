@@ -17,6 +17,13 @@
     border-radius:0!important;border:0!important;margin:0!important;
   }
   body.p4u-fs-lock{overflow:hidden!important}
+  .p4u-stage.is-landscape-rot{
+    position:fixed!important;top:50%!important;left:50%!important;
+    width:100dvh!important;height:100vw!important;max-width:none!important;max-height:none!important;
+    aspect-ratio:auto!important;margin:0!important;border-radius:0!important;border:0!important;
+    transform:translate(-50%,-50%) rotate(90deg)!important;transform-origin:center center!important;
+    z-index:99999!important;
+  }
 
   .p4u-backdrop{
     position:absolute;inset:0;background-size:cover;background-position:center;
@@ -276,6 +283,39 @@
   @media(min-width:961px){.watch-side{position:sticky;top:88px}}
   .ext-btn{display:inline-flex;align-items:center;justify-content:center;text-align:center;padding:9px 10px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid var(--line);font-size:12px;font-weight:700;transition:all .16s ease}
   .ext-btn:hover{border-color:var(--accent-2);background:rgba(34,211,238,.12);transform:translateY(-1px)}
+
+  /* Fullscreen / Landscape Bottom Control Dock (inside #playerWrapper) */
+  .p4u-fs-bottom{
+    display:none;position:absolute;left:0;right:0;bottom:0;z-index:45;
+    padding:22px max(14px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));
+    background:linear-gradient(0deg,rgba(5,6,11,.94) 0%,rgba(5,6,11,.68) 65%,transparent 100%);
+    flex-direction:column;gap:8px;pointer-events:auto;transition:opacity .22s ease,visibility .22s ease;
+  }
+  .p4u-stage:fullscreen .p4u-fs-bottom,
+  .p4u-stage:-webkit-full-screen .p4u-fs-bottom,
+  .p4u-stage.is-pseudo-fs .p4u-fs-bottom,
+  .p4u-stage.is-landscape-rot .p4u-fs-bottom{
+    display:flex;
+  }
+  .p4u-stage.controls-hidden .p4u-fs-bottom{
+    opacity:0!important;visibility:hidden!important;pointer-events:none!important;
+  }
+  .p4u-fs-seek{display:flex;align-items:center;gap:8px;width:100%}
+  .p4u-fs-acts{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+  .p4u-fs-group{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .p4u-fs-btn{
+    height:32px;padding:0 10px;border-radius:8px;border:1px solid rgba(255,255,255,.22);
+    background:rgba(12,16,28,.82);color:#fff;font-size:11.5px;font-weight:700;cursor:pointer;
+    display:inline-flex;align-items:center;gap:4px;white-space:nowrap;
+  }
+  .p4u-fs-btn:hover{border-color:var(--accent);background:rgba(255,144,0,.22)}
+  .p4u-stage:fullscreen .p4u-pop,
+  .p4u-stage:-webkit-full-screen .p4u-pop,
+  .p4u-stage.is-pseudo-fs .p4u-pop,
+  .p4u-stage.is-landscape-rot .p4u-pop{
+    bottom:92px!important;max-height:calc(100% - 148px)!important;
+  }
+
 </style>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
@@ -355,6 +395,28 @@
         </div>
       </div>
 
+      <div class="p4u-fs-bottom" id="p4uFsBottom">
+        <div class="p4u-fs-seek">
+          <button type="button" class="p4u-fs-btn" id="fsPlayBtn">▶ Play</button>
+          <span class="p4u-seek-time" id="fsCurTime">0:00</span>
+          <input type="range" class="p4u-seek-range" id="fsSeekRange" min="0" max="1000" value="0" step="1" aria-label="Seek video fullscreen">
+          <span class="p4u-seek-time" id="fsDurTime">0:00</span>
+        </div>
+        <div class="p4u-fs-acts">
+          <div class="p4u-fs-group">
+            <button type="button" class="p4u-fs-btn" id="fsBack10Btn">-10s</button>
+            <button type="button" class="p4u-fs-btn" id="fsFwd10Btn">+10s</button>
+            <button type="button" class="p4u-fs-btn" id="fsAudioBtn">🔊 Audio</button>
+            <button type="button" class="p4u-fs-btn" id="fsSubBtn">💬 Subtitles</button>
+            <button type="button" class="p4u-fs-btn" id="fsSwitchBtn">Switch</button>
+          </div>
+          <div class="p4u-fs-group">
+            <button type="button" class="p4u-fs-btn" id="fsHideBtn">👁 Hide</button>
+            <button type="button" class="p4u-fs-btn" id="fsExitBtn">✕ Exit</button>
+          </div>
+        </div>
+      </div>
+
       <div class="p4u-pop quality-pop" id="switchPop" role="menu">
         <div class="pop-title">Switch Quality / Stream</div>
         <div id="switchPopList"></div>
@@ -381,6 +443,7 @@
       <span class="p4u-seek-time" id="p4uCurTime">0:00</span>
       <input type="range" class="p4u-seek-range" id="p4uSeekRange" min="0" max="1000" value="0" step="1" aria-label="Seek video">
       <span class="p4u-seek-time" id="p4uDurTime">0:00</span>
+      <button type="button" class="p4u-seek-play" id="pcLandscapeBtn" aria-label="Landscape Fullscreen">⛶ Landscape</button>
     </div>
 
     <div class="p4u-below-bar">
@@ -797,6 +860,8 @@ function syncPlayUI() {
   wrapper.classList.toggle('is-playing', playing);
   const ppBtn = document.getElementById('pcPlayPauseBtn');
   if (ppBtn) ppBtn.textContent = playing ? '⏸ Pause' : '▶ Play';
+  const fsPpBtn = document.getElementById('fsPlayBtn');
+  if (fsPpBtn) fsPpBtn.textContent = playing ? '⏸ Pause' : '▶ Play';
 }
 document.getElementById('pcPlayPauseBtn')?.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -836,8 +901,8 @@ document.getElementById('copyStreamUrlBtn')?.addEventListener('click', () => {
 
 // Keyboard shortcuts
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && wrapper.classList.contains('is-pseudo-fs')) {
-    e.preventDefault(); exitPseudoFullscreen(); return;
+  if (e.key === 'Escape' && (wrapper.classList.contains('is-pseudo-fs') || wrapper.classList.contains('is-landscape-rot'))) {
+    e.preventDefault(); wrapper.classList.remove('is-landscape-rot'); exitPseudoFullscreen(); return;
   }
   if (e.target && /^(INPUT|TEXTAREA|SELECT)$/i.test(e.target.tagName)) return;
   const el = activeEl();
@@ -1070,7 +1135,10 @@ window.__refreshExternalPlayers = initExternalPlayers;
 initExternalPlayers();
 
 lpBtn?.addEventListener('click', (e) => {
-  e.stopPropagation(); swPop?.classList.remove('open'); lpPop?.classList.toggle('open');
+  e.stopPropagation();
+  if (wrapper.classList.contains('controls-hidden') && typeof window.togglePlayerControls === 'function') window.togglePlayerControls(true);
+  swPop?.classList.remove('open'); document.getElementById('audioPop')?.classList.remove('open'); document.getElementById('subPop')?.classList.remove('open');
+  lpPop?.classList.toggle('open');
 });
 
 document.getElementById('pcDownloadBtn')?.addEventListener('click', (e) => {
@@ -1141,7 +1209,7 @@ document.getElementById('pcShareBtn')?.addEventListener('click', (e) => {
 const topFsBtn = document.getElementById('pcTopFsBtn');
 const topFsIcon = document.getElementById('topFsIcon');
 function isFullscreenActive() {
-  return !!(document.fullscreenElement || document.webkitFullscreenElement || wrapper.classList.contains('is-pseudo-fs'));
+  return !!(document.fullscreenElement || document.webkitFullscreenElement || wrapper.classList.contains('is-pseudo-fs') || wrapper.classList.contains('is-landscape-rot'));
 }
 function syncFullscreenUI() {
   const isFull = isFullscreenActive();
@@ -1150,7 +1218,49 @@ function syncFullscreenUI() {
     : '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>';
   if (topFsIcon) topFsIcon.innerHTML = path;
   if (topFsBtn) topFsBtn.title = isFull ? 'Exit Fullscreen' : 'Fullscreen';
+  const lsBtn = document.getElementById('pcLandscapeBtn');
+  if (lsBtn) lsBtn.textContent = isFull ? '✕ Exit' : '⛶ Landscape';
 }
+async function toggleLandscapeFullscreen() {
+  if (isFullscreenActive()) {
+    wrapper.classList.remove('is-landscape-rot');
+    try { if (screen.orientation && typeof screen.orientation.unlock === 'function') screen.orientation.unlock(); } catch (_) {}
+    if (document.fullscreenElement || document.webkitFullscreenElement || wrapper.classList.contains('is-pseudo-fs')) {
+      toggleFullscreen();
+    } else {
+      document.body.classList.remove('p4u-fs-lock');
+      syncFullscreenUI();
+    }
+    return;
+  }
+  const isPortrait = window.innerHeight > window.innerWidth;
+  toggleFullscreen();
+  let locked = false;
+  try {
+    if (screen.orientation && typeof screen.orientation.lock === 'function') {
+      await screen.orientation.lock('landscape');
+      locked = true;
+    }
+  } catch (_) {}
+  if (!locked && isPortrait) {
+    setTimeout(() => {
+      if (window.innerHeight > window.innerWidth) {
+        if (document.fullscreenElement || document.webkitFullscreenElement) {
+          const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
+          try { Promise.resolve(exitFn && exitFn.call(document)).catch(() => {}); } catch (_) {}
+        }
+        wrapper.classList.remove('is-pseudo-fs');
+        wrapper.classList.add('is-landscape-rot');
+        document.body.classList.add('p4u-fs-lock');
+        syncFullscreenUI();
+      }
+    }, 180);
+  }
+}
+document.getElementById('pcLandscapeBtn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleLandscapeFullscreen();
+});
 function enterPseudoFullscreen() {
   wrapper.classList.add('is-pseudo-fs');
   document.body.classList.add('p4u-fs-lock');
@@ -2249,6 +2359,75 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
     mp.addEventListener(ev, sync);
   });
   setInterval(sync, 500);
+})();
+(function setupFsBottomControls(){
+  const fsPlay = document.getElementById('fsPlayBtn');
+  const fsBack = document.getElementById('fsBack10Btn');
+  const fsFwd = document.getElementById('fsFwd10Btn');
+  const fsAudio = document.getElementById('fsAudioBtn');
+  const fsSub = document.getElementById('fsSubBtn');
+  const fsSw = document.getElementById('fsSwitchBtn');
+  const fsHide = document.getElementById('fsHideBtn');
+  const fsExit = document.getElementById('fsExitBtn');
+  const fsRange = document.getElementById('fsSeekRange');
+  const fsCur = document.getElementById('fsCurTime');
+  const fsDur = document.getElementById('fsDurTime');
+
+  document.getElementById('p4uFsBottom')?.addEventListener('click', (e) => e.stopPropagation());
+  fsPlay?.addEventListener('click', (e) => { e.stopPropagation(); togglePlay(); });
+  fsBack?.addEventListener('click', (e) => { e.stopPropagation(); document.getElementById('pcSeekBackBtn')?.click(); });
+  fsFwd?.addEventListener('click', (e) => { e.stopPropagation(); document.getElementById('pcSeekFwdBtn')?.click(); });
+  fsAudio?.addEventListener('click', (e) => { e.stopPropagation(); document.getElementById('pcTopAudioBtn')?.click(); });
+  fsSub?.addEventListener('click', (e) => { e.stopPropagation(); document.getElementById('pcTopSubBtn')?.click(); });
+  fsSw?.addEventListener('click', (e) => { e.stopPropagation(); document.getElementById('pcTopSwitchBtn')?.click(); });
+  fsHide?.addEventListener('click', (e) => { e.stopPropagation(); if (typeof window.togglePlayerControls === 'function') window.togglePlayerControls(false); });
+  fsExit?.addEventListener('click', (e) => { e.stopPropagation(); toggleLandscapeFullscreen(); });
+
+  if (fsRange && mp) {
+    let draggingFs = false;
+    const fmt = (sec) => {
+      const s = Math.max(0, Math.floor(Number(sec) || 0));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      return h > 0 ? (h + ':' + String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0')) : (m + ':' + String(r).padStart(2, '0'));
+    };
+    const syncFs = () => {
+      if (draggingFs) return;
+      const m = getMediaEl();
+      const cur = Number((mp && mp.currentTime) || (m && m.currentTime) || 0);
+      const dur = Number((mp && mp.duration) || (m && m.duration) || 0);
+      if (fsCur) fsCur.textContent = fmt(cur);
+      if (fsDur) fsDur.textContent = dur > 0 && isFinite(dur) ? fmt(dur) : '0:00';
+      if (dur > 0 && isFinite(dur)) {
+        const pct = Math.min(1000, Math.max(0, Math.round((cur / dur) * 1000)));
+        fsRange.value = String(pct);
+        fsRange.style.background = 'linear-gradient(90deg, var(--accent, #ff9000) ' + (pct / 10) + '%, rgba(255,255,255,.22) ' + (pct / 10) + '%)';
+      }
+    };
+    fsRange.addEventListener('input', () => {
+      draggingFs = true;
+      const m = getMediaEl();
+      const dur = Number((mp && mp.duration) || (m && m.duration) || 0);
+      if (dur > 0 && isFinite(dur)) {
+        const pct = Number(fsRange.value) / 1000;
+        if (fsCur) fsCur.textContent = fmt(pct * dur);
+        fsRange.style.background = 'linear-gradient(90deg, var(--accent, #ff9000) ' + (pct * 100) + '%, rgba(255,255,255,.22) ' + (pct * 100) + '%)';
+      }
+    });
+    fsRange.addEventListener('change', () => {
+      const m = getMediaEl();
+      const dur = Number((mp && mp.duration) || (m && m.duration) || 0);
+      if (dur > 0 && isFinite(dur)) {
+        const target = (Number(fsRange.value) / 1000) * dur;
+        try { mp.currentTime = target; } catch (_) {}
+        try { if (m && m !== mp) m.currentTime = target; } catch (_) {}
+      }
+      draggingFs = false;
+    });
+    ['timeupdate', 'loadedmetadata', 'durationchange', 'seeked', 'playing'].forEach((ev) => mp.addEventListener(ev, syncFs));
+    setInterval(syncFs, 500);
+  }
 })();
 window.__bootMoviPlayer();
 </script>
