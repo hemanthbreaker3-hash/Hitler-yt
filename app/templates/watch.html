@@ -359,6 +359,24 @@
   .p4u-stage.is-playing:not(.is-loading) .p4u-frame-preview{opacity:0}
   .p4u-stage.has-live-frame:not(.is-loading):not(.is-paused-preview) .p4u-frame-preview{opacity:0}
 
+
+  /* === Watch Page v71 Layout, Select Arrow & Below-Bar Polish === */
+  .p4u-below-bar{display:flex!important;flex-direction:column!important;gap:8px!important;align-items:stretch!important}
+  .p4u-ctrl-group{display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;width:100%}
+  .p4u-ep-nav-row{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding-top:6px;border-top:1px solid rgba(255,255,255,.07)}
+  .p4u-ep-nav-row .p4u-ep-pill{flex:1 1 0;justify-content:center;max-width:220px}
+  .p4u-circle-btn,.p4u-back-btn{width:33px;height:33px}
+  .p4u-top-actions{gap:5px}
+  .side-ep-tools select{
+    appearance:none;-webkit-appearance:none;
+    padding:8px 28px 8px 10px!important;
+    background-color:rgba(12,16,28,.92)!important;
+    background-image:linear-gradient(45deg,transparent 50%,#9ca3af 50%),linear-gradient(135deg,#9ca3af 50%,transparent 50%)!important;
+    background-position:calc(100% - 14px) calc(50% - 2px),calc(100% - 9px) calc(50% - 2px)!important;
+    background-size:5px 5px,5px 5px!important;
+    background-repeat:no-repeat!important;
+  }
+
 </style>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
@@ -491,7 +509,6 @@
     </div>
 
     <div class="p4u-below-bar">
-      <button type="button" class="p4u-ep-pill" id="prevGroupBtn" disabled>← Previous</button>
       <div class="p4u-ctrl-group">
         <button type="button" class="p4u-up-btn" id="pcSeekBackBtn" title="Rewind 10s">-10s</button>
         <button type="button" class="p4u-up-btn" id="pcSeekFwdBtn" title="Forward 10s">+10s</button>
@@ -510,7 +527,10 @@
         <button type="button" class="p4u-up-btn" id="pcSwitchBtn">Switch</button>
         <button type="button" class="p4u-up-btn" id="pcHideCtrlBtn" aria-pressed="false" title="Hide or show player overlay controls">👁 Hide Controls</button>
       </div>
-      <button type="button" class="p4u-ep-pill" id="nextGroupBtn" disabled>Next Episode →</button>
+      <div class="p4u-ep-nav-row">
+        <button type="button" class="p4u-ep-pill" id="prevGroupBtn" disabled>← Previous</button>
+        <button type="button" class="p4u-ep-pill" id="nextGroupBtn" disabled>Next Episode →</button>
+      </div>
     </div>
 
     {% if _wg and _wg|length >= 1 %}
@@ -718,8 +738,17 @@ function goToGroupButton(gi, bi) {
     document.querySelectorAll('#sideEpList .side-ep-btn').forEach((el) => {
       el.classList.toggle('active', Number(el.dataset.gidx) === GROUP_INDEX);
     });
-    const langEl = document.querySelector('.p4u-lang');
-    if (langEl && btn.name) langEl.textContent = btn.name;
+    const subEl = document.querySelector('.p4u-sub');
+    if (subEl && btn.name) {
+      subEl.innerHTML = '<span class="p4u-lang">' + String(btn.name).replace(/</g, '&lt;') + '</span>';
+      fetch(PLAY_ORIGIN + '/stream/' + newCode, { method: 'HEAD' }).then((r) => {
+        const len = Number(r.headers.get('content-length') || 0);
+        if (len > 0 && SHORT_CODE === newCode) {
+          const mb = (len / (1024 * 1024)).toFixed(2) + ' MB';
+          subEl.innerHTML = mb + ' · <span class="p4u-lang">' + String(btn.name).replace(/</g, '&lt;') + '</span>';
+        }
+      }).catch(() => {});
+    }
     const titleEl = document.querySelector('.p4u-title');
     if (titleEl && g.name) {
       const baseTitle = {{ (title_page.title if title_page else file.filename)|tojson }};
@@ -1231,7 +1260,7 @@ lpBtn?.addEventListener('click', (e) => {
 });
 
 document.getElementById('pcDownloadBtn')?.addEventListener('click', (e) => {
-  e.stopPropagation();
+  e.stopPropagation(); closeAllPlayerPops();
   const tg = window.Telegram && window.Telegram.WebApp;
   if (tg && tg.initData && typeof tg.openLink === 'function') {
     tg.openLink(new URL(DL_URL, window.location.origin).toString(), { try_instant_view: false });
@@ -1253,7 +1282,7 @@ document.getElementById('infoDlBtn')?.addEventListener('click', (e) => {
 });
 
 document.getElementById('pcFitBtn')?.addEventListener('click', (e) => {
-  e.stopPropagation();
+  e.stopPropagation(); closeAllPlayerPops();
   const el = activeEl();
   if (!el) return;
   const cover = el.classList.toggle('player-fit-cover');
@@ -1266,7 +1295,7 @@ document.getElementById('pcFitBtn')?.addEventListener('click', (e) => {
 });
 
 document.getElementById('pcRetryBtn')?.addEventListener('click', (e) => {
-  e.stopPropagation();
+  e.stopPropagation(); closeAllPlayerPops();
   stallRetries = 0; recoveryInFlight = false; clearStallWatch();
   if (!customElements.get('movi-player')) {
     if (typeof window.__bootMoviPlayer === 'function') window.__bootMoviPlayer();
@@ -1284,7 +1313,8 @@ document.getElementById('pcShareBtn')?.addEventListener('click', (e) => {
     tg.openTelegramLink('https://t.me/share/url?url=' + encodeURIComponent(location.href) + '&text=' + encodeURIComponent(document.title || 'Watch'));
     return;
   }
-  if (navigator.share) {
+  closeAllPlayerPops();
+  if (navigator.share && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '')) {
     navigator.share({ title: document.title, url: location.href }).then(() => {
       showToast('Shared!');
     }).catch((err) => {
@@ -1312,7 +1342,15 @@ function syncFullscreenUI() {
   const lsBtn = document.getElementById('pcLandscapeBtn');
   if (lsBtn) lsBtn.textContent = isFull ? '✕ Exit' : '⛶ Landscape';
 }
+
+function closeAllPlayerPops() {
+  ['switchPop', 'laptopPop', 'audioPop', 'subPop'].forEach((id) => {
+    document.getElementById(id)?.classList.remove('open');
+  });
+}
+
 function toggleLandscapeFullscreen() {
+  closeAllPlayerPops();
   if (isFullscreenActive()) {
     wrapper.classList.remove('is-landscape-rot');
     try { if (screen.orientation && typeof screen.orientation.unlock === 'function') screen.orientation.unlock(); } catch (_) {}
@@ -1326,10 +1364,17 @@ function toggleLandscapeFullscreen() {
   }
   const isPortrait = window.innerHeight > window.innerWidth;
   toggleFullscreen();
+  if (!isPortrait) {
+    // Desktop / already landscape: guarantee fullscreen engages (native or pseudo-fs) without touching playback time
+    setTimeout(() => {
+      if (!isFullscreenActive()) enterPseudoFullscreen();
+    }, 120);
+    return;
+  }
   try {
     if (screen.orientation && typeof screen.orientation.lock === 'function') {
       Promise.resolve(screen.orientation.lock('landscape')).catch(() => {
-        if (isPortrait && window.innerHeight > window.innerWidth) {
+        if (window.innerHeight > window.innerWidth) {
           if (document.fullscreenElement || document.webkitFullscreenElement) {
             const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
             try { Promise.resolve(exitFn && exitFn.call(document)).catch(() => {}); } catch (_) {}
@@ -1340,7 +1385,7 @@ function toggleLandscapeFullscreen() {
           syncFullscreenUI();
         }
       });
-    } else if (isPortrait) {
+    } else {
       setTimeout(() => {
         if (window.innerHeight > window.innerWidth) {
           wrapper.classList.remove('is-pseudo-fs');
@@ -2072,9 +2117,10 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
     if (!audioList) return;
     const tracks = getMoviAudioTracks();
     audioList.innerHTML = '';
-    if (audioBtn) {
-      audioBtn.textContent = tracks.length > 1 ? ('🔊 Audio (' + tracks.length + ')') : '🔊 Audio';
-    }
+    const aLbl = tracks.length > 1 ? ('🔊 Audio (' + tracks.length + ')') : '🔊 Audio';
+    if (audioBtn) audioBtn.textContent = aLbl;
+    const fsAudEl = document.getElementById('fsAudioBtn');
+    if (fsAudEl) fsAudEl.textContent = aLbl;
     if (!tracks.length) {
       const empty = document.createElement('div');
       empty.style.cssText = 'padding:10px 12px;font-size:12px;color:#94a3b8;line-height:1.45';
@@ -2101,9 +2147,10 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
     if (!subList) return;
     const tracks = getMoviSubtitleTracks();
     subList.innerHTML = '';
-    if (subBtn) {
-      subBtn.textContent = tracks.length > 0 ? ('💬 Subtitles (' + tracks.length + ')') : '💬 Subtitles';
-    }
+    const sLbl = tracks.length > 0 ? ('💬 Subtitles (' + tracks.length + ')') : '💬 Subtitles';
+    if (subBtn) subBtn.textContent = sLbl;
+    const fsSubEl = document.getElementById('fsSubBtn');
+    if (fsSubEl) fsSubEl.textContent = tracks.length > 0 ? ('💬 Sub (' + tracks.length + ')') : '💬 Sub';
     const offBtn = document.createElement('button');
     offBtn.type = 'button';
     const anyActive = tracks.some(t => t.active);
