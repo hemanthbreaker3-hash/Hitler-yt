@@ -39,11 +39,7 @@
   movi-player.player-fit-cover,movi-player.player-fit-cover::part(video){object-fit:cover!important}
   movi-player.player-fit-contain,movi-player.player-fit-contain::part(video){object-fit:contain!important}
 
-  /* Keep movi-player video/canvas visible; hide only built-in control bars & buttons */
-  movi-player::part(video){
-    display:block!important;opacity:1!important;visibility:visible!important;
-    width:100%!important;height:100%!important;object-fit:contain!important;
-  }
+  /* Keep movi-player video/canvas native; hide built-in control bars visually without breaking layout */
   movi-player::part(controls),
   movi-player::part(bottom-controls),
   movi-player::part(control-bar),
@@ -52,7 +48,7 @@
   movi-player::part(top-bar),
   movi-player::part(play-button),
   movi-player::part(spinner){
-    display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;
+    opacity:0!important;visibility:hidden!important;pointer-events:none!important;
   }
 
   /* Center Play Button (visible when paused or autoplay blocked) */
@@ -1553,27 +1549,25 @@ function renderSwitchMenu() {
     if (nextSw) { mp.setAttribute('sw', ''); triedSoftDecode = true; }
     else { mp.removeAttribute('sw'); triedSoftDecode = false; }
     stallRetries = 0; recoveryInFlight = false; clearStallWatch();
-    loadStreamOnActive(usedBackendFallback ? BACKEND_STREAM_URL : STREAM_URL, null, nextSw ? 'Switched to HITLER YT software decoding…' : 'Switched to hardware decoding…');
+    loadStreamOnActive(usedBackendFallback ? BACKEND_STREAM_URL : STREAM_URL, null, nextSw ? 'Switched to AniMovieszoneflix software decoding…' : 'Switched to hardware decoding…');
     renderSwitchMenu();
   };
   swList.appendChild(swDecBtn);
   const reloadBtn = document.createElement('button');
   reloadBtn.type = 'button';
-  reloadBtn.textContent = '↻ Reload HITLER YT Player';
+  reloadBtn.textContent = '↻ Reload AniMovieszoneflix Player';
   reloadBtn.onclick = (e) => {
     e.stopPropagation();
     swPop.classList.remove('open');
     stallRetries = 0; recoveryInFlight = false; clearStallWatch();
-    loadStreamOnActive(STREAM_URL, null, 'Reloading HITLER YT Player…');
+    loadStreamOnActive(STREAM_URL, null, 'Reloading AniMovieszoneflix Player…');
   };
   swList.appendChild(reloadBtn);
 }
 
 function toggleSwitchPop(e) {
   e.stopPropagation();
-  lpPop?.classList.remove('open');
-  document.getElementById('audioPop')?.classList.remove('open');
-  document.getElementById('subPop')?.classList.remove('open');
+  if (typeof window.__closeOtherPops === 'function') window.__closeOtherPops('switchPop');
   if (wrapper.classList.contains('controls-hidden') && typeof window.togglePlayerControls === 'function') {
     window.togglePlayerControls(true);
   }
@@ -1736,7 +1730,7 @@ initExternalPlayers();
 lpBtn?.addEventListener('click', (e) => {
   e.stopPropagation();
   if (wrapper.classList.contains('controls-hidden') && typeof window.togglePlayerControls === 'function') window.togglePlayerControls(true);
-  swPop?.classList.remove('open'); document.getElementById('audioPop')?.classList.remove('open'); document.getElementById('subPop')?.classList.remove('open');
+  if (typeof window.__closeOtherPops === 'function') window.__closeOtherPops('laptopPop');
   lpPop?.classList.toggle('open');
 });
 
@@ -1780,7 +1774,7 @@ document.getElementById('pcRetryBtn')?.addEventListener('click', (e) => {
   stallRetries = 0; recoveryInFlight = false; clearStallWatch();
   if (!customElements.get('movi-player')) {
     if (typeof window.__bootMoviPlayer === 'function') window.__bootMoviPlayer();
-    else showToast('HITLER YT Player is still loading — please wait a moment');
+    else showToast('AniMovieszoneflix Player is still loading — please wait a moment');
     return;
   }
   const url = STREAM_URL;
@@ -2194,21 +2188,21 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
 
 
 (function rebrandPlayerShadow(){
-  const brand = 'HITLER YT';
+  const brand = 'AniMovieszoneflix';
   const SCROLL_STYLE_ID = 'amz-track-scroll-style';
   const SCROLL_CSS = `
     video,canvas,[part="video"]{
-      display:block !important;opacity:1 !important;visibility:visible !important;
-      width:100% !important;height:100% !important;object-fit:contain !important;
-      position:relative !important;z-index:5 !important;
+      opacity:1 !important;visibility:visible !important;
     }
     [part*="subtitle"],[part*="caption"],[class*="subtitle-display"],[class*="caption-display"],[class*="cue"]{
-      display:block !important;opacity:1 !important;visibility:visible !important;
+      opacity:1 !important;visibility:visible !important;
     }
     [class*="transcript"]:not(:has(video)):not(:has(canvas)),
     [part*="transcript"]:not(:has(video)):not(:has(canvas)),
     [class*="drawer"]:not(:has(video)):not(:has(canvas)),
-    [part*="drawer"]:not(:has(video)):not(:has(canvas)),
+    [part*="drawer"]:not(:has(video)):not(:has(canvas)){
+      display:none !important;opacity:0 !important;visibility:hidden !important;pointer-events:none !important;
+    }
     [part*="controls"]:not(:has(video)):not(:has(canvas)),
     [part*="bottom-controls"]:not(:has(video)):not(:has(canvas)),
     [part*="control-bar"]:not(:has(video)):not(:has(canvas)),
@@ -2224,7 +2218,7 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
     [class*="center-play"]:not(:has(video)):not(:has(canvas)),
     [class*="spinner"]:not(:has(video)):not(:has(canvas)),
     [role="menu"],[role="listbox"]{
-      display:none !important;opacity:0 !important;visibility:hidden !important;pointer-events:none !important;
+      opacity:0 !important;visibility:hidden !important;pointer-events:none !important;
     }
     [role="menu"]:not([class*="bar"]),
     [role="listbox"]:not([class*="bar"]),
@@ -2802,7 +2796,7 @@ function forceMoviSoftwareAttributeReload() {
   const activeUrl = (usedBackendFallback && BACKEND_STREAM_URL) ? BACKEND_STREAM_URL : STREAM_URL;
   if (typeof window.__remountMoviWithSw === 'function') return window.__remountMoviWithSw(activeUrl, curT, 'Switching to software decode…');
   if (!mp.hasAttribute('sw')) mp.setAttribute('sw', '');
-  showToast('Using HITLER YT software decoding…');
+  showToast('Using AniMovieszoneflix software decoding…');
   recoverStream(activeUrl);
   return true;
 }
@@ -2821,7 +2815,7 @@ function tryMoviSoftwareDecode(fromErrorEvent) {
         triedSoftDecode = true;
         if (!mp.hasAttribute('sw')) mp.setAttribute('sw', '');
         try { if (typeof renderSwitchMenu === 'function') renderSwitchMenu(); } catch (_) {}
-        showToast('Using HITLER YT software decoding…');
+        showToast('Using AniMovieszoneflix software decoding…');
         softBtn.click();
         setTimeout(() => {
           try {
@@ -2994,7 +2988,7 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
     });
   } catch (_) {
     hideLoading();
-    showToast('HITLER YT Player failed to load — tap Retry or use External Player');
+    showToast('AniMovieszoneflix Player failed to load — tap Retry or use External Player');
   }
 };
 // Save to Continue Watching list
@@ -3430,37 +3424,7 @@ window.__remountMoviWithSw = function(url, resumeAt, toastMsg) {
   return true;
 };
 
-// Auto-detect black canvas (10-bit HEVC hardware decode failure) and switch to software decode
-(function watchBlackCanvas(){
-  let blackChecks = 0;
-  const timer = setInterval(() => {
-    if (triedSoftDecode || !mp) { clearInterval(timer); return; }
-    const m = getMediaEl();
-    const ct = Number((mp && mp.currentTime) || (m && m.currentTime) || 0);
-    const playing = !!(wrapper.classList.contains('is-playing') && ct > 2.0);
-    if (!playing) return;
-    try {
-      const cvs = mp.shadowRoot && mp.shadowRoot.querySelector('canvas');
-      if (cvs && cvs.width > 16 && cvs.height > 16) {
-        const ctx = cvs.getContext('2d', { willReadFrequently: true });
-        if (ctx) {
-          let nonBlack = false;
-          for (const [rx, ry] of [[0.25,0.25],[0.5,0.5],[0.75,0.25],[0.25,0.75],[0.75,0.75]]) {
-            const px = ctx.getImageData(Math.floor(cvs.width * rx), Math.floor(cvs.height * ry), 1, 1).data;
-            if (px[0] > 4 || px[1] > 4 || px[2] > 4) { nonBlack = true; break; }
-          }
-          if (nonBlack) { clearInterval(timer); return; }
-          blackChecks++;
-          if (blackChecks >= 3) {
-            clearInterval(timer);
-            triedSoftDecode = true;
-            window.__remountMoviWithSw(null, ct, 'Switching to software decode for crisp video…');
-          }
-        }
-      }
-    } catch (_) {}
-  }, 1200);
-})();
+// Normal movi-player hardware/wasm playback preserved without auto-switching to software decode
 
 window.__bootMoviPlayer();
 </script>

@@ -1,4 +1,4 @@
-HITLER YT — SINGLE VPS DEPLOYMENT
+AniMovieszoneflix — SINGLE VPS DEPLOYMENT
 
 1) Copy/paste the contents of deploy-one-command.sh into your VPS terminal,
    OR run it from the cloned project directory after obtaining the ZIP.
@@ -35,3 +35,8 @@ The tunnel is managed by the web application and restarts with the container.
 # High-speed multi-session download (optional)
 export SESSIONS=session1,session2,session3,session4
 export STREAM_CHUNK_SIZE=1048576
+
+
+### Dynu DDNS (bot-managed)
+
+Dynu credentials (API Key, OAuth2 Client ID/Secret, or DDNS username/password) are not deployment prompts or environment variables. Configure, test, and remove Dynu entirely through the Telegram bot admin commands (`/dynu`, `/dynuhost`, `/dynukey`, `/dynuoauth`, `/dynuuser`, `/dynupass`, `/dynu test`, `/dynu off`). Credentials are encrypted at rest in MongoDB by the bot.

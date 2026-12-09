@@ -59,7 +59,6 @@ async def lifespan(app: FastAPI):
         await create_indexes()
         await load_custom_settings()
         await seed_categories()
-        # Background: fill landscape backdrops for existing catalog pages from TMDB
         async def _bg_backfill():
             try:
                 await backfill_tmdb_backdrops(limit=100)
@@ -138,7 +137,7 @@ async def lifespan(app: FastAPI):
         _asyncio.create_task(_retry_secondary_bots())
         if getattr(settings, "BASE_URL", None):
             os.environ["BASE_URL"] = str(settings.BASE_URL).rstrip("/")
-        logger.info("HITLER YT service started (cbgram)")
+        logger.info("AniMovieszoneflix service started (cbgram)")
         yield
     finally:
         try:
@@ -148,16 +147,18 @@ async def lifespan(app: FastAPI):
         except Exception:
             pass
         from app.utils.duckdns import stop_duckdns_updater
-        from app.utils.dynu import stop_updater as stop_dynu_updater
         await stop_duckdns_updater()
+        from app.utils.dynu import stop_updater as stop_dynu_updater
         await stop_dynu_updater()
+        from app.utils.dynv6 import stop_dynv6_updater
+        await stop_dynv6_updater()
         await stop_cloudflare_auto_tunnel()
         await session_manager.stop()
         mongo_client.close()
-        logger.info("HITLER YT service stopped")
+        logger.info("AniMovieszoneflix service stopped")
 
 
-app = FastAPI(title="HITLER YT Media & Anime Service", lifespan=lifespan)
+app = FastAPI(title="AniMovieszoneflix Media & Anime Service", lifespan=lifespan)
 
 
 @app.middleware("http")
@@ -280,7 +281,7 @@ async def health():
     vercel_url = await get_active_vercel_website_url()
     return {
         "status": "ok" if mongo_status == "ok" else "degraded",
-        "service": "HITLER YT",
+        "service": "AniMovieszoneflix",
         "database": mongo_status,
         "telegram_sessions": sessions,
         "download_ready": mongo_status == "ok" and sessions > 0,
@@ -464,8 +465,7 @@ _TRACKS_CACHE_TTL = 600.0
 
 
 async def _get_file_cached(short_code: str):
-    import time as _t
-    now = _t.monotonic()
+    now = time.monotonic()
     hit = _FILE_META_CACHE.get(short_code)
     if hit and (now - hit[1]) < 120.0:
         return hit[0]
@@ -482,7 +482,6 @@ async def _get_file_cached(short_code: str):
 @app.api_route("/dl/{short_code}/{extra_name:path}", methods=["GET", "HEAD"])
 @app.api_route("/stream/{short_code}", methods=["GET", "HEAD"])
 @app.api_route("/stream/{short_code}/{extra_name:path}", methods=["GET", "HEAD"])
-
 async def stream_file(request: Request, short_code: str, extra_name: str = ""):
     """
     Public download (/dl/) and stream (/stream/) endpoint for any user in Chrome, 1DM, ADM, IDM, or players.
@@ -504,60 +503,6 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
     file_data = await _get_file_cached(short_code)
     if not file_data:
         raise HTTPException(status_code=404, detail="File not found")
-    ext_url = file_data.get("external_url")
-    if ext_url:
-        import httpx as _httpx
-        from starlette.responses import StreamingResponse
-        from starlette.background import BackgroundTask
-        req_headers = {}
-        if request.headers.get("range"):
-            req_headers["Range"] = request.headers["range"]
-        _client = _httpx.AsyncClient(follow_redirects=True, timeout=30.0)
-        try:
-            _req = _client.build_request(request.method, ext_url, headers=req_headers)
-            _resp = await _client.send(_req, stream=True)
-            if _resp.status_code >= 400:
-                await _resp.aclose()
-                await _client.aclose()
-                raise HTTPException(status_code=410, detail="Download link is dead")
-            resp_headers = {}
-            for _h in ("content-type", "content-length", "content-range", "accept-ranges", "content-disposition"):
-                if _resp.headers.get(_h):
-                    resp_headers[_h] = _resp.headers[_h]
-            if "accept-ranges" not in resp_headers:
-                resp_headers["accept-ranges"] = "bytes"
-            async def _cleanup():
-                await _resp.aclose()
-                await _client.aclose()
-            return StreamingResponse(
-                _resp.aiter_bytes(chunk_size=1048576),
-                status_code=_resp.status_code,
-                headers=resp_headers,
-                media_type=resp_headers.get("content-type") or file_data.get("mime_type") or "video/mp4",
-                background=BackgroundTask(_cleanup),
-            )
-        except HTTPException:
-            raise
-        except Exception as _exc:
-            await _client.aclose()
-            raise HTTPException(status_code=410, detail="Download link is dead or unreachable") from _exc
-    ext_url = file_data.get("external_url")
-    if ext_url:
-        import httpx as _httpx
-        try:
-            async with _httpx.AsyncClient(follow_redirects=True, timeout=6.0) as _hc:
-                _r = await _hc.head(ext_url)
-                if _r.status_code in (403, 405, 501):
-                    async with _hc.stream("GET", ext_url, headers={"Range": "bytes=0-0"}) as _gr:
-                        _st = _gr.status_code
-                else:
-                    _st = _r.status_code
-                if _st >= 400:
-                    raise HTTPException(status_code=410, detail="Watch link is dead (source download link is offline)")
-        except HTTPException:
-            raise
-        except Exception:
-            raise HTTPException(status_code=410, detail="Watch link is dead (source download link is unreachable)")
 
     # Views are counted only when playback starts via /api/views/{short_code}.
     # Stream, HEAD and byte-range requests are intentionally not counted.
@@ -657,7 +602,7 @@ async def remux_file(request: Request, short_code: str, audio: int = 0, aac: int
     """Browser-friendly fragmented MP4; AAC by default for universal audio."""
     if (await get_settings()).get("streaming_enabled") is False:
         raise HTTPException(status_code=403, detail="Streaming is currently disabled")
-    file_data = await _get_file_cached(short_code)
+    file_data = await files_col.find_one({"short_code": short_code})
     if not file_data:
         raise HTTPException(status_code=404, detail="File not found")
     if audio < 0 or audio > 32:
@@ -667,20 +612,19 @@ async def remux_file(request: Request, short_code: str, audio: int = 0, aac: int
     if not clients and session_manager.bot_client is None:
         raise HTTPException(status_code=503, detail="Telegram sessions are unavailable")
     try:
-        async with _REMUX_SEM:
-            return await get_remux_response(
-                clients=clients,
-                chat_id=file_data["chat_id"],
-                message_id=file_data["message_id"],
-                file_size=int(file_data.get("file_size") or 0),
-                filename=file_data.get("filename") or "media.mp4",
-                audio_track=audio,
-                force_aac=bool(aac),
-                file_id=file_data.get("file_id"),
-                storage_chat_id=file_data.get("storage_chat_id"),
-                storage_message_id=file_data.get("storage_message_id"),
-                bot_client=session_manager.bot_client,
-            )
+        return await get_remux_response(
+            clients=clients,
+            chat_id=file_data["chat_id"],
+            message_id=file_data["message_id"],
+            file_size=int(file_data.get("file_size") or 0),
+            filename=file_data.get("filename") or "media.mp4",
+            audio_track=audio,
+            force_aac=bool(aac),
+            file_id=file_data.get("file_id"),
+            storage_chat_id=file_data.get("storage_chat_id"),
+            storage_message_id=file_data.get("storage_message_id"),
+            bot_client=session_manager.bot_client,
+        )
     except HTTPException:
         raise
     except Exception as e:

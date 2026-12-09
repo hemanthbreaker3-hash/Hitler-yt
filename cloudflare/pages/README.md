@@ -1,4 +1,4 @@
-# HITLER YT — Cloudflare Pages 100% Deployment Guide
+# AniMovieszoneflix — Cloudflare Pages 100% Deployment Guide
 
 This project runs **natively on Cloudflare Pages** and fetches all website credentials and settings (`cloudflare_url`, `filestore_bot_username`, `downloads_enabled`, `admin_panel_token`, etc.) directly from MongoDB.
 
@@ -38,5 +38,5 @@ After deployment finishes, test:
 ## Optional: Deploy via CLI (Wrangler)
 ```bash
 npm install
-npx wrangler pages deploy public --project-name=hitler-yt-pages
+npx wrangler pages deploy public --project-name=animovieszoneflix-pages
 ```

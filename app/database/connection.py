@@ -33,13 +33,13 @@ class Settings(BaseSettings):
     BACKEND_URL: Optional[str] = None
     WEBSITE_URL: Optional[str] = None
     CHANNEL_ID: Optional[int] = None
-    UPDATE_CHANNEL_URL: str = "https://t.me/HiTLERYT"
+    UPDATE_CHANNEL_URL: str = "https://t.me/animeinteluguteam"
     PORT: int = 8000
     DEBUG: bool = False
     SESSIONS: str = ""
     ADMIN_PANEL_TOKEN: str = ""
     TMDB_API_KEY: str = ""
-    BRANDING: str = "HITLER YT"
+    BRANDING: str = "AniMovieszoneflix"
     LOGO_URL: str = ""
     STREAM_CHUNK_SIZE: int = 4194304
     DNS_PROVIDER: str = "auto"
