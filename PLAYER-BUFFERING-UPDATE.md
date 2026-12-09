@@ -8,7 +8,7 @@
 
 The supplied DDStream URL is a watch-page reference, not a direct media URL. Its `path` identifies a different file, so it is not substituted for this site's per-file stream URL.
 
-## AniMovieszoneflix Movi-only buffering recovery
+## HITLER YT Movi-only buffering recovery
 
 - Fixed the branding-derived JavaScript global name so both Flask and Vercel watch pages parse and initialize correctly.
 - Kept Movi Player as the only built-in playback engine; no native video, Plyr, or alternate embedded player was added.

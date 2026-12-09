@@ -386,7 +386,6 @@ async function getSettingsState(db, req = null) {
     access_mode: runtime.access_mode || 'all',
     filestore_bot_username: fsUser,
     miniapp_force: runtime.miniapp_force === true,
-    miniapp_fsub_enabled: Boolean((Array.isArray(runtime.miniapp_fsub) && runtime.miniapp_fsub.length) || (Array.isArray(runtime.runtime_fsub) && runtime.runtime_fsub.length)),
     miniapp_bot_username: String(runtime.miniapp_bot_username || '').trim().replace(/^@+/, ''),
     base_url: cloudflareUrl || validPublicUrl(map.base_url) || vercelUrl || '',
     backend_url: cloudflareUrl || validPublicUrl(map.backend_url) || '',
@@ -681,19 +680,19 @@ async function verifyAdminAuth(req, db) {
 
 function sendUnauthorized(res) {
   res.statusCode = 401;
-  res.setHeader('WWW-Authenticate', 'Basic realm="AniMovieszoneflix-Panel"');
+  res.setHeader('WWW-Authenticate', 'Basic realm="HITLER YT-Panel"');
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.end(JSON.stringify({ detail: 'Invalid panel username or password' }));
 }
 
-function renderBaseLayout({ title = 'AniMovieszoneflix', headExtra = '', content = '' }) {
+function renderBaseLayout({ title = 'HITLER YT', headExtra = '', content = '' }) {
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#07090e">
-  <meta name="description" content="AniMovieszoneflix — discover anime, movies and series.">
+  <meta name="description" content="HITLER YT — discover anime, movies and series.">
   <meta name="color-scheme" content="dark">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1176,10 +1175,10 @@ function renderBaseLayout({ title = 'AniMovieszoneflix', headExtra = '', content
 <div id="bg-portrait-scrim" aria-hidden="true"></div>
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="topbar-logo" href="/" title="AniMovieszoneflix Home">
+    <a class="topbar-logo" href="/" title="HITLER YT Home">
       <span class="brand-lockup">
-        <span class="brand-mark" aria-hidden="true"><span>AMZ</span></span>
-        <span class="brand-word">AniMovieszoneflix</span><span class="brand-sub">MOVIES · SERIES · BEYOND LIMITS</span>
+        <span class="brand-mark" aria-hidden="true"><span>HYT</span></span>
+        <span class="brand-word">HITLER YT</span><span class="brand-sub">MOVIES · SERIES · BEYOND LIMITS</span>
       </span>
     </a>
     <nav class="topbar-links" aria-label="Primary">
@@ -1191,7 +1190,7 @@ function renderBaseLayout({ title = 'AniMovieszoneflix', headExtra = '', content
   </div>
 </header>
 <main class="wrap">${content}</main>
-<footer class="footer wrap"><strong>AniMovieszoneflix</strong> · Stream &amp; download with speed and clarity</footer>
+<footer class="footer wrap"><strong>HITLER YT</strong> · Stream &amp; download with speed and clarity</footer>
 <script>
 (function initLatestPortraitBackground(){
   const layerA = document.getElementById('bgLayerA');
@@ -1770,7 +1769,7 @@ window.__INITIAL_CATEGORIES__ = ${safeJsonForScript(initialCategories)};
   await load();
 })();
 </script>`;
-  return renderBaseLayout({ title: 'AniMovieszoneflix · Movies & Series', content });
+  return renderBaseLayout({ title: 'HITLER YT · Movies & Series', content });
 }
 
 function renderSearchHtml({ results, query, typeFilter, yearFilter, genreFilter, categoryFilter, categories, genres }) {
@@ -1853,7 +1852,7 @@ function renderSearchHtml({ results, query, typeFilter, yearFilter, genreFilter,
 <div class="poster-grid">${cardsHtml}</div>`;
 
   return renderBaseLayout({
-    title: `${query ? `Search: ${query}` : 'Search'} · AniMovieszoneflix`,
+    title: `${query ? `Search: ${query}` : 'Search'} · HITLER YT`,
     content,
   });
 }
@@ -2090,7 +2089,7 @@ function renderTitleHtml(page, cloudflareUrl, filestoreUsername = "") {
 <article class="detail">
   <img src="${escapeHtml(poster)}" alt="${escapeHtml(page.title)} poster">
   <div>
-    <div class="eyebrow">AniMovieszoneflix · ${escapeHtml(String(page.media_type || 'movie').toUpperCase())}</div>
+    <div class="eyebrow">HITLER YT · ${escapeHtml(String(page.media_type || 'movie').toUpperCase())}</div>
     <h1>${escapeHtml(page.title)}</h1>
     <div class="meta">
       <span>${escapeHtml(page.release_date || 'Release date unavailable')}</span>
@@ -2324,7 +2323,7 @@ function renderTitleHtml(page, cloudflareUrl, filestoreUsername = "") {
 </script>`;
 
   return renderBaseLayout({
-    title: `${page.title || 'Title'} · AniMovieszoneflix`,
+    title: `${page.title || 'Title'} · HITLER YT`,
     headExtra,
     content,
   });
@@ -2369,7 +2368,7 @@ function renderPanelHtml(settings) {
     )
     .join('');
 
-  const content = `<h1>AniMovieszoneflix · Control Center</h1>
+  const content = `<h1>HITLER YT · Control Center</h1>
 <p class="muted">Manage website and playback settings. Changes are saved to MongoDB.</p>
 
 <div class="admin-grid">
@@ -2999,7 +2998,7 @@ loadUrls();
 </script>`;
 
   return renderBaseLayout({
-    title: 'Admin Panel · AniMovieszoneflix',
+    title: 'Admin Panel · HITLER YT',
     headExtra,
     content,
   });
@@ -3780,6 +3779,7 @@ function renderSwitchMenu() {
     };
     swList.appendChild(el);
   });
+
   const swDecBtn = document.createElement('button');
   swDecBtn.type = 'button';
   const isSwActive = !!(mp && mp.hasAttribute('sw'));
@@ -3793,18 +3793,18 @@ function renderSwitchMenu() {
     if (nextSw) { mp.setAttribute('sw', ''); triedSoftDecode = true; }
     else { mp.removeAttribute('sw'); triedSoftDecode = false; }
     stallRetries = 0; recoveryInFlight = false; clearStallWatch();
-    loadStreamOnActive(usedBackendFallback ? BACKEND_STREAM_URL : STREAM_URL, null, nextSw ? 'Switched to AniMovieszoneflix software decoding…' : 'Switched to hardware decoding…');
+    loadStreamOnActive(usedBackendFallback ? BACKEND_STREAM_URL : STREAM_URL, null, nextSw ? 'Switched to HITLER YT software decoding…' : 'Switched to hardware decoding…');
     renderSwitchMenu();
   };
   swList.appendChild(swDecBtn);
   const reloadBtn = document.createElement('button');
   reloadBtn.type = 'button';
-  reloadBtn.textContent = '↻ Reload AniMovieszoneflix Player';
+  reloadBtn.textContent = '↻ Reload HITLER YT Player';
   reloadBtn.onclick = (e) => {
     e.stopPropagation();
     swPop.classList.remove('open');
     stallRetries = 0; recoveryInFlight = false; clearStallWatch();
-    loadStreamOnActive(STREAM_URL, null, 'Reloading AniMovieszoneflix Player…');
+    loadStreamOnActive(STREAM_URL, null, 'Reloading HITLER YT Player…');
   };
   swList.appendChild(reloadBtn);
 }
@@ -4386,9 +4386,8 @@ let RESUME_KEY = 'ddstream:pos:' + SHORT_CODE;
 let pendingResume = 0;
 try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch (_) {}
 
-
 (function rebrandPlayerShadow(){
-  const brand = 'AniMovieszoneflix';
+  const brand = 'HITLER YT';
   const scrub = () => {
     try {
       const sr = mp && mp.shadowRoot;
@@ -4420,7 +4419,7 @@ function forceMoviSoftwareAttributeReload() {
   triedSoftDecode = true;
   try { if (typeof renderSwitchMenu === 'function') renderSwitchMenu(); } catch (_) {}
   const activeUrl = (usedBackendFallback && BACKEND_STREAM_URL) ? BACKEND_STREAM_URL : STREAM_URL;
-  showToast('Using AniMovieszoneflix software decoding…');
+  showToast('Using HITLER YT software decoding…');
   recoverStream(activeUrl);
   return true;
 }
@@ -4439,7 +4438,7 @@ function tryMoviSoftwareDecode(fromErrorEvent) {
         triedSoftDecode = true;
         if (!mp.hasAttribute('sw')) mp.setAttribute('sw', '');
         try { if (typeof renderSwitchMenu === 'function') renderSwitchMenu(); } catch (_) {}
-        showToast('Using AniMovieszoneflix software decoding…');
+        showToast('Using HITLER YT software decoding…');
         softBtn.click();
         setTimeout(() => {
           try {
@@ -4484,12 +4483,14 @@ function scheduleStallRecovery() {
     const curEl = activeEl();
     if (!curEl || curEl.ended || (curEl.paused === true && !isBuffering)) return;
     if (Date.now() - lastProgressAt < waitMs) { scheduleStallRecovery(); return; }
+
     if (stallRetries >= 2) {
       if (!usedBackendFallback && BACKEND_STREAM_URL !== STREAM_URL) {
         usedBackendFallback = true;
         stallRetries = 0;
         showToast('Switching to direct stream for smoother playback…');
         recoverStream(BACKEND_STREAM_URL);
+
       } else {
         hideLoading();
         showToast('Buffering slow — tap Retry or use External Player');
@@ -4542,6 +4543,7 @@ function recoverStream(url) {
       usedBackendFallback = true;
       showToast('Trying direct backup stream…');
       recoverStream(BACKEND_STREAM_URL);
+
     } else {
       hideLoading();
       showToast('Stream error — tap Retry or use External Player');
@@ -4635,14 +4637,14 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
     });
   } catch (_) {
     hideLoading();
-    showToast('AniMovieszoneflix Player failed to load — tap Retry or use External Player');
+    showToast('HITLER YT Player failed to load — tap Retry or use External Player');
   }
 };
 window.__bootMoviPlayer();
 </script>`;
 
   return renderBaseLayout({
-    title: `${file.filename || 'Watch'} · AniMovieszoneflix`,
+    title: `${file.filename || 'Watch'} · HITLER YT`,
     headExtra,
     content,
   });
@@ -4686,7 +4688,7 @@ function sendKeyPage(res, target, error = '') {
   const safeTarget = escapeHtml(target);
   const encodedTarget = encodeURIComponent(target);
   const safeError = error ? `<p style="color:#f87171;margin-top:14px">${escapeHtml(error)}</p>` : '';
-  sendHtml(res, 200, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Key Verification · AniMovieszoneflix</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#090d18;color:#f8fafc;font:15px system-ui;padding:20px}main{width:min(420px,100%);padding:28px;border:1px solid #263449;border-radius:18px;background:#111827}h1{font-size:22px}p{color:#aab7ca;font-size:14px}input,button,a{width:100%;display:block;padding:13px;margin-top:12px;border-radius:10px;font:inherit}input{background:#0b1220;border:1px solid #334155;color:white}button{border:0;background:#38bdf8;color:#06111b;font-weight:800;cursor:pointer}a{text-align:center;color:#e2e8f0;border:1px solid #334155;text-decoration:none}</style></head><body><main><h1>🔐 Verify access key</h1><p>Title pages are protected. One valid key unlocks <b>all pages</b> for the admin-configured time (e.g. 4 hours). Enter a key or get a new one.</p><form method="POST" action="/verify-key"><input type="hidden" name="target" value="${safeTarget}"><input name="key" placeholder="Enter access key" required autocomplete="off"><button type="submit">Open title page</button></form><a href="/get-key-start?target=${encodedTarget}">🔑 Get Key</a>${safeError}</main></body></html>`);
+  sendHtml(res, 200, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Key Verification · HITLER YT</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#090d18;color:#f8fafc;font:15px system-ui;padding:20px}main{width:min(420px,100%);padding:28px;border:1px solid #263449;border-radius:18px;background:#111827}h1{font-size:22px}p{color:#aab7ca;font-size:14px}input,button,a{width:100%;display:block;padding:13px;margin-top:12px;border-radius:10px;font:inherit}input{background:#0b1220;border:1px solid #334155;color:white}button{border:0;background:#38bdf8;color:#06111b;font-weight:800;cursor:pointer}a{text-align:center;color:#e2e8f0;border:1px solid #334155;text-decoration:none}</style></head><body><main><h1>🔐 Verify access key</h1><p>Title pages are protected. One valid key unlocks <b>all pages</b> for the admin-configured time (e.g. 4 hours). Enter a key or get a new one.</p><form method="POST" action="/verify-key"><input type="hidden" name="target" value="${safeTarget}"><input name="key" placeholder="Enter access key" required autocomplete="off"><button type="submit">Open title page</button></form><a href="/get-key-start?target=${encodedTarget}">🔑 Get Key</a>${safeError}</main></body></html>`);
 }
 function isJunkShortUrl(parsed, destination, providerHost) {
   const host = String(parsed.hostname || '').toLowerCase();
@@ -4850,7 +4852,7 @@ async function createVercelShortUrl(provider, destination) {
         redirect: 'manual',
         headers: {
           Accept: 'application/json, text/plain, */*',
-          'User-Agent': 'Mozilla/5.0 (compatible; AniMovieszoneflix-Shortener/1.0)',
+          'User-Agent': 'Mozilla/5.0 (compatible; HITLER YT-Shortener/1.0)',
         },
       });
       const raw = (await response.text() || '').trim();
@@ -5145,119 +5147,6 @@ export default async function handler(req, res) {
             { name: 'Series', slug: 'series' },
           ];
       sendJson(res, 200, { items });
-      return;
-    }
-
-    
-
-
-    if (req.method === 'GET' && pathname.startsWith('/api/m3u/')) {
-      const code = pathname.slice('/api/m3u/'.length).split('/')[0];
-      const fileDoc = await db.collection('files').findOne({ short_code: code });
-      const fname = (fileDoc && fileDoc.filename) || `${code}.mkv`;
-      const origin = state.cloudflare_url || `https://${req.headers.host || 'localhost'}`;
-      const streamUrl = `${String(origin).replace(/\/+$/, '')}/stream/${encodeURIComponent(code)}/${encodeURIComponent(fname)}`;
-      const m3u = `#EXTM3U\n#EXTINF:-1,${fname}\n${streamUrl}\n`;
-      const safeName = String(fname).replace(/\.[^/.]+$/, '').replace(/[^A-Za-z0-9._-]+/g, '_') || code;
-      res.statusCode = 200;
-      res.setHeader('Content-Type', 'audio/x-mpegurl; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="${safeName}.m3u"`);
-      res.end(m3u);
-      return;
-    }
-
-    if (req.method === 'POST' && pathname === '/api/miniapp/handoff') {
-      let body = {};
-      try { body = JSON.parse(await readRawBody(req) || '{}'); } catch {}
-      let path = String((body && body.path) || '/').trim();
-      if (!path.startsWith('/') || path.startsWith('//')) path = '/';
-      const code = crypto.randomBytes(4).toString('hex');
-      try {
-        await db.collection('miniapp_handoffs').insertOne({
-          _id: code,
-          path: path.slice(0, 512),
-          created_at: new Date(),
-        });
-      } catch {}
-      sendJson(res, 200, { code });
-      return;
-    }
-
-    if (req.method === 'POST' && pathname === '/api/miniapp/check-fsub') {
-      let body = {};
-      try { body = JSON.parse(await readRawBody(req) || '{}'); } catch {}
-      const initData = String((body && body.initData) || '').trim();
-      const runtime = (await db.collection('site_settings').findOne({ _id: 'runtime' })) || {};
-      let fsubList = Array.isArray(runtime.miniapp_fsub) && runtime.miniapp_fsub.length
-        ? runtime.miniapp_fsub
-        : (Array.isArray(runtime.runtime_fsub) ? runtime.runtime_fsub : []);
-      if (!fsubList.length) {
-        sendJson(res, 200, { ok: true, missing: [] });
-        return;
-      }
-      const tokens = [runtime.miniapp_bot_token, process.env.BOT_TOKEN].map((t) => String(t || '').trim()).filter(Boolean);
-      let uid = null;
-      let activeToken = tokens[0] || '';
-      try {
-        const sp = new URLSearchParams(initData);
-        const hashHex = sp.get('hash') || '';
-        sp.delete('hash');
-        const checkStr = Array.from(sp.entries())
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([k, v]) => `${k}=${v}`)
-          .join('\n');
-        for (const tok of tokens) {
-          const secret = crypto.createHmac('sha256', 'WebAppData').update(tok).digest();
-          const calc = crypto.createHmac('sha256', secret).update(checkStr).digest('hex');
-          if (hashHex && calc.length === hashHex.length && crypto.timingSafeEqual(Buffer.from(calc), Buffer.from(hashHex))) {
-            const u = JSON.parse(sp.get('user') || '{}');
-            if (u && u.id) { uid = Number(u.id); activeToken = tok; break; }
-          }
-        }
-      } catch {}
-      if (!uid || !activeToken) {
-        sendJson(res, 200, { ok: false, missing: [], reason: 'invalid_init_data' });
-        return;
-      }
-      const missing = [];
-      for (const rawCid of fsubList) {
-        const cid = String(rawCid || '').trim();
-        if (!cid) continue;
-        let joined = false;
-        for (const tok of tokens) {
-          try {
-            const r = await fetch(`https://api.telegram.org/bot${tok}/getChatMember?chat_id=${encodeURIComponent(cid)}&user_id=${uid}`);
-            const j = await r.json();
-            const st = String(j?.result?.status || '').toLowerCase();
-            if (j?.ok && (st === 'member' || st === 'administrator' || st === 'creator' || (st === 'restricted' && j?.result?.is_member))) {
-              joined = true;
-              break;
-            }
-          } catch {}
-        }
-        if (!joined) {
-          let title = `Channel ${cid}`;
-          let url = '';
-          for (const tok of tokens) {
-            try {
-              const r = await fetch(`https://api.telegram.org/bot${tok}/getChat?chat_id=${encodeURIComponent(cid)}`);
-              const j = await r.json();
-              if (j?.ok && j.result) {
-                title = j.result.title || (j.result.username ? `@${j.result.username}` : title);
-                url = j.result.username ? `https://t.me/${j.result.username}` : (j.result.invite_link || '');
-                if (!url) {
-                  const ir = await fetch(`https://api.telegram.org/bot${tok}/createChatInviteLink?chat_id=${encodeURIComponent(cid)}`);
-                  const ij = await ir.json();
-                  if (ij?.ok && ij.result?.invite_link) url = ij.result.invite_link;
-                }
-                if (url) break;
-              }
-            } catch {}
-          }
-          missing.push({ title, url });
-        }
-      }
-      sendJson(res, 200, { ok: missing.length === 0, missing });
       return;
     }
 
@@ -5782,7 +5671,7 @@ export default async function handler(req, res) {
           res,
           404,
           renderBaseLayout({
-            title: 'Title Not Found · AniMovieszoneflix',
+            title: 'Title Not Found · HITLER YT',
             content: '<p class="muted" style="padding:48px 0;text-align:center">Title not found. <a href="/" style="color:var(--yellow)">Back to Home</a></p>',
           }),
         );
@@ -5835,7 +5724,7 @@ export default async function handler(req, res) {
       const transport = targetUrl.protocol === 'https:' ? https : http;
       const headers = {
         accept: req.headers.accept || '*/*',
-        'user-agent': req.headers['user-agent'] || 'AniMovieszoneflix-Vercel-Gateway',
+        'user-agent': req.headers['user-agent'] || 'HITLER YT-Vercel-Gateway',
         host: targetUrl.host,
         'x-forwarded-host': req.headers.host || '',
         'x-forwarded-proto': 'https',
@@ -5915,6 +5804,27 @@ export default async function handler(req, res) {
       if (!fileData) {
         sendJson(res, 404, { detail: 'Link not found' });
         return;
+      }
+      if (fileData.external_url) {
+        try {
+          let pr = await fetch(fileData.external_url, { method: 'HEAD', redirect: 'follow', signal: AbortSignal.timeout(6000) });
+          if (pr.status === 403 || pr.status === 405 || pr.status === 501) {
+            pr = await fetch(fileData.external_url, { method: 'GET', headers: { Range: 'bytes=0-0' }, redirect: 'follow', signal: AbortSignal.timeout(6000) });
+          }
+          if (!pr.ok) {
+            sendHtml(res, 410, renderBaseLayout({
+              title: 'Watch Link Dead',
+              content: '<div class="page-hero"><h1>Watch Link Dead</h1><p>The source download link for this file is offline or removed (HTTP ' + pr.status + ').</p></div>',
+            }));
+            return;
+          }
+        } catch (_) {
+          sendHtml(res, 410, renderBaseLayout({
+            title: 'Watch Link Dead',
+            content: '<div class="page-hero"><h1>Watch Link Dead</h1><p>The source download link for this file is unreachable.</p></div>',
+          }));
+          return;
+        }
       }
 
       // Title context for prev/next, switch, related groups (works on Vercel website)
@@ -6026,7 +5936,7 @@ export default async function handler(req, res) {
     const transport = targetUrl.protocol === 'https:' ? https : http;
     const headers = {
       accept: req.headers.accept || '*/*',
-      'user-agent': req.headers['user-agent'] || 'AniMovieszoneflix-Vercel-Gateway',
+      'user-agent': req.headers['user-agent'] || 'HITLER YT-Vercel-Gateway',
       host: targetUrl.host,
       'x-forwarded-host': req.headers.host || '',
       'x-forwarded-proto': 'https',

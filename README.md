@@ -1,8 +1,8 @@
-# AniMovieszoneflix
+# HITLER YT
 
 High-speed Telegram media streaming, FileStore delivery, Mini App integration, and Play4u-inspired dark/amber OTT catalog website powered by **FastAPI**, **cbgram**, **MongoDB**, **Redis**, **movi-player@0.4.1**, and **Caddy / Vercel / Cloudflare Pages**.
 
-- **Updates Channel:** https://t.me/anizoneflix
+- **Updates Channel:** https://t.me/HiTLERYT
 
 ---
 

@@ -84,6 +84,7 @@ _awaiting_link_admins: set[int] = set()
 # /addgroups state: user_id -> {"page_slug": str, "box": "watch"|"download"}
 _awaiting_addgroups: dict[int, dict] = {}
 _pending_changeposter: dict[str, dict] = {}
+
 # Short tokens for callback_data (Telegram limit 64 bytes) -> page slug
 # token is ~8 hex chars so callback stays well under the limit even with long slugs
 _addgroups_slug_tokens: dict[str, str] = {}
@@ -93,83 +94,6 @@ _awaiting_restore: set[int] = set()
 # /fspanel await states: user_id -> action
 _awaiting_fspanel: dict[int, str] = {}
 _awaiting_autoupdate: dict[int, dict] = {}
-
-_pending_page_picks: dict[str, dict] = {}
-
-async def _search_catalog_pages_for_cmd(q_raw: str, limit: int = 200) -> list[dict]:
-    q = (q_raw or "").strip()
-    if not q:
-        return []
-    safe = re.escape(q[:80])
-    proj = {"_id": 0, "slug": 1, "title": 1, "media_type": 1}
-    if len(q) == 1:
-        matches = await db.catalog_pages.find(
-            {"$or": [
-                {"title": {"$regex": f"^{safe}", "$options": "i"}},
-                {"slug": {"$regex": f"^{safe}", "$options": "i"}},
-            ]},
-            proj,
-        ).sort([("title", 1)]).to_list(limit)
-        if matches:
-            return matches
-    return await db.catalog_pages.find(
-        {"$or": [
-            {"title": {"$regex": safe, "$options": "i"}},
-            {"slug": {"$regex": safe, "$options": "i"}},
-        ]},
-        proj,
-    ).sort([("title", 1), ("updated_at", -1)]).to_list(limit)
-
-def _build_page_picker_ui(tok: str, page_idx: int = 0) -> tuple[str, InlineKeyboardMarkup]:
-    info = _pending_page_picks.get(tok) or {}
-    matches = info.get("matches") or []
-    q = info.get("query") or ""
-    action_label = info.get("label") or "select"
-    per_page = 10
-    total = len(matches)
-    total_pages = max(1, (total + per_page - 1) // per_page)
-    page_idx = max(0, min(page_idx, total_pages - 1))
-    start = page_idx * per_page
-    chunk = matches[start : start + per_page]
-
-    rows = []
-    for offset, m in enumerate(chunk):
-        idx = start + offset
-        mtitle = str(m.get("title") or m.get("slug") or "Untitled")
-        kind = "TV" if str(m.get("media_type") or "").lower() == "tv" else "Movie"
-        rows.append([build_button(f"📁 {mtitle[:38]} · {kind}", callback_data=f"pgpick:sel:{tok}:{idx}", style="primary")])
-
-    if total_pages > 1:
-        nav = []
-        if page_idx > 0:
-            nav.append(build_button("⬅️ Prev", callback_data=f"pgpick:page:{tok}:{page_idx - 1}"))
-        nav.append(build_button(f"📄 {page_idx + 1}/{total_pages}", callback_data="pgpick:noop"))
-        if page_idx < total_pages - 1:
-            nav.append(build_button("Next ➡️", callback_data=f"pgpick:page:{tok}:{page_idx + 1}"))
-        rows.append(nav)
-
-    text = (
-        f"🔎 <b>Found {total} page(s) matching</b> <code>{html.escape(q)}</code>"
-        + (f" (Page {page_idx + 1}/{total_pages})" if total_pages > 1 else "")
-        + f":\nSelect one to {html.escape(action_label)}:"
-    )
-    return text, _kb(rows)
-
-async def _open_page_picker(message: Message, matches: list[dict], query: str, cmd: str, label: str, extra: dict | None = None):
-    tok = secrets.token_hex(4)
-    if len(_pending_page_picks) > 250:
-        for k in list(_pending_page_picks.keys())[:100]:
-            _pending_page_picks.pop(k, None)
-    _pending_page_picks[tok] = {
-        "cmd": cmd,
-        "query": query,
-        "label": label,
-        "matches": matches,
-        "extra": extra or {},
-    }
-    text, kb = _build_page_picker_ui(tok, 0)
-    return await message.reply(text, reply_markup=kb, parse_mode=ParseMode.HTML)
-
 _awaiting_button: dict[int, dict] = {}
 _pending_button_posts: dict[str, dict] = {}
 
@@ -1934,7 +1858,7 @@ async def resolve_bot_username_from_token(token: str) -> str:
             return ""
 
     client = Client(
-        name=f"AniMovieszoneflix_fs_resolve_{clean.split(':', 1)[0]}",
+        name=f"HITLER YT_fs_resolve_{clean.split(':', 1)[0]}",
         api_id=settings.API_ID,
         api_hash=settings.API_HASH,
         bot_token=clean,
@@ -2264,14 +2188,14 @@ async def setup_bot_commands(bot):
             BotCommand("password", "Set website panel password (admin)"),
             BotCommand("backendurl", "Set backend / ngrok URL (admin)"),
             BotCommand("baseurl", "Set primary / ngrok URL (admin)"),
+            BotCommand("duckdns", "Configure DuckDNS dynamic DNS (admin)"),
+            BotCommand("dynv6", "Configure Dynv6 dynamic DNS (admin)"),
             BotCommand("dynu", "Dynu DDNS/API status, guide, test & off (admin)"),
             BotCommand("dynuhost", "Set Dynu hostname (admin)"),
             BotCommand("dynukey", "Set Dynu API Key auth (admin)"),
             BotCommand("dynuoauth", "Set Dynu OAuth2 client ID & secret (admin)"),
             BotCommand("dynuuser", "Set Dynu DDNS username (admin)"),
             BotCommand("dynupass", "Set Dynu DDNS password (admin)"),
-            BotCommand("duckdns", "Configure DuckDNS dynamic DNS (admin)"),
-            BotCommand("dynv6", "Configure Dynv6 dynamic DNS (admin)"),
             BotCommand("ip", "Get VPS public IP for DuckDNS (admin)"),
             BotCommand("filestore", "Set FileStore bot for deep-link downloads (admin)"),
             BotCommand("miniapp", "Configure Website Mini App bot & force subscribe (admin)"),
@@ -3682,7 +3606,7 @@ def register_handlers(bot):
         runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
         fs_user = (runtime.get("filestore_bot_username") or "").strip().lstrip("@") or "*(not set)*"
         await message.reply(
-            "🔐 **AniMovieszoneflix · Control Panel**\n\n"
+            "🔐 **HITLER YT · Control Panel**\n\n"
             f"> ☁️ ngrok media URL: `{current_cf}`\n"
             f"> ▲ Vercel website: `{vercel_url}`\n"
             f"> 📦 FileStore bot: `@{fs_user}`\n"
@@ -3725,36 +3649,6 @@ def register_handlers(bot):
                     await db.cms_pending.insert_one({"_id": pending_id, "action": "category", "page_slug": page_slug, "category_slug": cat["slug"]})
                     rows.append([build_button(cat["name"], callback_data=f"cmscat:{pending_id}")])
                 return await message.reply("Choose a category for this page:", reply_markup=_kb(rows))
-            cat_q = (message.text or "").split(maxsplit=1)[1].strip() if len((message.text or "").split(maxsplit=1)) > 1 else ""
-            if cat_q:
-                matches = await _search_catalog_pages_for_cmd(cat_q)
-                if not matches:
-                    return await message.reply(f"❌ No pages found matching <code>{html.escape(cat_q)}</code>.", parse_mode=ParseMode.HTML)
-                if len(matches) == 1:
-                    s0 = matches[0]["slug"]
-                    available = await db.catalog_categories.find({}).to_list(None)
-                    rows = []
-                    for cat in available:
-                        pid = secrets.token_hex(5)
-                        await db.cms_pending.insert_one({"_id": pid, "action": "category", "page_slug": s0, "category_slug": cat["slug"]})
-                        rows.append([build_button(cat["name"], callback_data=f"cmscat:{pid}")])
-                    return await message.reply(f"Choose a category for <b>{html.escape(str(matches[0].get('title') or s0))}</b>:", reply_markup=_kb(rows), parse_mode=ParseMode.HTML)
-                return await _open_page_picker(message, matches, cat_q, "categories", "assign category")
-            cat_q = (message.text or "").split(maxsplit=1)[1].strip() if len((message.text or "").split(maxsplit=1)) > 1 else ""
-            if cat_q:
-                matches = await _search_catalog_pages_for_cmd(cat_q)
-                if not matches:
-                    return await message.reply(f"❌ No pages found matching <code>{html.escape(cat_q)}</code>.", parse_mode=ParseMode.HTML)
-                if len(matches) == 1:
-                    s0 = matches[0]["slug"]
-                    available = await db.catalog_categories.find({}).to_list(None)
-                    rows = []
-                    for cat in available:
-                        pid = secrets.token_hex(5)
-                        await db.cms_pending.insert_one({"_id": pid, "action": "category", "page_slug": s0, "category_slug": cat["slug"]})
-                        rows.append([build_button(cat["name"], callback_data=f"cmscat:{pid}")])
-                    return await message.reply(f"Choose a category for <b>{html.escape(str(matches[0].get('title') or s0))}</b>:", reply_markup=_kb(rows), parse_mode=ParseMode.HTML)
-                return await _open_page_picker(message, matches, cat_q, "categories", "assign category")
             cats = await db.catalog_categories.find({}, {"_id": 0}).to_list(None)
             names = "\n".join(f"• {c['name']}" for c in cats) or "No categories created yet."
             return await message.reply(
@@ -3762,27 +3656,6 @@ def register_handlers(bot):
                 reply_markup=_kb([[build_button("➕ Create / Manage Categories", url=f"{base}/panel")]]),
             )
         if cmd == "/edit":
-            target_q = (message.text or "").split(maxsplit=1)[1].strip() if len((message.text or "").split(maxsplit=1)) > 1 else ""
-            if target_q:
-                slug = _extract_page_slug_from_ref(target_q)
-                pg = await db.catalog_pages.find_one({"slug": slug}) if slug else None
-                if pg:
-                    return await message.reply(
-                        f"✏️ <b>{html.escape(str(pg.get('title') or slug))}</b>",
-                        reply_markup=_kb([[build_button("✏️ Open Page Editor", url=f"{base}/panel?page={slug}", style="primary")]]),
-                        parse_mode=ParseMode.HTML,
-                    )
-                matches = await _search_catalog_pages_for_cmd(target_q)
-                if not matches:
-                    return await message.reply(f"❌ No pages found matching <code>{html.escape(target_q)}</code>.", parse_mode=ParseMode.HTML)
-                if len(matches) == 1:
-                    s0 = matches[0]["slug"]
-                    return await message.reply(
-                        f"✏️ <b>{html.escape(str(matches[0].get('title') or s0))}</b>",
-                        reply_markup=_kb([[build_button("✏️ Open Page Editor", url=f"{base}/panel?page={s0}", style="primary")]]),
-                        parse_mode=ParseMode.HTML,
-                    )
-                return await _open_page_picker(message, matches, target_q, "edit", "open in editor")
             return await message.reply(
                 "✏️ Page editor\n\nEdit page metadata, poster, categories, unlimited groups and buttons in the dashboard.",
                 reply_markup=_kb([[build_button("✏️ Open Page Editor", url=f"{base}/panel")]]),
@@ -3800,16 +3673,13 @@ def register_handlers(bot):
                     reply_markup=_kb([[build_button("Open selected page editor", url=panel_url)]]),
                 )
             if target:
-                matches = await _search_catalog_pages_for_cmd(target)
-                if matches:
-                    if len(matches) == 1:
-                        p0 = matches[0]
-                        return await message.reply(
-                            f"✏️ <b>{html.escape(str(p0.get('title') or p0['slug']))}</b>",
-                            reply_markup=_kb([[build_button("Open selected page editor", url=f"{base}/panel?page={p0['slug']}", style="primary")]]),
-                            parse_mode=ParseMode.HTML,
-                        )
-                    return await _open_page_picker(message, matches, target, "manage", "manage in editor")
+                safe = re.escape(target[:100])
+                page = await db.catalog_pages.find_one({"title": {"$regex": safe, "$options": "i"}}, {"_id": 0, "slug": 1, "title": 1})
+                if page:
+                    return await message.reply(
+                        f"✏️ **Editing: {page['title']}**",
+                        reply_markup=_kb([[build_button("Open selected page editor", url=f"{base}/panel?page={page['slug']}")]]),
+                    )
             return await message.reply(
                 "🛠️ **Manage website & bot**\nUse `/manage page name` or `/manage https://your-site/title/page-slug` to open a selected page. Open the dashboard for all settings and pages.",
                 reply_markup=_kb([[build_button("🛠️ Open Manage Panel", url=f"{base}/panel")]]),
@@ -3823,7 +3693,7 @@ def register_handlers(bot):
         website_urls = [u for u in website_urls if not is_trycloudflare_url(str(u))]
         website_lines = "\n".join(f"• `{url}`" for url in website_urls) or "Waiting for first Vercel visit"
         return await message.reply(
-            "🔐 **AniMovieszoneflix · Control Panel**\n\n"
+            "🔐 **HITLER YT · Control Panel**\n\n"
             f"> ☁️ **Auto ngrok Stream/Download/Button URL:** `{current_cf}`\n"
             f"> ▲ **Vercel Website URL (Website Only):** `{vercel_url}`\n"
             f"> 🤖 **Active Booster Clients:** `{len(session_manager.get_all_clients())}` (use `/addbots` to add more)\n\n"
@@ -3833,7 +3703,7 @@ def register_handlers(bot):
             "• `/password new_password` — change the website panel password (10+ characters)\n"
             "• `/addbots` — add unlimited bot tokens to boost download speeds\n\n"
             "The ngrok public URL is auto-detected and automatically replaces all button URL domains and generates all download & stream links, while Vercel serves the website.",
-            reply_markup=_kb([[build_button("Open AniMovieszoneflix Website Panel", url=f"{base}/panel")]]),
+            reply_markup=_kb([[build_button("Open HITLER YT Website Panel", url=f"{base}/panel")]]),
         )
 
     @bot.on_message(filters.command("backendurl"))
@@ -3899,6 +3769,8 @@ def register_handlers(bot):
         ip = await get_public_ip()
         port = str(os.getenv("PORT") or getattr(settings, "PORT", None) or "8000").strip()
         dom, _ = await get_duckdns_config()
+        from app.utils.dynu import get_dynu_config
+        dynu_cfg = await get_dynu_config()
         if not ip:
             return await wait_msg.edit_text("❌ Could not detect VPS public IP.")
         direct_url = f"http://{ip}" if port == "80" else f"http://{ip}:{port}"
@@ -3913,8 +3785,87 @@ def register_handlers(bot):
             lines.append(f"> 🦆 **DuckDNS Host:** `{dom}.duckdns.org`")
             lines.append(f"> 🌐 **DuckDNS HTTP URL:** `{duck_http}`")
             lines.append(f"> 🔒 **DuckDNS HTTPS URL:** `https://{dom}.duckdns.org`")
-        lines.append("\n💡 Paste this IP in duckdns.org or run `/duckdns <subdomain> <token>`.")
+        if dynu_cfg.get("domain"):
+            lines.append(f"> 🌐 **Dynu Host:** `{dynu_cfg['domain']}` (https://{dynu_cfg['domain']})")
+        lines.append("\n💡 Paste this IP in duckdns.org/dynu.com or run `/duckdns` / `/dynu`.")
         await wait_msg.edit_text("\n".join(lines))
+
+    @bot.on_message(filters.command("duckdns"))
+    async def duckdns_handler(client, message: Message):
+        user = message.from_user
+        if not user or user.is_bot:
+            return
+        if not _is_admin_user(user.id):
+            return await message.reply("🚫 **Unauthorized Access**")
+        from app.utils.duckdns import (
+            get_duckdns_config,
+            get_public_ip,
+            normalize_duckdns_domain,
+            probe_duckdns_url,
+            update_duckdns_once,
+        )
+        args = (message.text or "").split()
+        if len(args) < 2:
+            dom, tok = await get_duckdns_config()
+            ip = await get_public_ip()
+            port = str(os.getenv("PORT") or getattr(settings, "PORT", None) or "8000").strip()
+            masked = (tok[:4] + "..." + tok[-4:]) if len(tok) > 8 else ("set" if tok else "not set")
+            url_doc = await settings_col.find_one({"key": "duckdns_url"}) or {}
+            return await message.reply(
+                "🦆 **DuckDNS Dynamic DNS**\n\n"
+                f"> 🌐 **Domain:** `{dom + '.duckdns.org' if dom else 'Not configured'}`\n"
+                f"> 🖥 **VPS IP:** `{ip or 'unknown'}` (Port `{port}`)\n"
+                f"> 🔗 **Active DuckDNS URL:** `{url_doc.get('value') or 'not set'}`\n"
+                f"> 🔑 **Token:** `{masked}`\n\n"
+                "**Usage:**\n"
+                "• `/duckdns <subdomain> <token>` — Sync IP, test URL & activate\n"
+                "• `/duckdns off` — Disable DuckDNS updater\n"
+                "• `/ip` — Get VPS public IPv4"
+            )
+        if args[1].lower() in ("off", "disable", "clear"):
+            await settings_col.delete_many({"key": {"$in": ["duckdns_domain", "duckdns_token", "duckdns_url"]}})
+            return await message.reply("🦆 DuckDNS updater disabled.")
+        if len(args) < 3:
+            return await message.reply("⚠️ Usage: `/duckdns <subdomain> <token>`")
+        dom = normalize_duckdns_domain(args[1])
+        tok = args[2].strip()
+        status = await message.reply(f"🦆 Updating `{dom}.duckdns.org` with VPS IP...")
+        ok, res, ip = await update_duckdns_once(dom, tok)
+        if not ok:
+            return await status.edit_text(f"❌ **DuckDNS update failed:** `{res}`")
+        port = int(str(os.getenv("PORT") or getattr(settings, "PORT", None) or "8000").strip())
+        best_url, reachable = await probe_duckdns_url(dom, port)
+        now = datetime.datetime.utcnow()
+        await settings_col.update_one({"key": "duckdns_domain"}, {"$set": {"value": dom, "updated_by": user.id, "updated_at": now}}, upsert=True)
+        await settings_col.update_one({"key": "duckdns_token"}, {"$set": {"value": tok, "updated_by": user.id, "updated_at": now}}, upsert=True)
+        await settings_col.update_one({"key": "duckdns_url"}, {"$set": {"value": best_url, "updated_by": user.id, "updated_at": now}}, upsert=True)
+        if reachable:
+            settings.BACKEND_URL = best_url
+            os.environ["BACKEND_URL"] = best_url
+            await settings_col.update_one({"key": "backend_url"}, {"$set": {"value": best_url, "updated_by": user.id, "updated_at": now}}, upsert=True)
+            await settings_col.update_one({"key": "cloudflare_url"}, {"$set": {"value": best_url, "updated_by": user.id, "updated_at": now}}, upsert=True)
+            if not await get_active_vercel_website_url():
+                settings.BASE_URL = best_url
+                os.environ["BASE_URL"] = best_url
+                await settings_col.update_one({"key": "base_url"}, {"$set": {"value": best_url, "updated_by": user.id, "updated_at": now}}, upsert=True)
+            rewritten = 0
+            try:
+                rewritten = await rewrite_all_stored_catalog_buttons(best_url)
+            except Exception:
+                pass
+            reach_note = f"✅ **Reachable:** `{best_url}` (auto-activated, `{rewritten}` catalog pages updated)"
+        else:
+            reach_note = (
+                f"⚠️ **DNS Updated, but `{best_url}/health` is not reachable externally yet.**\n"
+                f"• Open port `{port}` in your VPS firewall (`ufw allow {port}/tcp`) or put Nginx/Caddy HTTPS on port `443` pointing to `127.0.0.1:{port}`.\n"
+                f"• Meanwhile your `trycloudflare.com` tunnel stays active so the site never breaks."
+            )
+        await status.edit_text(
+            "✅ **DuckDNS Updated!**\n\n"
+            f"> 🌐 **Host:** `{dom}.duckdns.org` (`{res}`)\n"
+            f"> 🖥 **Synced IP:** `{ip or 'auto'}`\n"
+            f"{reach_note}"
+        )
 
     async def _try_delete_secret_msg(message: Message) -> None:
         try:
@@ -4151,83 +4102,6 @@ def register_handlers(bot):
                 f"✅ **Dynu DDNS password saved securely** (`{mask_secret(val)}`, method: `ddns`).\n"
                 + ("Run `/dynu test` to update and verify." if ready else reason)
             )
-
-    @bot.on_message(filters.command("duckdns"))
-    async def duckdns_handler(client, message: Message):
-        user = message.from_user
-        if not user or user.is_bot:
-            return
-        if not _is_admin_user(user.id):
-            return await message.reply("🚫 **Unauthorized Access**")
-        from app.utils.duckdns import (
-            get_duckdns_config,
-            get_public_ip,
-            normalize_duckdns_domain,
-            probe_duckdns_url,
-            update_duckdns_once,
-        )
-        args = (message.text or "").split()
-        if len(args) < 2:
-            dom, tok = await get_duckdns_config()
-            ip = await get_public_ip()
-            port = str(os.getenv("PORT") or getattr(settings, "PORT", None) or "8000").strip()
-            masked = (tok[:4] + "..." + tok[-4:]) if len(tok) > 8 else ("set" if tok else "not set")
-            url_doc = await settings_col.find_one({"key": "duckdns_url"}) or {}
-            return await message.reply(
-                "🦆 **DuckDNS Dynamic DNS**\n\n"
-                f"> 🌐 **Domain:** `{dom + '.duckdns.org' if dom else 'Not configured'}`\n"
-                f"> 🖥 **VPS IP:** `{ip or 'unknown'}` (Port `{port}`)\n"
-                f"> 🔗 **Active DuckDNS URL:** `{url_doc.get('value') or 'not set'}`\n"
-                f"> 🔑 **Token:** `{masked}`\n\n"
-                "**Usage:**\n"
-                "• `/duckdns <subdomain> <token>` — Sync IP, test URL & activate\n"
-                "• `/duckdns off` — Disable DuckDNS updater\n"
-                "• `/ip` — Get VPS public IPv4"
-            )
-        if args[1].lower() in ("off", "disable", "clear"):
-            await settings_col.delete_many({"key": {"$in": ["duckdns_domain", "duckdns_token", "duckdns_url"]}})
-            return await message.reply("🦆 DuckDNS updater disabled.")
-        if len(args) < 3:
-            return await message.reply("⚠️ Usage: `/duckdns <subdomain> <token>`")
-        dom = normalize_duckdns_domain(args[1])
-        tok = args[2].strip()
-        status = await message.reply(f"🦆 Updating `{dom}.duckdns.org` with VPS IP...")
-        ok, res, ip = await update_duckdns_once(dom, tok)
-        if not ok:
-            return await status.edit_text(f"❌ **DuckDNS update failed:** `{res}`")
-        port = int(str(os.getenv("PORT") or getattr(settings, "PORT", None) or "8000").strip())
-        best_url, reachable = await probe_duckdns_url(dom, port)
-        now = datetime.datetime.utcnow()
-        await settings_col.update_one({"key": "duckdns_domain"}, {"$set": {"value": dom, "updated_by": user.id, "updated_at": now}}, upsert=True)
-        await settings_col.update_one({"key": "duckdns_token"}, {"$set": {"value": tok, "updated_by": user.id, "updated_at": now}}, upsert=True)
-        await settings_col.update_one({"key": "duckdns_url"}, {"$set": {"value": best_url, "updated_by": user.id, "updated_at": now}}, upsert=True)
-        if reachable:
-            settings.BACKEND_URL = best_url
-            os.environ["BACKEND_URL"] = best_url
-            await settings_col.update_one({"key": "backend_url"}, {"$set": {"value": best_url, "updated_by": user.id, "updated_at": now}}, upsert=True)
-            await settings_col.update_one({"key": "cloudflare_url"}, {"$set": {"value": best_url, "updated_by": user.id, "updated_at": now}}, upsert=True)
-            if not await get_active_vercel_website_url():
-                settings.BASE_URL = best_url
-                os.environ["BASE_URL"] = best_url
-                await settings_col.update_one({"key": "base_url"}, {"$set": {"value": best_url, "updated_by": user.id, "updated_at": now}}, upsert=True)
-            rewritten = 0
-            try:
-                rewritten = await rewrite_all_stored_catalog_buttons(best_url)
-            except Exception:
-                pass
-            reach_note = f"✅ **Reachable:** `{best_url}` (auto-activated, `{rewritten}` catalog pages updated)"
-        else:
-            reach_note = (
-                f"⚠️ **DNS Updated, but `{best_url}/health` is not reachable externally yet.**\n"
-                f"• Open port `{port}` in your VPS firewall (`ufw allow {port}/tcp`) or put Nginx/Caddy HTTPS on port `443` pointing to `127.0.0.1:{port}`.\n"
-                f"• Meanwhile your `trycloudflare.com` tunnel stays active so the site never breaks."
-            )
-        await status.edit_text(
-            "✅ **DuckDNS Updated!**\n\n"
-            f"> 🌐 **Host:** `{dom}.duckdns.org` (`{res}`)\n"
-            f"> 🖥 **Synced IP:** `{ip or 'auto'}`\n"
-            f"{reach_note}"
-        )
 
 
     @bot.on_message(filters.command(["dyn6", "dynv6"]))
@@ -5015,14 +4889,7 @@ def register_handlers(bot):
         slug = _extract_page_slug_from_ref(ref)
         page = await db.catalog_pages.find_one({"slug": slug}) if slug else None
         if not page:
-            matches = await _search_catalog_pages_for_cmd(ref)
-            if not matches:
-                return await message.reply(f"❌ No website pages found matching <code>{html.escape(ref)}</code>.", parse_mode=ParseMode.HTML)
-            if len(matches) == 1:
-                slug = matches[0]["slug"]
-                page = await db.catalog_pages.find_one({"slug": slug})
-            else:
-                return await _open_page_picker(message, matches, ref, "languages", "set languages")
+            return await message.reply("❌ Page not found. Check the `/title/<slug>` link and try again.")
         _awaiting_languages[user.id] = {"step": "langs", "slug": slug, "title": page.get("title") or slug}
         cur = ", ".join(page.get("languages") or []) or "Multi Audio (default)"
         await message.reply(
@@ -5055,16 +4922,9 @@ def register_handlers(bot):
             )
 
         slug = _extract_page_slug_from_ref(ref)
-        page_doc = await db.catalog_pages.find_one({"slug": slug}) if slug else None
+        page_doc = await db.catalog_pages.find_one({"slug": slug}, {"_id": 0}) if slug else None
         if not page_doc:
-            matches = await _search_catalog_pages_for_cmd(ref)
-            if not matches:
-                return await message.reply(f"❌ No website pages found matching <code>{html.escape(ref)}</code>.", parse_mode=ParseMode.HTML)
-            if len(matches) == 1:
-                page_doc = await db.catalog_pages.find_one({"slug": matches[0]["slug"]})
-                slug = matches[0]["slug"]
-            else:
-                return await _open_page_picker(message, matches, ref, "ubdate", "post to /autoubdate channels")
+            return await message.reply(f"❌ Page not found for <code>{html.escape(slug or ref)}</code>.", parse_mode=ParseMode.HTML)
 
         from app.utils.autoupdate import get_autoupdate_config, broadcast_autoupdate
         cfg = await get_autoupdate_config()
@@ -5101,127 +4961,6 @@ def register_handlers(bot):
         _awaiting_autoupdate.pop(user.id, None)
         text, kb = await _autoupdate_panel_text_kb()
         await message.reply(text, reply_markup=kb, parse_mode=ParseMode.HTML)
-
-
-    @bot.on_callback_query(filters.regex(r"^pgpick:"))
-    async def pgpick_callback(client, callback: CallbackQuery):
-        user = callback.from_user
-        if not user or not _is_admin_user(user.id):
-            return await callback.answer("Admins only", show_alert=True)
-        parts = (callback.data or "").split(":")
-        if len(parts) < 2 or parts[1] == "noop":
-            return await callback.answer()
-        op = parts[1]
-        tok = parts[2] if len(parts) > 2 else ""
-        info = _pending_page_picks.get(tok)
-        if not info:
-            return await callback.answer("Search expired. Run the command again.", show_alert=True)
-        if op == "page":
-            pidx = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 0
-            text, kb = _build_page_picker_ui(tok, pidx)
-            try:
-                await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
-            except Exception:
-                pass
-            return await callback.answer()
-
-        if op == "sel":
-            idx = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else -1
-            matches = info.get("matches") or []
-            if idx < 0 or idx >= len(matches):
-                return await callback.answer("Invalid selection", show_alert=True)
-            picked = matches[idx]
-            slug = picked.get("slug") or ""
-            cmd = info.get("cmd") or ""
-            extra = info.get("extra") or {}
-            page_doc = await db.catalog_pages.find_one({"slug": slug})
-            if not page_doc:
-                return await callback.answer("Page not found", show_alert=True)
-            await callback.answer()
-
-            if cmd == "ubdate":
-                from app.utils.autoupdate import get_autoupdate_config, broadcast_autoupdate
-                cfg = await get_autoupdate_config()
-                if not cfg.get("channels"):
-                    return await callback.message.edit_text(
-                        "⚠️ <b>No channels configured in /autoubdate!</b>",
-                        reply_markup=_kb([[build_button("📢 Open /autoubdate", callback_data="autoub:refresh", style="primary")]]),
-                        parse_mode=ParseMode.HTML,
-                    )
-                await callback.message.edit_text(f"📤 Posting <b>{html.escape(str(page_doc.get('title') or slug))}</b> to configured channels…", parse_mode=ParseMode.HTML)
-                sent = await broadcast_autoupdate(page_doc, client=client, force=True)
-                if sent > 0:
-                    return await callback.message.edit_text(f"✅ <b>Manual update posted!</b>\n\n📄 <b>{html.escape(str(page_doc.get('title') or slug))}</b>\n📢 Sent to <b>{sent}</b> channel(s).", parse_mode=ParseMode.HTML)
-                return await callback.message.edit_text("❌ <b>Could not post to any configured channel.</b>", parse_mode=ParseMode.HTML)
-
-            if cmd == "addgroups":
-                t2 = secrets.token_hex(4)
-                _addgroups_slug_tokens[t2] = slug
-                kb = _kb([
-                    [build_button("📥 Download", callback_data=f"addg:dl:{t2}", style="success"), build_button("▶ Watch", callback_data=f"addg:watch:{t2}", style="primary")],
-                    [build_button("🎬 Both (Watch + Download)", callback_data=f"addg:both:{t2}", style="primary")],
-                ])
-                return await callback.message.edit_text(
-                    f"📁 <b>Page:</b> <code>{html.escape(str(page_doc.get('title') or slug))}</code>\nChoose where to add the new group(s):",
-                    reply_markup=kb,
-                    parse_mode=ParseMode.HTML,
-                )
-
-            if cmd == "languages":
-                _awaiting_languages[user.id] = {"step": "langs", "slug": slug, "title": page_doc.get("title") or slug}
-                cur = ", ".join(page_doc.get("languages") or []) or "Multi Audio (default)"
-                return await callback.message.edit_text(
-                    f"🌐 <b>Set Languages for {html.escape(str(page_doc.get('title') or slug))}</b>\n\n"
-                    f"• Current: <code>{html.escape(cur)}</code>\n\n"
-                    "Send languages separated by commas (e.g. <code>telugu, hindi, english</code>) or <code>clear</code>.",
-                    parse_mode=ParseMode.HTML,
-                )
-
-            if cmd == "categories":
-                available = await db.catalog_categories.find({}).to_list(None)
-                rows = []
-                for cat in available:
-                    pid = secrets.token_hex(5)
-                    await db.cms_pending.insert_one({"_id": pid, "action": "category", "page_slug": slug, "category_slug": cat["slug"]})
-                    rows.append([build_button(cat["name"], callback_data=f"cmscat:{pid}")])
-                return await callback.message.edit_text(
-                    f"🗂️ Choose a category for <b>{html.escape(str(page_doc.get('title') or slug))}</b>:",
-                    reply_markup=_kb(rows),
-                    parse_mode=ParseMode.HTML,
-                )
-
-            if cmd in ("edit", "manage"):
-                web_base = (await get_active_website_url()) or settings.BASE_URL
-                base = str(web_base).rstrip("/")
-                return await callback.message.edit_text(
-                    f"✏️ <b>{html.escape(str(page_doc.get('title') or slug))}</b>",
-                    reply_markup=_kb([
-                        [build_button("🛠️ Open in Panel Editor", url=f"{base}/panel?page={slug}", style="primary")],
-                        [build_button("🌐 Open Page", url=f"{base}/title/{slug}")],
-                    ]),
-                    parse_mode=ParseMode.HTML,
-                )
-
-            if cmd == "changeposter":
-                image_url = extra.get("image_url") or ""
-                cp_tok = secrets.token_urlsafe(6)
-                _pending_changeposter[cp_tok] = {
-                    "user_id": user.id,
-                    "page_slug": slug,
-                    "db_name": getattr(settings, "DATABASE_NAME", None) or "tg_media_bot",
-                    "image_url": image_url,
-                    "home": False,
-                    "page": False,
-                }
-                cp_kb = _kb([
-                    [build_button("⬜ Home Card (Thumbnail)", callback_data=f"cp:th:{cp_tok}"), build_button("⬜ Page Backdrop", callback_data=f"cp:tp:{cp_tok}")],
-                    [build_button("🔄 Apply Both", callback_data=f"cp:both:{cp_tok}", style="primary"), build_button("✅ Save & Done", callback_data=f"cp:done:{cp_tok}", style="success")],
-                ])
-                return await callback.message.edit_text(
-                    f"🖼️ <b>Change Poster / Backdrop</b>\n\nPage: <b>{html.escape(str(page_doc.get('title') or slug))}</b>\nChoose what to update:",
-                    reply_markup=cp_kb,
-                    parse_mode=ParseMode.HTML,
-                )
 
     @bot.on_callback_query(filters.regex(r"^autoub:"))
     async def autoubdate_callback(client, callback: CallbackQuery):
@@ -5796,16 +5535,39 @@ def register_handlers(bot):
         page = await find_catalog_page(page_slug) if page_slug else None
         if not page:
             q_raw = (arg_text or page_slug or "").strip()
-            matches = await _search_catalog_pages_for_cmd(q_raw)
+            safe_q = re.escape(q_raw[:80])
+            matches = []
+            if safe_q:
+                matches = await db.catalog_pages.find(
+                    {"$or": [
+                        {"title": {"$regex": safe_q, "$options": "i"}},
+                        {"slug": {"$regex": safe_q, "$options": "i"}},
+                    ]},
+                    {"_id": 0, "slug": 1, "title": 1, "media_type": 1},
+                ).sort([("updated_at", -1), ("created_at", -1)]).to_list(10)
+
             if not matches:
                 return await message.reply(
                     f"❌ Not available on website for <code>{html.escape(q_raw)}</code>.",
                     parse_mode=ParseMode.HTML,
                 )
+
             if len(matches) == 1:
                 page = matches[0]
             else:
-                return await _open_page_picker(message, matches, q_raw, "addgroups", "add groups")
+                pick_rows = []
+                for m in matches:
+                    mslug = m.get("slug") or ""
+                    mtitle = str(m.get("title") or mslug)
+                    kind = "TV" if str(m.get("media_type") or "").lower() == "tv" else "Movie"
+                    tok = secrets.token_hex(4)
+                    _addgroups_slug_tokens[tok] = mslug
+                    pick_rows.append([build_button(f"📁 {mtitle[:38]} · {kind}", callback_data=f"addg:pick:{tok}", style="primary")])
+                return await message.reply(
+                    f"🔎 <b>Found {len(matches)} pages matching</b> <code>{html.escape(q_raw)}</code>:\nSelect one to add groups:",
+                    reply_markup=_kb(pick_rows),
+                    parse_mode=ParseMode.HTML,
+                )
 
         page_slug = page.get("slug") or page_slug
         token = secrets.token_hex(4)
@@ -6032,14 +5794,7 @@ def register_handlers(bot):
 
         page = await find_catalog_page(page_slug)
         if not page:
-            matches = await _search_catalog_pages_for_cmd(page_ref)
-            if not matches:
-                return await message.reply(f"❌ No website pages found matching <code>{html.escape(page_ref)}</code>.", parse_mode=ParseMode.HTML)
-            if len(matches) == 1:
-                page_slug = matches[0]["slug"]
-                page = await find_catalog_page(page_slug)
-            else:
-                return await _open_page_picker(message, matches, page_ref, "changeposter", "change poster", extra={"image_url": image_url})
+            return await message.reply(f"❌ Catalog page `{page_slug}` not found in DB.")
         page_slug = page.get("slug") or page_slug
         target_db_name = page.get("_db_name") or getattr(settings, "DATABASE_NAME", None) or "tg_media_bot"
 

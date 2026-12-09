@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Clone a AniMovieszoneflix repository and run its deploy.vps script.
+# Clone a HITLER YT repository and run its deploy.vps script.
 set -Eeuo pipefail
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
   echo "Usage: $0 <git-repository-url> [directory-name]" >&2
