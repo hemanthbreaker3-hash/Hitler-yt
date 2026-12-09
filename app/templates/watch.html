@@ -1169,6 +1169,8 @@ function setPlaybackSpeed(rate) {
   const el = activeEl();
   const m = getMediaEl();
   try { if (el) el.playbackRate = r; } catch (_) {}
+  try { if (el && el.player && typeof el.player.setPlaybackRate === 'function') el.player.setPlaybackRate(r); } catch (_) {}
+  try { if (el && el.player && 'playbackRate' in el.player) el.player.playbackRate = r; } catch (_) {}
   try { if (m && m !== el) m.playbackRate = r; } catch (_) {}
   try {
     if (el && el.shadowRoot) {
@@ -2466,17 +2468,31 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
   function getMoviAudioTracks() {
     const tracks = [];
     try {
-      const raw = (typeof mp.getAudioTracks === 'function' ? mp.getAudioTracks() : null)
-        || mp.audioTracks
-        || (getMediaEl() && getMediaEl().audioTracks);
+      const pickArr = (v) => (v && typeof v.length === 'number' && v.length > 0) ? v : null;
+      const p = mp && mp.player;
+      const raw = pickArr(p && typeof p.getAudioTracks === 'function' ? p.getAudioTracks() : null)
+        || pickArr(typeof mp.getAudioTracks === 'function' ? mp.getAudioTracks() : null)
+        || pickArr(p && p.audioTracks)
+        || pickArr(mp.audioTracks)
+        || pickArr(mp.mediaInfo && mp.mediaInfo.audioTracks)
+        || pickArr(getMediaEl() && getMediaEl().audioTracks);
       if (raw && typeof raw.length === 'number') {
         for (let i = 0; i < raw.length; i++) {
           const t = raw[i];
           if (!t) continue;
-          const label = t.label || t.title || t.name || t.language || ('Audio Track ' + (i + 1));
+          const lang = t.language || t.lang || '';
+          const label = cleanTrackLabel(t.label || t.title || t.name, lang, 'Audio Track ' + (i + 1));
           const codec = t.codec || t.codecs || '';
-          const active = !!(t.enabled || t.active || t.selected || mp.audioTrack === i || mp.audioTrack === t.id);
-          tracks.push({ index: i, id: t.id != null ? t.id : i, label, lang, codec, active, raw: t });
+          const tid = t.id != null ? t.id : i;
+          const activeByState = !!(
+            t.enabled || t.active || t.selected
+            || (p && (p.audioTrack === i || p.audioTrack === tid || p.activeAudioTrack === tid))
+            || mp.audioTrack === i || mp.audioTrack === tid
+          );
+          const active = (window.__activeAudioTrackId != null)
+            ? (tid === window.__activeAudioTrackId || i === window.__activeAudioTrackId)
+            : activeByState;
+          tracks.push({ index: i, id: tid, label, lang, codec, active, raw: t });
         }
       }
     } catch (_) {}
@@ -2504,15 +2520,21 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
     const tracks = [];
     try {
       const pickArr = (v) => (v && typeof v.length === 'number' && v.length > 0) ? v : null;
+      const p = mp && mp.player;
       const fromTracksProp = (() => {
-        const all = (typeof mp.getTracks === 'function' ? mp.getTracks() : null) || mp.tracks;
+        const all = (p && typeof p.getTracks === 'function' ? p.getTracks() : null)
+          || (typeof mp.getTracks === 'function' ? mp.getTracks() : null)
+          || (p && p.tracks)
+          || mp.tracks;
         if (!all || typeof all.length !== 'number') return null;
         const filtered = Array.from(all).filter(t => t && /sub|text|caption|srt|ass|vtt/i.test(String(t.type || t.kind || '')));
         return filtered.length ? filtered : null;
       })();
-      const raw = pickArr(typeof mp.getSubtitleTracks === 'function' ? mp.getSubtitleTracks() : null)
+      const raw = pickArr(p && typeof p.getSubtitleTracks === 'function' ? p.getSubtitleTracks() : null)
+        || pickArr(typeof mp.getSubtitleTracks === 'function' ? mp.getSubtitleTracks() : null)
         || pickArr(typeof mp.getSubtitles === 'function' ? mp.getSubtitles() : null)
         || pickArr(typeof mp.getTextTracks === 'function' ? mp.getTextTracks() : null)
+        || pickArr(p && (p.subtitleTracks || p.textTracks))
         || pickArr(mp.subtitleTracks)
         || pickArr(mp.subtitles)
         || pickArr(mp.textTracks)
@@ -2526,8 +2548,16 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
           if (t.kind && !/subtitles?|captions?|text|srt|ass|vtt/i.test(String(t.kind))) continue;
           const lang = t.language || t.lang || '';
           const label = cleanTrackLabel(t.label || t.title || t.name, lang, 'Subtitle ' + (i + 1));
-          const active = !!(t.mode === 'showing' || t.enabled || t.active || t.selected || mp.subtitleTrack === i || mp.subtitleTrack === t.id || mp.textTrack === i || mp.textTrack === t.id);
-          tracks.push({ index: i, id: t.id != null ? t.id : i, label, lang, active, raw: t });
+          const tid = t.id != null ? t.id : i;
+          const activeByState = !!(
+            t.mode === 'showing' || t.enabled || t.active || t.selected
+            || (p && (p.subtitleTrack === i || p.subtitleTrack === tid || p.activeSubtitleTrack === tid))
+            || mp.subtitleTrack === i || mp.subtitleTrack === tid || mp.textTrack === i || mp.textTrack === tid
+          );
+          const active = (window.__activeSubTrackId !== undefined)
+            ? (window.__activeSubTrackId !== null && (tid === window.__activeSubTrackId || i === window.__activeSubTrackId))
+            : activeByState;
+          tracks.push({ index: i, id: tid, label, lang, active, raw: t });
         }
       }
     } catch (_) {}
@@ -2566,13 +2596,14 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
         tr.domEl.click();
         switchedByApi = true;
       } else {
-        switchedByApi = callIfFn(mp, 'setAudioTrack', arg)
+        window.__activeAudioTrackId = arg;
+        switchedByApi = callIfFn(mp.player, 'setAudioTrack', arg)
+          || callIfFn(mp.player, 'selectAudioTrack', arg)
+          || callIfFn(mp, 'setAudioTrack', arg)
           || callIfFn(mp, 'selectAudioTrack', arg)
           || callIfFn(mp, 'selectAudio', arg)
           || callIfFn(mp, 'switchAudioTrack', arg)
-          || callIfFn(mp, 'setTrack', 'audio', arg)
-          || callIfFn(mp.player, 'setAudioTrack', arg)
-          || callIfFn(mp.player, 'selectAudioTrack', arg);
+          || callIfFn(mp, 'setTrack', 'audio', arg);
         try { mp.audioTrack = arg; } catch (_) {}
         const raw = (typeof mp.getAudioTracks === 'function' ? mp.getAudioTracks() : null)
           || mp.audioTracks
@@ -2620,13 +2651,18 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
 
   function selectSubtitleTrack(tr) {
     try {
+      const p = mp && mp.player;
       if (!tr) {
-        if (typeof mp.setSubtitleTrack === 'function') mp.setSubtitleTrack(-1);
-        else if (typeof mp.selectSubtitle === 'function') mp.selectSubtitle(-1);
+        window.__activeSubTrackId = null;
+        if (p && typeof p.setSubtitleTrack === 'function') {
+          try { p.setSubtitleTrack(null); } catch (_) { p.setSubtitleTrack(-1); }
+        } else if (typeof mp.setSubtitleTrack === 'function') {
+          try { mp.setSubtitleTrack(null); } catch (_) { mp.setSubtitleTrack(-1); }
+        } else if (typeof mp.selectSubtitle === 'function') mp.selectSubtitle(-1);
         else if (typeof mp.setTextTrack === 'function') mp.setTextTrack(-1);
         try { mp.subtitleTrack = -1; } catch (_) {}
         try { mp.textTrack = -1; } catch (_) {}
-        const raw = mp.subtitleTracks || mp.subtitles || mp.textTracks || (getMediaEl() && getMediaEl().textTracks);
+        const raw = (p && (p.subtitleTracks || p.textTracks)) || mp.subtitleTracks || mp.subtitles || mp.textTracks || (getMediaEl() && getMediaEl().textTracks);
         if (raw && raw.length) {
           for (let i = 0; i < raw.length; i++) {
             try { raw[i].mode = 'disabled'; raw[i].enabled = false; } catch (_) {}
@@ -2634,21 +2670,21 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
         }
         showToast('Subtitles: Off');
       } else if (tr.domEl) {
+        window.__activeSubTrackId = tr.id != null ? tr.id : tr.index;
         tr.domEl.click();
         showToast('Subtitle: ' + tr.label);
-      } else if (typeof mp.setSubtitleTrack === 'function') {
-        mp.setSubtitleTrack(tr.id != null ? tr.id : tr.index);
-        showToast('Subtitle: ' + tr.label);
-      } else if (typeof mp.selectSubtitle === 'function') {
-        mp.selectSubtitle(tr.id != null ? tr.id : tr.index);
-        showToast('Subtitle: ' + tr.label);
-      } else if (typeof mp.setTextTrack === 'function') {
-        mp.setTextTrack(tr.id != null ? tr.id : tr.index);
-        showToast('Subtitle: ' + tr.label);
       } else {
-        try { mp.subtitleTrack = tr.id != null ? tr.id : tr.index; } catch (_) {}
-        try { mp.textTrack = tr.id != null ? tr.id : tr.index; } catch (_) {}
-        const raw = mp.subtitleTracks || mp.subtitles || mp.textTracks || (getMediaEl() && getMediaEl().textTracks);
+        const arg = tr.id != null ? tr.id : tr.index;
+        window.__activeSubTrackId = arg;
+        if (p && typeof p.setSubtitleTrack === 'function') p.setSubtitleTrack(arg);
+        else if (typeof mp.setSubtitleTrack === 'function') mp.setSubtitleTrack(arg);
+        else if (typeof mp.selectSubtitle === 'function') mp.selectSubtitle(arg);
+        else if (typeof mp.setTextTrack === 'function') mp.setTextTrack(arg);
+        else {
+          try { mp.subtitleTrack = arg; } catch (_) {}
+          try { mp.textTrack = arg; } catch (_) {}
+        }
+        const raw = (p && (p.subtitleTracks || p.textTracks)) || mp.subtitleTracks || mp.subtitles || mp.textTracks || (getMediaEl() && getMediaEl().textTracks);
         if (raw && raw.length) {
           for (let i = 0; i < raw.length; i++) {
             try { raw[i].mode = (i === tr.index) ? 'showing' : 'disabled'; raw[i].enabled = (i === tr.index); } catch (_) {}
@@ -2774,14 +2810,27 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
     }
   });
 
+  window.__refreshTrackMenus = () => { renderAudioMenu(); renderSubMenu(); };
   let _trackPollCnt = 0;
-  const _trackPollTimer = setInterval(() => { _trackPollCnt++; renderAudioMenu(); renderSubMenu(); if (_trackPollCnt >= 12) clearInterval(_trackPollTimer); }, 1000);
-  ['loadedmetadata', 'loadeddata', 'canplay', 'playing'].forEach((ev) => {
-    mp?.addEventListener(ev, () => {
-      renderAudioMenu();
-      renderSubMenu();
+  const _trackPollTimer = setInterval(() => { _trackPollCnt++; renderAudioMenu(); renderSubMenu(); if (_trackPollCnt >= 15) clearInterval(_trackPollTimer); }, 1000);
+  window.__bindTrackEventsOn = (el) => {
+    if (!el || el.__tracksBound) return;
+    el.__tracksBound = true;
+    ['loadedmetadata', 'loadeddata', 'canplay', 'playing', 'trackschange', 'audiotrackchange', 'subtitletrackchange'].forEach((ev) => {
+      el.addEventListener(ev, () => {
+        renderAudioMenu();
+        renderSubMenu();
+      });
     });
-  });
+    try {
+      if (el.player && typeof el.player.on === 'function') {
+        ['trackschange', 'audiotrackchange', 'subtitletrackchange'].forEach((ev) => {
+          el.player.on(ev, () => { renderAudioMenu(); renderSubMenu(); });
+        });
+      }
+    } catch (_) {}
+  };
+  window.__bindTrackEventsOn(mp);
   setInterval(() => {
     if (audioPop?.classList.contains('open')) renderAudioMenu();
     if (subPop?.classList.contains('open')) renderSubMenu();
@@ -2942,7 +2991,7 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
     mp.removeAttribute('muted');
     mp.volume = 1;
     let gotMeta = false;
-    const onReady = () => { gotMeta = true; hideLoading(); syncPlayUI(); };
+    const onReady = () => { gotMeta = true; hideLoading(); syncPlayUI(); if (typeof window.__bindTrackEventsOn === 'function') { mp.__tracksBound = false; window.__bindTrackEventsOn(mp); } if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus(); };
     mp.addEventListener('loadedmetadata', onReady, { once: true });
     mp.addEventListener('loadeddata', onReady, { once: true });
     mp.addEventListener('canplay', onReady, { once: true });
@@ -3419,6 +3468,7 @@ window.__remountMoviWithSw = function(url, resumeAt, toastMsg) {
   oldMp.replaceWith(fresh);
   mp = fresh;
   bindPlayerEvents(fresh);
+  if (typeof window.__bindTrackEventsOn === 'function') window.__bindTrackEventsOn(fresh);
   if (typeof window.__rebindMoviSeekAndVol === 'function') window.__rebindMoviSeekAndVol(fresh);
   loadStreamOnActive(url || ((usedBackendFallback && BACKEND_STREAM_URL) ? BACKEND_STREAM_URL : STREAM_URL), resumeAt, toastMsg || 'Switched to software decode…');
   return true;
