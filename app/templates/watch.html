@@ -2200,7 +2200,7 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
     video,canvas,[part="video"]{
       display:block !important;opacity:1 !important;visibility:visible !important;
       width:100% !important;height:100% !important;object-fit:contain !important;
-      position:relative !important;z-index:1 !important;
+      position:relative !important;z-index:5 !important;
     }
     [part*="subtitle"],[part*="caption"],[class*="subtitle-display"],[class*="caption-display"],[class*="cue"]{
       display:block !important;opacity:1 !important;visibility:visible !important;
@@ -2401,8 +2401,23 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
       const w = document.createTreeWalker(sr, NodeFilter.SHOW_TEXT, null);
       let n;
       while ((n = w.nextNode())) {
-        if (n.nodeValue && /movi[-\s]?player/i.test(n.nodeValue)) {
-          n.nodeValue = n.nodeValue.replace(/movi[-\s]?player/gi, brand + ' Player');
+        const v = n.nodeValue;
+        if (!v) continue;
+        if (/^\s*Transcript\s*$/i.test(v) || /Search transcript/i.test(v)) {
+          let cur = n.parentElement;
+          while (cur && cur.parentElement && cur.parentElement !== sr) {
+            if (cur.parentElement.querySelector('video, canvas')) break;
+            cur = cur.parentElement;
+          }
+          if (cur && !cur.querySelector('video, canvas')) {
+            cur.style.setProperty('display', 'none', 'important');
+            cur.style.setProperty('visibility', 'hidden', 'important');
+            cur.style.setProperty('pointer-events', 'none', 'important');
+          }
+          continue;
+        }
+        if (/movi[-\s]?player/i.test(v)) {
+          n.nodeValue = v.replace(/movi[-\s]?player/gi, brand + ' Player');
         }
       }
     } catch (_) {}
@@ -2430,7 +2445,7 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
   const subList = document.getElementById('subPopList');
 
   function closeOtherPops(keep) {
-    ['switchPop', 'laptopPop', 'audioPop', 'subPop'].forEach((id) => {
+    ['switchPop', 'laptopPop', 'audioPop', 'subPop', 'speedPop'].forEach((id) => {
       if (id !== keep) document.getElementById(id)?.classList.remove('open');
     });
   }
