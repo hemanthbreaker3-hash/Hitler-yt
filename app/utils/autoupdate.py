@@ -421,6 +421,18 @@ def _extract_languages(page_doc: dict, detected_label: str | None = None) -> str
     return "Multi Audio"
 
 
+def _sort_quality_list(quals: list[str]) -> list[str]:
+    def _qkey(q: str) -> tuple[int, str]:
+        s = q.lower()
+        if "360" in s: return (1, s)
+        if "480" in s: return (2, s)
+        if "720" in s: return (3, s)
+        if "1080" in s: return (4, s)
+        if "1440" in s or "2k" in s: return (5, s)
+        if "2160" in s or "4k" in s: return (6, s)
+        return (9, s)
+    return sorted(quals, key=_qkey)
+
 def _extract_qualities(groups: list[dict]) -> str:
     quals: list[str] = []
     seen = set()
@@ -437,19 +449,82 @@ def _extract_qualities(groups: list[dict]) -> str:
             if k not in seen:
                 seen.add(k)
                 quals.append(q)
-    return ", ".join(quals) if quals else "HD"
+    return ", ".join(_sort_quality_list(quals)) if quals else "HD"
 
 
 def _is_movie_doc(page_doc: dict, seasons_sorted: list[int]) -> bool:
     mt = str(page_doc.get("media_type") or "").strip().lower()
     if mt == "movie":
         return True
-    if mt == "tv":
+    if mt in ("tv", "series", "anime"):
+        return False
+    cats = " ".join(str(x).lower() for x in (page_doc.get("categories") or [page_doc.get("category") or ""]))
+    if any(k in cats for k in ("series", "tv", "kdrama", "cdrama", "web-series")):
         return False
     return len(seasons_sorted) == 0
 
 
-def format_autoupdate_post(page_doc: dict, base_url: str, detected_audio_label: str | None = None) -> str:
+def _fmt_size_mb(size_bytes: int) -> str:
+    if size_bytes <= 0:
+        return ""
+    mb = size_bytes / (1024 * 1024)
+    if mb >= 1024:
+        return f"{mb / 1024:.2f} GB"
+    return f"{mb:.0f} MB"
+
+
+async def _collect_post_extras(page_doc: dict, target_groups: list[dict]) -> dict[str, str]:
+    from app.database.connection import files_col
+    from app.utils.helpers import extract_short_code_from_media_url
+
+    sub_langs: list[str] = []
+    size_parts: list[str] = []
+    seen_q: set[str] = set()
+
+    for g in target_groups[:2]:
+        if not isinstance(g, dict):
+            continue
+        for b in (g.get("buttons") or [])[:5]:
+            if not isinstance(b, dict):
+                continue
+            qname = str(b.get("name") or b.get("text") or "").strip()
+            raw_u = str(b.get("url") or "").strip()
+            sc = extract_short_code_from_media_url(raw_u)
+            if not sc and "start=file_" in raw_u:
+                m_st = re.search(r"start=file_([A-Za-z0-9_-]{3,64})", raw_u)
+                if m_st:
+                    sc = m_st.group(1)
+            if not sc:
+                continue
+            try:
+                fdoc = await files_col.find_one({"short_code": sc}, {"file_size": 1, "tracks_info": 1})
+                if not fdoc:
+                    continue
+                fsize = int(fdoc.get("file_size") or 0)
+                if fsize > 0 and qname and qname.lower() not in seen_q:
+                    seen_q.add(qname.lower())
+                    size_parts.append(f"{qname} ({_fmt_size_mb(fsize)})")
+                tinfo = fdoc.get("tracks_info") or {}
+                for st in (tinfo.get("subtitle_tracks") or []):
+                    if isinstance(st, dict):
+                        nc = _norm_lang_code(st.get("language") or st.get("title"))
+                        if nc and nc not in sub_langs:
+                            sub_langs.append(nc)
+            except Exception:
+                pass
+
+    return {
+        "sizes_line": " • ".join(size_parts[:4]),
+        "subs_line": ("ESub (" + ", ".join(sub_langs[:4]) + ")") if sub_langs else "",
+    }
+
+
+def format_autoupdate_post(
+    page_doc: dict,
+    base_url: str,
+    detected_audio_label: str | None = None,
+    extras: dict[str, str] | None = None,
+) -> str:
     title = str(page_doc.get("title") or page_doc.get("name") or page_doc.get("slug") or "Untitled").strip()
     slug = str(page_doc.get("slug") or "").strip()
     raw_date = str(page_doc.get("release_date") or page_doc.get("first_air_date") or page_doc.get("year") or "").strip()
@@ -460,33 +535,53 @@ def format_autoupdate_post(page_doc: dict, base_url: str, detected_audio_label: 
     watch_groups = [g for g in all_groups if str(g.get("box") or "watch").strip().lower() in ("watch", "")]
     target_groups = watch_groups or all_groups
 
-    season_counts, unnumbered = _parse_seasons_and_episodes(target_groups)
+    season_counts, _ = _parse_seasons_and_episodes(target_groups)
     seasons_sorted = sorted(season_counts.keys())
     genres_line = _extract_genres(page_doc)
     langs_line = _extract_languages(page_doc, detected_audio_label)
-    qualities_line = _extract_qualities(target_groups)
+    qualities_raw = _extract_qualities(target_groups)
+    qual_badges = " • ".join(f"<code>{html.escape(q.strip())}</code>" for q in qualities_raw.split(",") if q.strip()) or "<code>HD</code>"
     page_url = f"{base_url.rstrip('/')}/title/{slug}" if slug else base_url.rstrip("/")
 
+    extras = extras or {}
+    sizes_line = extras.get("sizes_line") or ""
+    subs_line = extras.get("subs_line") or ""
+
     rating_val = page_doc.get("rating")
-    rating_line = ""
+    rating_badge = ""
     try:
         if rating_val is not None and float(rating_val) > 0:
-            rating_line = f"\n⭐ <b>Rating:</b> {float(rating_val):.1f}/10"
+            rating_badge = f"  |  ⭐ <b>Rating:</b> <code>{float(rating_val):.1f}/10</code>"
     except Exception:
         pass
 
+    raw_plot = re.sub(r"\s+", " ", str(page_doc.get("overview") or page_doc.get("description") or "").strip())
+    if len(raw_plot) > 220:
+        raw_plot = raw_plot[:216].rsplit(" ", 1)[0].rstrip(".,;:") + "…"
+    plot_block = f"\n<blockquote expandable>📝 <b>Synopsis:</b>\n<i>{html.escape(raw_plot)}</i></blockquote>" if raw_plot else ""
+
+    sub_row = f"\n💬 <b>Subtitles:</b> {html.escape(subs_line)}" if subs_line else ""
+    size_row = f"\n📦 <b>Size:</b> {html.escape(sizes_line)}" if sizes_line else ""
+
     if _is_movie_doc(page_doc, seasons_sorted):
-        return (
-            f"🎬 <b>{html.escape(title.upper())} ({html.escape(start_year)})</b>\n\n"
-            f"🍿 <b>Name:</b> {html.escape(title)}\n"
-            f"📅 <b>Year:</b> {html.escape(start_year)}"
-            f"{rating_line}\n"
+        body = (
+            f"🎬 <b>{html.escape(title.upper())} ({html.escape(start_year)})</b>\n"
+            f"<blockquote>"
+            f"🍿 <b>Title:</b> {html.escape(title)}\n"
+            f"📅 <b>Year:</b> <code>{html.escape(start_year)}</code>{rating_badge}\n"
             f"🎭 <b>Genres:</b> {html.escape(genres_line)}\n"
-            f"🔊 <b>Audio:</b> {html.escape(langs_line)}\n"
-            f"🎞️ <b>Qualities:</b> {html.escape(qualities_line)}\n\n"
+            f"🔊 <b>Audio:</b> <code>{html.escape(langs_line)}</code>"
+            f"{sub_row}\n"
+            f"🎞️ <b>Qualities:</b> {qual_badges}"
+            f"{size_row}"
+            f"</blockquote>"
+            f"{plot_block}\n\n"
             f"📥 <b>Watch &amp; Download:</b>\n"
-            f"🌐 {html.escape(page_url)}"
+            f"🌐 <a href=\"{html.escape(page_url, quote=True)}\"><b>Stream &amp; Download Online</b></a>"
         )
+        if len(body) > 1000 and plot_block:
+            body = body.replace(plot_block, "", 1)
+        return body
 
     header_year = f"{start_year}-{str(today_year)[-2:]}" if (len(seasons_sorted) > 1 and start_year != str(today_year)) else start_year
     year_line = f"{start_year} - {today_year}" if (len(seasons_sorted) > 1 and start_year != str(today_year)) else start_year
@@ -494,29 +589,93 @@ def format_autoupdate_post(page_doc: dict, base_url: str, detected_audio_label: 
     if len(seasons_sorted) == 1:
         season_line = f"Season {seasons_sorted[0]}"
     elif len(seasons_sorted) > 1:
-        season_line = "Season " + ", ".join(str(s) for s in seasons_sorted[:-1]) + f" &amp; {seasons_sorted[-1]}"
+        season_line = "Season " + ", ".join(str(s) for s in seasons_sorted[:-1]) + f" & {seasons_sorted[-1]}"
     else:
         season_line = "Season 1"
 
     if seasons_sorted:
-        ep_parts = [f"S{s:02d} ({season_counts[s]} Episodes)" for s in seasons_sorted]
-        episodes_line = ", ".join(ep_parts)
+        total_eps = sum(season_counts.values())
+        ep_parts = [f"S{s:02d} ({season_counts[s]} Eps)" for s in seasons_sorted]
+        episodes_line = " • ".join(ep_parts) + (f" — {total_eps} Total" if len(seasons_sorted) > 1 else "")
     else:
-        episodes_line = f"{max(1, len(target_groups))} Group(s)"
+        episodes_line = f"{max(1, len(target_groups))} Episode(s)"
 
-    return (
-        f"📺 <b>{html.escape(title.upper())} ({html.escape(header_year)})</b>\n\n"
-        f"🎬 <b>Name:</b> {html.escape(title)}\n"
-        f"📅 <b>Year:</b> {html.escape(year_line)}"
-        f"{rating_line}\n"
-        f"📺 <b>Season:</b> {html.escape(season_line)}\n"
+    body = (
+        f"📺 <b>{html.escape(title.upper())} ({html.escape(header_year)})</b>\n"
+        f"<blockquote>"
+        f"🎬 <b>Title:</b> {html.escape(title)}\n"
+        f"📅 <b>Year:</b> <code>{html.escape(year_line)}</code>{rating_badge}\n"
+        f"📺 <b>Seasons:</b> {html.escape(season_line)}\n"
         f"🎞️ <b>Episodes:</b> {html.escape(episodes_line)}\n"
         f"🎭 <b>Genres:</b> {html.escape(genres_line)}\n"
-        f"🔊 <b>Audio:</b> {html.escape(langs_line)}\n"
-        f"🎞️ <b>Qualities:</b> {html.escape(qualities_line)}\n\n"
+        f"🔊 <b>Audio:</b> <b>{html.escape(langs_line)}</b>"
+        f"{sub_row}\n"
+        f"⚡ <b>Qualities:</b> {qual_badges}"
+        f"{size_row}"
+        f"</blockquote>"
+        f"{plot_block}\n\n"
         f"📥 <b>Watch &amp; Download:</b>\n"
-        f"🌐 {html.escape(page_url)}"
+        f"🌐 <a href=\"{html.escape(page_url, quote=True)}\"><b>Stream &amp; Download Online</b></a>"
     )
+    if len(body) > 1000 and plot_block:
+        body = body.replace(plot_block, "", 1)
+    return body
+
+
+def _build_autoupdate_rich_blocks(
+    page_doc: dict,
+    base_url: str,
+    detected_audio_label: str | None = None,
+    extras: dict[str, str] | None = None,
+) -> list[dict]:
+    """Build Telegram Bot API 10.3+ InputRichBlock list for text-only /autoubdate posts."""
+    title = str(page_doc.get("title") or page_doc.get("name") or page_doc.get("slug") or "Untitled").strip()
+    slug = str(page_doc.get("slug") or "").strip()
+    raw_date = str(page_doc.get("release_date") or page_doc.get("first_air_date") or page_doc.get("year") or "").strip()
+    year = raw_date[:4] if len(raw_date) >= 4 and raw_date[:4].isdigit() else str(datetime.datetime.now().year)
+    all_groups = [g for g in (page_doc.get("groups") or []) if isinstance(g, dict)]
+    watch_groups = [g for g in all_groups if str(g.get("box") or "watch").strip().lower() in ("watch", "")]
+    target_groups = watch_groups or all_groups
+    season_counts, _ = _parse_seasons_and_episodes(target_groups)
+    seasons_sorted = sorted(season_counts.keys())
+    is_movie = _is_movie_doc(page_doc, seasons_sorted)
+    genres_line = _extract_genres(page_doc)
+    langs_line = _extract_languages(page_doc, detected_audio_label)
+    qualities_raw = _extract_qualities(target_groups)
+    page_url = f"{base_url.rstrip('/')}/title/{slug}" if slug else base_url.rstrip("/")
+    extras = extras or {}
+    icon = "🎬" if is_movie else "📺"
+
+    rows = [
+        [{"text": "Year"}, {"text": year}],
+        [{"text": "Genres"}, {"text": genres_line}],
+        [{"text": "Audio"}, {"text": langs_line}],
+        [{"text": "Qualities"}, {"text": qualities_raw}],
+    ]
+    if not is_movie and seasons_sorted:
+        ep_summary = " • ".join(f"S{s:02d} ({season_counts[s]} Eps)" for s in seasons_sorted)
+        rows.insert(1, [{"text": "Seasons & Eps"}, {"text": ep_summary}])
+    if extras.get("subs_line"):
+        rows.append([{"text": "Subtitles"}, {"text": extras["subs_line"]}])
+    if extras.get("sizes_line"):
+        rows.append([{"text": "Size"}, {"text": extras["sizes_line"]}])
+
+    blocks: list[dict] = [
+        {"type": "section_heading", "text": f"{icon} {title.upper()} ({year})"},
+        {"type": "table", "rows": rows},
+    ]
+    raw_plot = re.sub(r"\s+", " ", str(page_doc.get("overview") or page_doc.get("description") or "").strip())
+    if raw_plot:
+        blocks.append({
+            "type": "details",
+            "summary": "📝 Synopsis",
+            "blocks": [{"type": "paragraph", "text": raw_plot[:400]}],
+        })
+    blocks.append({
+        "type": "paragraph",
+        "text": f"📥 Watch & Download: {page_url}",
+    })
+    return blocks
 
 async def broadcast_autoupdate(page_doc: dict | None, client=None, new_groups: list[dict] | None = None, force: bool = False) -> int:
     """Post the formatted update to all configured channels once (deduped for automatic triggers)."""
@@ -622,7 +781,10 @@ async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None, new_gr
         return 0
 
     detected_audio_label = await _detect_audio_languages(page_doc, client=client)
-    text = format_autoupdate_post(page_doc, base_url, detected_audio_label=detected_audio_label)
+    all_groups_pre = [g for g in (page_doc.get("groups") or []) if isinstance(g, dict)]
+    watch_groups_pre = [g for g in all_groups_pre if str(g.get("box") or "watch").strip().lower() in ("watch", "")]
+    extras = await _collect_post_extras(page_doc, watch_groups_pre or all_groups_pre)
+    text = format_autoupdate_post(page_doc, base_url, detected_audio_label=detected_audio_label, extras=extras)
     slug = str(page_doc.get("slug") or "").strip()
     page_url = f"{base_url}/title/{slug}" if slug else base_url
 

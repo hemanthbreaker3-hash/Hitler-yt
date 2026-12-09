@@ -1219,8 +1219,10 @@ body::before{
 /* === Mobile Scroll & Zero Right-Side Cutoff Fix (v72) === */
 html{max-width:100%;overflow-x:clip!important;-webkit-text-size-adjust:100%}
 body{max-width:100%;overflow-x:clip!important;touch-action:pan-y;-webkit-overflow-scrolling:touch}
-.main-wrap,.page-body{min-width:0;width:100%;max-width:100%;box-sizing:border-box}
-.main-wrap{overflow-x:clip}
+.main-wrap{min-width:0;width:auto;max-width:100%;box-sizing:border-box;overflow-x:clip}
+.page-body{min-width:0;width:100%;max-width:100%;box-sizing:border-box}
+.topbar{z-index:900!important}
+.sidebar{z-index:950!important}
 @media(max-width:640px){
   .topbar{padding:10px 12px!important;gap:8px!important}
   .page-body{padding:12px 12px 28px!important}

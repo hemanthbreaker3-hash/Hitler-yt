@@ -39,13 +39,20 @@
   movi-player.player-fit-cover,movi-player.player-fit-cover::part(video){object-fit:cover!important}
   movi-player.player-fit-contain,movi-player.player-fit-contain::part(video){object-fit:contain!important}
 
-  #playerWrapper:not(.controls-hidden) movi-player::part(chrome),
-  #playerWrapper:not(.controls-hidden) movi-player::part(controls),
-  #playerWrapper:not(.controls-hidden) movi-player::part(bottom-controls),
-  #playerWrapper:not(.controls-hidden) movi-player::part(control-bar),
-  #playerWrapper:not(.controls-hidden) movi-player::part(bottom-bar),
-  #playerWrapper:not(.controls-hidden) movi-player::part(progress-container){
-    opacity:1!important;visibility:visible!important;pointer-events:auto!important;
+  /* Keep movi-player video/canvas visible; hide only built-in control bars & buttons */
+  movi-player::part(video){
+    display:block!important;opacity:1!important;visibility:visible!important;
+    width:100%!important;height:100%!important;object-fit:contain!important;
+  }
+  movi-player::part(controls),
+  movi-player::part(bottom-controls),
+  movi-player::part(control-bar),
+  movi-player::part(bottom-bar),
+  movi-player::part(progress-container),
+  movi-player::part(top-bar),
+  movi-player::part(play-button),
+  movi-player::part(spinner){
+    display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;
   }
 
   /* Center Play Button (visible when paused or autoplay blocked) */
@@ -135,7 +142,7 @@
   .p4u-pop::-webkit-scrollbar-thumb{background:rgba(255,255,255,.3);border-radius:6px}
   .p4u-pop::-webkit-scrollbar-thumb:hover{background:rgba(255,42,75,.65)}
   .p4u-pop.open{display:flex}
-  .p4u-pop.quality-pop,.p4u-pop.audio-pop,.p4u-pop.sub-pop{right:16px;bottom:16px}
+  .p4u-pop.quality-pop,.p4u-pop.audio-pop,.p4u-pop.sub-pop,.p4u-pop.speed-pop{right:16px;bottom:16px}
   .p4u-pop.external-pop{right:16px;top:60px}
   .p4u-pop .pop-title{font-size:10px;color:#fda4af;padding:6px 10px 4px;text-transform:uppercase;font-weight:800;letter-spacing:.08em}
   .p4u-pop button,.p4u-pop a{
@@ -268,7 +275,67 @@
       aspect-ratio:auto!important;height:82dvh!important;max-height:82dvh!important;
     }
   }
-  .p4u-stage .p4u-center-play{display:none!important}
+  /* Custom Center Controls Cluster + Double-Tap Seek Ripples (v74) */
+  .p4u-center-cluster{
+    position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:24;
+    display:flex;align-items:center;justify-content:center;gap:22px;
+    pointer-events:none;transition:opacity .22s ease,visibility .22s ease;
+  }
+  .p4u-center-cluster button{pointer-events:auto}
+  .p4u-stage.controls-hidden .p4u-center-cluster{
+    opacity:0!important;visibility:hidden!important;pointer-events:none!important;
+  }
+  .p4u-stage.is-playing:not(.show-center-while-playing) .p4u-center-cluster{
+    opacity:0;pointer-events:none;
+  }
+  .p4u-stage .p4u-center-play{
+    position:relative!important;left:auto!important;top:auto!important;transform:none!important;
+    display:flex!important;width:66px;height:66px;border-radius:50%;
+    border:1.5px solid rgba(255,255,255,.32);
+    background:linear-gradient(135deg,#f59e0b,#d97706);
+    color:#0b0e14;box-shadow:0 12px 34px rgba(245,158,11,.46);
+    align-items:center;justify-content:center;cursor:pointer;transition:transform .16s ease,box-shadow .16s ease;
+  }
+  .p4u-stage .p4u-center-play:hover{transform:scale(1.08)!important;box-shadow:0 14px 38px rgba(245,158,11,.62)}
+  .p4u-stage .p4u-center-play svg{width:28px;height:28px;fill:#0b0e14;transform:none}
+  .p4u-stage:not(.is-playing) .p4u-center-play svg.icon-play{display:block;transform:translateX(2px)}
+  .p4u-stage:not(.is-playing) .p4u-center-play svg.icon-pause{display:none}
+  .p4u-stage.is-playing .p4u-center-play svg.icon-play{display:none}
+  .p4u-stage.is-playing .p4u-center-play svg.icon-pause{display:block}
+  .p4u-center-skip{
+    width:46px;height:46px;border-radius:50%;
+    border:1px solid rgba(255,255,255,.22);
+    background:rgba(11,14,20,.78);backdrop-filter:blur(12px);
+    color:#f8fafc;font-size:12px;font-weight:800;cursor:pointer;
+    display:inline-flex;align-items:center;justify-content:center;
+    transition:transform .15s ease,border-color .15s ease,background .15s ease;
+  }
+  .p4u-center-skip:hover{transform:scale(1.08);border-color:#f59e0b;background:rgba(245,158,11,.22);color:#fde68a}
+  .p4u-tap-ripple{
+    position:absolute;top:50%;transform:translateY(-50%) scale(.9);z-index:22;
+    padding:10px 16px;border-radius:999px;
+    background:rgba(11,14,20,.82);border:1px solid rgba(245,158,11,.55);
+    color:#fbbf24;font-size:13px;font-weight:800;letter-spacing:.02em;
+    pointer-events:none;opacity:0;transition:opacity .18s ease,transform .18s ease;
+  }
+  .p4u-tap-ripple.left{left:12%}
+  .p4u-tap-ripple.right{right:12%}
+  .p4u-tap-ripple.show{opacity:1;transform:translateY(-50%) scale(1)}
+  .p4u-speed-sel{
+    appearance:none;-webkit-appearance:none;
+    padding:7px 26px 7px 10px!important;
+    background-color:rgba(12,16,28,.92)!important;
+    background-image:linear-gradient(45deg,transparent 50%,#f59e0b 50%),linear-gradient(135deg,#f59e0b 50%,transparent 50%)!important;
+    background-position:calc(100% - 13px) calc(50% - 2px),calc(100% - 8px) calc(50% - 2px)!important;
+    background-size:5px 5px,5px 5px!important;
+    background-repeat:no-repeat!important;
+  }
+  @media(max-width:640px){
+    .p4u-center-cluster{gap:16px}
+    .p4u-stage .p4u-center-play{width:56px;height:56px}
+    .p4u-stage .p4u-center-play svg{width:24px;height:24px}
+    .p4u-center-skip{width:40px;height:40px;font-size:11px}
+  }
   
   /* Enhanced Watch UI & Mobile Mini-App Polish */
   .p4u-stage{border:1px solid rgba(139,92,246,.32)!important;box-shadow:0 24px 64px rgba(0,0,0,.75),0 0 28px rgba(59,130,246,.12)!important}
@@ -409,6 +476,244 @@
     .side-ep-tools select,.side-ep-tools input{width:100%!important;min-width:0!important;flex:1 1 100%!important}
   }
 
+
+  /* === Custom Volume Control, Speed Cycle & Mobile Control Polish (v73) === */
+  .p4u-vol-wrap{
+    display:inline-flex;align-items:center;gap:6px;padding:0 8px;height:36px;
+    border-radius:10px;border:1px solid var(--line-strong);background:rgba(255,255,255,.05);
+  }
+  .p4u-vol-btn{
+    background:none;border:0;color:#fff;font-size:13px;font-weight:800;cursor:pointer;
+    padding:4px 2px;display:inline-flex;align-items:center;justify-content:center;min-width:24px;
+  }
+  .p4u-vol-range{
+    -webkit-appearance:none;appearance:none;width:74px;height:5px;border-radius:999px;
+    background:linear-gradient(90deg,#f59e0b 100%,rgba(255,255,255,.18) 100%);
+    outline:none;cursor:pointer;accent-color:#f59e0b;
+  }
+  .p4u-vol-range::-webkit-slider-thumb{
+    -webkit-appearance:none;appearance:none;width:13px;height:13px;border-radius:50%;
+    background:#f59e0b;border:2px solid #fff;box-shadow:0 1px 6px rgba(0,0,0,.5);cursor:pointer;
+  }
+  .p4u-vol-range::-moz-range-thumb{
+    width:13px;height:13px;border-radius:50%;background:#f59e0b;border:2px solid #fff;cursor:pointer;
+  }
+  .p4u-fs-vol{display:inline-flex;align-items:center;gap:5px;padding:0 7px;height:32px;border-radius:8px;border:1px solid rgba(255,255,255,.22);background:rgba(12,16,28,.82)}
+  .p4u-fs-vol .p4u-vol-range{width:56px}
+  @media(max-width:640px){
+    .p4u-ctrl-group{gap:6px!important;justify-content:center!important}
+    .p4u-below-bar .p4u-up-btn,.p4u-below-bar .p4u-speed-sel{min-height:36px!important;padding:6px 10px!important;font-size:12px!important}
+    .p4u-vol-wrap{height:36px;padding:0 8px}
+    .p4u-vol-range{width:64px}
+    .p4u-fs-btn{height:30px!important;padding:0 8px!important;font-size:11px!important}
+    .p4u-fs-vol{height:30px}
+    .p4u-fs-vol .p4u-vol-range{width:46px}
+  }
+  @media(max-width:400px){
+    .p4u-seek-play{padding:0 7px!important;font-size:11px!important}
+    .p4u-vol-range{width:52px}
+  }
+
+
+  /* === Custom Top Bar & Unified Controls Polish (v76) === */
+  .p4u-stage{position:relative;z-index:1}
+  .p4u-top{
+    background:linear-gradient(180deg,rgba(9,11,16,.92) 0%,rgba(9,11,16,.52) 68%,transparent 100%)!important;
+    padding:max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) 24px max(14px,env(safe-area-inset-left))!important;
+  }
+  .p4u-back-btn,.p4u-circle-btn{
+    background:rgba(19,23,32,.86)!important;
+    border:1px solid rgba(255,255,255,.16)!important;
+    color:#f3f4f6!important;
+    box-shadow:0 4px 12px rgba(0,0,0,.35);
+  }
+  .p4u-back-btn:hover,.p4u-circle-btn:hover{
+    background:rgba(245,158,11,.24)!important;
+    border-color:#f59e0b!important;
+    color:#fde68a!important;
+    transform:translateY(-1px) scale(1.05);
+  }
+  .p4u-sub .p4u-lang{color:#fbbf24!important}
+  @media(max-width:640px){
+    .p4u-titles{max-width:58%!important}
+    .p4u-top-actions{max-width:40%!important;gap:4px!important}
+    #pcTopAudioBtn,#pcTopSubBtn,#pcTopSwitchBtn,#pcTopHideBtn{display:none!important}
+  }
+
+
+  /* === All-Device Mobile Portrait, Small Phone, Landscape, Tablet & Desktop Watch Controls (v77) === */
+  .p4u-stage{
+    overflow:hidden!important;
+    box-sizing:border-box!important;
+  }
+  .p4u-top{
+    box-sizing:border-box!important;
+    width:100%!important;
+    max-width:100%!important;
+    align-items:center!important;
+  }
+  .p4u-title-wrap{
+    flex:1 1 0%!important;
+    min-width:0!important;
+    align-items:center!important;
+    gap:8px!important;
+  }
+  .p4u-titles{
+    flex:1 1 0%!important;
+    min-width:0!important;
+    max-width:100%!important;
+  }
+  .p4u-top-actions{
+    flex:0 0 auto!important;
+    max-width:none!important;
+  }
+  .p4u-center-cluster{
+    width:max-content;
+    max-width:calc(100% - 20px);
+    box-sizing:border-box;
+  }
+
+  @media(max-width:640px){
+    .p4u-stage:not(:fullscreen):not(:-webkit-full-screen):not(.is-pseudo-fs):not(.is-landscape-rot){
+      min-height:210px!important;
+    }
+    .p4u-top{
+      padding:8px 10px 14px!important;
+      gap:6px!important;
+    }
+    .p4u-back-btn,.p4u-circle-btn{
+      width:30px!important;
+      height:30px!important;
+    }
+    .p4u-circle-btn svg,.p4u-back-btn svg{
+      width:14px!important;
+      height:14px!important;
+    }
+    .p4u-title{font-size:13px!important}
+    .p4u-sub{font-size:11px!important}
+    .p4u-titles{max-width:100%!important}
+    .p4u-top-actions{
+      max-width:none!important;
+      gap:4px!important;
+      overflow:visible!important;
+    }
+    #pcTopAudioBtn,#pcTopSubBtn,#pcTopSwitchBtn,#pcTopHideBtn,#pcRetryBtn{
+      display:none!important;
+    }
+    .p4u-center-cluster{
+      top:55%!important;
+      gap:14px!important;
+    }
+    .p4u-stage .p4u-center-play{
+      width:48px!important;
+      height:48px!important;
+    }
+    .p4u-stage .p4u-center-play svg{
+      width:21px!important;
+      height:21px!important;
+    }
+    .p4u-center-skip{
+      width:38px!important;
+      height:38px!important;
+      font-size:11px!important;
+    }
+    .p4u-tap-ripple{
+      padding:7px 12px!important;
+      font-size:12px!important;
+    }
+    .p4u-tap-ripple.left{left:8%!important}
+    .p4u-tap-ripple.right{right:8%!important}
+  }
+
+  @media(max-width:380px){
+    .p4u-top{padding:6px 8px 12px!important;gap:4px!important}
+    .p4u-back-btn,.p4u-circle-btn{width:28px!important;height:28px!important}
+    .p4u-title{font-size:12px!important}
+    .p4u-sub{font-size:10.5px!important}
+    #pcShareBtn{display:none!important}
+    .p4u-center-cluster{gap:10px!important}
+    .p4u-stage .p4u-center-play{width:44px!important;height:44px!important}
+    .p4u-center-skip{width:34px!important;height:34px!important;font-size:10.5px!important}
+  }
+
+  @media(max-height:520px) and (orientation:landscape){
+    .p4u-top{padding:6px 12px 10px!important}
+    .p4u-center-cluster{top:46%!important;gap:14px!important}
+    .p4u-stage .p4u-center-play{width:46px!important;height:46px!important}
+    .p4u-center-skip{width:36px!important;height:36px!important;font-size:11px!important}
+    .p4u-fs-bottom{padding:12px 10px 8px!important;gap:5px!important}
+    .p4u-fs-acts{gap:4px!important}
+    .p4u-fs-group{gap:4px!important}
+  }
+
+
+  /* === Auto-Next Overlay, Seek Preview Tooltip & Ambient Glow (v78) === */
+  .p4u-stage{
+    box-shadow:0 24px 64px rgba(0,0,0,.8),0 0 42px rgba(245,158,11,.12)!important;
+  }
+  .p4u-upnext-overlay{
+    position:absolute;right:16px;bottom:76px;z-index:55;
+    width:min(320px,calc(100% - 32px));padding:14px 16px;border-radius:16px;
+    background:rgba(11,14,20,.94);backdrop-filter:blur(16px);
+    border:1px solid rgba(245,158,11,.55);box-shadow:0 18px 44px rgba(0,0,0,.8);
+    display:none;flex-direction:column;gap:8px;
+  }
+  .p4u-upnext-overlay.open{display:flex}
+  .p4u-upnext-eyebrow{font-size:10.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#fbbf24}
+  .p4u-upnext-title{font-size:13.5px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .p4u-upnext-acts{display:flex;align-items:center;gap:8px;margin-top:2px}
+  .p4u-upnext-play{
+    flex:1;height:34px;border:0;border-radius:10px;background:#f59e0b;color:#0b0e14;
+    font-size:12px;font-weight:800;cursor:pointer;
+  }
+  .p4u-upnext-cancel{
+    height:34px;padding:0 12px;border-radius:10px;border:1px solid rgba(255,255,255,.2);
+    background:rgba(255,255,255,.06);color:#e2e8f0;font-size:12px;font-weight:700;cursor:pointer;
+  }
+  .p4u-unmute-pill{
+    position:absolute;left:50%;bottom:20px;transform:translateX(-50%);z-index:52;
+    display:none;align-items:center;gap:6px;padding:8px 16px;border-radius:999px;
+    border:1px solid rgba(245,158,11,.7);background:rgba(11,14,20,.9);color:#fde68a;
+    font-size:12.5px;font-weight:800;cursor:pointer;box-shadow:0 10px 28px rgba(0,0,0,.7);
+  }
+  .p4u-unmute-pill.open{display:inline-flex}
+  .p4u-seek-row{position:relative}
+  .p4u-seek-tip{
+    position:absolute;bottom:calc(100% + 6px);transform:translateX(-50%);
+    padding:3px 8px;border-radius:7px;background:#f59e0b;color:#0b0e14;
+    font-size:11px;font-weight:800;font-variant-numeric:tabular-nums;
+    pointer-events:none;opacity:0;transition:opacity .12s ease;white-space:nowrap;z-index:40;
+  }
+  .p4u-seek-tip.show{opacity:1}
+  .p4u-autonext-pill{
+    flex:0 0 auto!important;padding:8px 11px!important;font-size:11.5px!important;
+  }
+  .p4u-autonext-pill.is-on{
+    border-color:#f59e0b!important;background:rgba(245,158,11,.18)!important;color:#fde68a!important;
+  }
+
+
+  /* === Live 1080P Fix: Isolation, Hide Controls Complete, Control Row Alignment (v83) === */
+  .p4u-stage:not(:fullscreen):not(:-webkit-full-screen):not(.is-pseudo-fs):not(.is-landscape-rot){
+    isolation:isolate!important;
+    z-index:1!important;
+  }
+  .p4u-stage.controls-hidden .p4u-center-cluster{
+    display:none!important;
+    opacity:0!important;
+    visibility:hidden!important;
+    pointer-events:none!important;
+  }
+  @media(min-width:769px){
+    .p4u-below-bar .p4u-up-btn{padding:7px 10px!important;font-size:11.5px!important;height:34px!important}
+    .p4u-vol-wrap{height:34px!important}
+  }
+
+
+  /* === Seek Tooltip Z-Index Fix (v86) === */
+  .p4u-seek-row{position:relative!important;z-index:25!important;overflow:visible!important}
+  .p4u-seek-tip{z-index:60!important}
+
 </style>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
@@ -437,11 +742,18 @@
       {% if _bg %}<div class="p4u-backdrop" style="background-image:url('{{ _bg }}')"></div>{% endif %}
       <img id="p4uFramePreview" class="p4u-frame-preview" src="{{ _bg or '/static/images/poster.jpg' }}" alt="" aria-hidden="true">
 
-      <movi-player id="moviPlayer" engine="wasm" playsinline controls preload="auto" spinnerdelay="400" subtitlepicker fastseek resume persist theme="dark" themecolor="#f59e0b" tabindex="0"></movi-player>
+      <movi-player id="moviPlayer" engine="wasm" playsinline autoplay preload="auto" spinnerdelay="400" fastseek resume persist theme="dark" themecolor="#f59e0b" tabindex="0"></movi-player>
 
-      <button type="button" class="p4u-center-play" id="centerPlayBtn" aria-label="Play or Pause">
-        <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-      </button>
+      <div class="p4u-center-cluster" id="p4uCenterCluster">
+        <button type="button" class="p4u-center-skip" id="centerBackBtn" aria-label="Rewind 10 seconds">-10s</button>
+        <button type="button" class="p4u-center-play" id="centerPlayBtn" aria-label="Play or Pause">
+          <svg class="icon-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+          <svg class="icon-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+        </button>
+        <button type="button" class="p4u-center-skip" id="centerFwdBtn" aria-label="Forward 10 seconds">+10s</button>
+      </div>
+      <div class="p4u-tap-ripple left" id="p4uTapRippleL">⏪ -10s</div>
+      <div class="p4u-tap-ripple right" id="p4uTapRippleR">+10s ⏩</div>
 
       <div class="p4u-loading" id="playerLoading"><div class="p4u-spinner"></div></div>
 
@@ -500,6 +812,11 @@
           <div class="p4u-fs-group">
             <button type="button" class="p4u-fs-btn" id="fsBack10Btn">-10s</button>
             <button type="button" class="p4u-fs-btn" id="fsFwd10Btn">+10s</button>
+            <div class="p4u-fs-vol">
+              <button type="button" class="p4u-vol-btn" id="fsMuteBtn" aria-label="Mute or Unmute">🔊</button>
+              <input type="range" class="p4u-vol-range" id="fsVolRange" min="0" max="100" value="100" step="1" aria-label="Volume fullscreen">
+            </div>
+            <button type="button" class="p4u-fs-btn" id="fsSpeedBtn">1.0x</button>
             <button type="button" class="p4u-fs-btn" id="fsAudioBtn">🔊 Audio</button>
             <button type="button" class="p4u-fs-btn" id="fsSubBtn">💬 Subtitles</button>
             <button type="button" class="p4u-fs-btn" id="fsSwitchBtn">Switch</button>
@@ -510,6 +827,16 @@
           </div>
         </div>
       </div>
+
+      <div class="p4u-upnext-overlay" id="p4uUpNextOverlay">
+        <div class="p4u-upnext-eyebrow" id="p4uUpNextTimer">Up Next in 5s</div>
+        <div class="p4u-upnext-title" id="p4uUpNextTitle">Next Episode</div>
+        <div class="p4u-upnext-acts">
+          <button type="button" class="p4u-upnext-play" id="p4uUpNextPlayBtn">▶ Play Now</button>
+          <button type="button" class="p4u-upnext-cancel" id="p4uUpNextCancelBtn">Cancel</button>
+        </div>
+      </div>
+      <button type="button" class="p4u-unmute-pill" id="p4uUnmutePill">🔊 Tap for 100% Sound</button>
 
       <div class="p4u-pop quality-pop" id="switchPop" role="menu">
         <div class="pop-title">Switch Quality / Stream</div>
@@ -530,9 +857,15 @@
         <div class="pop-title">Subtitles / Captions</div>
         <div id="subPopList"></div>
       </div>
+
+      <div class="p4u-pop speed-pop" id="speedPop" role="menu">
+        <div class="pop-title">Playback Speed</div>
+        <div id="speedPopList"></div>
+      </div>
     </div>
 
     <div class="p4u-seek-row" id="p4uSeekRow">
+      <div class="p4u-seek-tip" id="p4uSeekTip">0:00</div>
       <button type="button" class="p4u-seek-play" id="pcPlayPauseBtn" aria-label="Play or Pause">▶ Play</button>
       <span class="p4u-seek-time" id="p4uCurTime">0:00</span>
       <input type="range" class="p4u-seek-range" id="p4uSeekRange" min="0" max="1000" value="0" step="1" aria-label="Seek video">
@@ -544,13 +877,11 @@
       <div class="p4u-ctrl-group">
         <button type="button" class="p4u-up-btn" id="pcSeekBackBtn" title="Rewind 10s">-10s</button>
         <button type="button" class="p4u-up-btn" id="pcSeekFwdBtn" title="Forward 10s">+10s</button>
-        <select id="pcSpeedSelect" class="p4u-speed-sel" aria-label="Playback speed">
-          <option value="0.5">0.5x</option>
-          <option value="1" selected>1.0x</option>
-          <option value="1.25">1.25x</option>
-          <option value="1.5">1.5x</option>
-          <option value="2">2.0x</option>
-        </select>
+        <div class="p4u-vol-wrap" title="Volume">
+          <button type="button" class="p4u-vol-btn" id="pcMuteBtn" aria-label="Mute or Unmute">🔊</button>
+          <input type="range" class="p4u-vol-range" id="pcVolRange" min="0" max="100" value="100" step="1" aria-label="Volume">
+        </div>
+        <button type="button" class="p4u-up-btn" id="pcSpeedBtn" aria-label="Playback speed">⚡ 1.0x</button>
         {% if _wg and _wg|length >= 1 %}
         <button type="button" class="p4u-up-btn" id="episodesDrawerBtn">^ EPISODES</button>
         {% endif %}
@@ -561,6 +892,7 @@
       </div>
       <div class="p4u-ep-nav-row">
         <button type="button" class="p4u-ep-pill" id="prevGroupBtn" disabled>← Previous</button>
+        <button type="button" class="p4u-ep-pill p4u-autonext-pill is-on" id="pcAutoNextBtn" title="Auto-play next episode">⏭ Auto-Next: ON</button>
         <button type="button" class="p4u-ep-pill" id="nextGroupBtn" disabled>Next Episode →</button>
       </div>
     </div>
@@ -637,7 +969,13 @@ let GROUP_INDEX = {{ (_gi if _gi is defined else 0)|tojson }};
 let BUTTON_INDEX = {{ (_bi if _bi is defined else 0)|tojson }};
 
 const wrapper = document.getElementById('playerWrapper');
-const mp = document.getElementById('moviPlayer');
+window.__closeOtherPops = function(keepId) {
+  ['switchPop', 'laptopPop', 'audioPop', 'subPop', 'speedPop'].forEach((id) => {
+    if (id !== keepId) document.getElementById(id)?.classList.remove('open');
+  });
+};
+
+let mp = document.getElementById('moviPlayer');
 const loadingEl = document.getElementById('playerLoading');
 let currentAudioTrackIdx = 0;
 
@@ -705,10 +1043,28 @@ function extractWatchCode(url) {
   const q = s.match(/[?&]path=([A-Za-z0-9_-]{3,64})(?:&|$|#)/i);
   return q ? q[1] : null;
 }
+
+const PREF_QUALITY_KEY = 'ddstream:pref_quality';
+function normQualityName(s) {
+  return String(s || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+function savePreferredQuality(name) {
+  const n = normQualityName(name);
+  if (n) { try { localStorage.setItem(PREF_QUALITY_KEY, n); } catch (_) {} }
+}
+function getPreferredQuality() {
+  try { return localStorage.getItem(PREF_QUALITY_KEY) || ''; } catch (_) { return ''; }
+}
+
 function preferredButtonForGroup(gi) {
   const g = WATCH_GROUPS[gi];
   const btns = (g && g.buttons) || [];
   if (!btns.length) return 0;
+  const pref = getPreferredQuality();
+  if (pref) {
+    const matchIdx = btns.findIndex(b => normQualityName(b && b.name) === pref);
+    if (matchIdx >= 0) return matchIdx;
+  }
   return BUTTON_INDEX < btns.length ? BUTTON_INDEX : 0;
 }
 function watchHrefFor(gi, bi) {
@@ -848,7 +1204,7 @@ function loadStreamOnActive(url, resumeAt, toastMsg) {
   const onReady = () => {
     applySeek();
     forceUnmuteActive();
-    setPlaybackSpeed(document.getElementById('pcSpeedSelect')?.value || 1);
+    setPlaybackSpeed(window.__currentSpeed || 1);
     hideLoading();
     const p = el.play && el.play();
     if (p && p.then) {
@@ -862,6 +1218,7 @@ function loadStreamOnActive(url, resumeAt, toastMsg) {
   el.addEventListener('error', () => { hideLoading(); }, { once: true });
   el.src = url;
   if (typeof el.load === 'function') el.load();
+  setTimeout(() => { hideLoading(); syncPlayUI(); }, 4000);
   if (toastMsg) showToast(toastMsg);
 }
 
@@ -869,9 +1226,9 @@ function bindPlayerEvents(el) {
   if (!el || el._p4uBound) return;
   el._p4uBound = true;
   el.addEventListener('play', () => { if (el === activeEl()) syncPlayUI(); });
-  el.addEventListener('playing', () => { if (el === activeEl()) { wrapper.classList.remove('is-paused-preview'); setTimeout(captureVideoFrameSnapshot, 350); stallRetries = 0; isBuffering = false; lastProgressAt = Date.now(); syncPlayUI(); hideLoading(); scheduleStallRecovery(); } });
+  el.addEventListener('playing', () => { if (el === activeEl()) { if (typeof window.__applySavedVol === 'function') window.__applySavedVol(); wrapper.classList.remove('is-paused-preview'); setTimeout(captureVideoFrameSnapshot, 350); stallRetries = 0; isBuffering = false; lastProgressAt = Date.now(); syncPlayUI(); hideLoading(); scheduleStallRecovery(); } });
   el.addEventListener('pause', () => { if (el === activeEl()) { captureVideoFrameSnapshot(); wrapper.classList.add('is-paused-preview'); syncPlayUI(); clearStallWatch(); } });
-  el.addEventListener('ended', () => { if (el === activeEl()) { syncPlayUI(); clearStallWatch(); } });
+  el.addEventListener('ended', () => { if (el === activeEl()) { syncPlayUI(); clearStallWatch(); if (typeof window.__triggerAutoNextEpisode === 'function') window.__triggerAutoNextEpisode(); } });
   el.addEventListener('waiting', () => { if (el === activeEl()) { isBuffering = true; showLoading(); if (!recoveryInFlight) scheduleStallRecovery(); } });
   el.addEventListener('stalled', () => { if (el === activeEl()) { isBuffering = true; showLoading(); if (!recoveryInFlight) scheduleStallRecovery(); } });
   el.addEventListener('canplay', () => { if (el === activeEl()) hideLoading(); });
@@ -893,7 +1250,7 @@ function bindPlayerEvents(el) {
     }
   });
   el.addEventListener('loadedmetadata', () => {
-    if (el === activeEl()) hideLoading();
+    if (el === activeEl()) { hideLoading(); if (typeof window.__applySavedVol === 'function') window.__applySavedVol(); }
     if (el === activeEl() && pendingResume > 5) {
       try { el.currentTime = pendingResume; } catch (_) {}
       pendingResume = 0;
@@ -943,6 +1300,7 @@ function bindPlayerEvents(el) {
       document.getElementById('laptopPop')?.classList.remove('open');
       document.getElementById('audioPop')?.classList.remove('open');
       document.getElementById('subPop')?.classList.remove('open');
+      document.getElementById('speedPop')?.classList.remove('open');
     }
   }
 
@@ -1037,10 +1395,68 @@ document.getElementById('pcSeekFwdBtn')?.addEventListener('click', () => {
   try { if (m && m !== el) m.currentTime = next; } catch (_) {}
   showToast('+10s');
 });
-document.getElementById('pcSpeedSelect')?.addEventListener('change', (e) => {
-  setPlaybackSpeed(e.target.value);
-  showToast('Speed: ' + e.target.value + 'x');
-});
+// Custom Speed Menu (replaces native <select> picker on all devices)
+(function setupCustomSpeedMenu(){
+  const speedBtn = document.getElementById('pcSpeedBtn');
+  const fsSpeed = document.getElementById('fsSpeedBtn');
+  const speedPop = document.getElementById('speedPop');
+  const speedList = document.getElementById('speedPopList');
+  const SPEEDS = ['0.5', '0.75', '1', '1.25', '1.5', '1.75', '2'];
+  let curSpeed = '1';
+
+  function updateSpeedUI(val) {
+    curSpeed = String(val); window.__currentSpeed = Number(val) || 1;
+    const lbl = (curSpeed === '1' ? '1.0' : (curSpeed === '2' ? '2.0' : curSpeed)) + 'x';
+    if (speedBtn) speedBtn.textContent = '⚡ ' + lbl;
+    if (fsSpeed) fsSpeed.textContent = lbl;
+    if (speedList) {
+      speedList.innerHTML = '';
+      SPEEDS.forEach((s) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        const sLbl = (s === '1' ? '1.0' : (s === '2' ? '2.0' : s)) + 'x' + (s === '1' ? ' (Normal)' : '');
+        const active = s === curSpeed;
+        if (active) b.className = 'active-opt';
+        b.textContent = sLbl + (active ? ' ✓' : '');
+        b.onclick = (ev) => {
+          ev.stopPropagation();
+          setPlaybackSpeed(s);
+          updateSpeedUI(s);
+          speedPop?.classList.remove('open');
+          showToast('Speed: ' + (s === '1' ? '1.0' : s) + 'x');
+        };
+        speedList.appendChild(b);
+      });
+    }
+  }
+
+  speedBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    window.__closeOtherPops('speedPop');
+    updateSpeedUI(curSpeed);
+    speedPop?.classList.toggle('open');
+    if (speedPop?.classList.contains('open')) {
+      try { const r = wrapper.getBoundingClientRect(); if (r.bottom < 160 || r.top < -80) wrapper.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {}
+    }
+  });
+
+  fsSpeed?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const idx = SPEEDS.indexOf(curSpeed);
+    const next = SPEEDS[(idx + 1) % SPEEDS.length];
+    setPlaybackSpeed(next);
+    updateSpeedUI(next);
+    showToast('Speed: ' + (next === '1' ? '1.0' : next) + 'x');
+  });
+
+  document.addEventListener('click', (e) => {
+    if (speedPop && !speedPop.contains(e.target) && !e.target?.closest?.('#pcSpeedBtn')) {
+      speedPop.classList.remove('open');
+    }
+  });
+
+  updateSpeedUI('1');
+})();
 
 document.getElementById('copyWatchLinkBtn')?.addEventListener('click', () => {
   copyTextSafe(location.href, 'Watch link copied!');
@@ -1049,7 +1465,26 @@ document.getElementById('copyStreamUrlBtn')?.addEventListener('click', () => {
   copyTextSafe(STREAM_URL, 'Stream URL copied!');
 });
 
-// Keyboard shortcuts
+// Keyboard shortcuts (Play/Pause, Backward/Forward, Volume Up/Down, Mute, Fullscreen, Prev/Next)
+function seekPlayerBy(deltaSec) {
+  const el = activeEl();
+  const m = getMediaEl();
+  if (!el && !m) return;
+  const cur = Number((el && el.currentTime) || (m && m.currentTime) || 0);
+  const dur = Number((el && el.duration) || (m && m.duration) || 1e9);
+  const next = Math.max(0, Math.min(dur, cur + deltaSec));
+  try { if (el) el.currentTime = next; } catch (_) {}
+  try { if (m && m !== el) m.currentTime = next; } catch (_) {}
+  const rip = document.getElementById(deltaSec < 0 ? 'p4uTapRippleL' : 'p4uTapRippleR');
+  if (rip) {
+    rip.textContent = deltaSec < 0 ? ('⏪ ' + deltaSec + 's') : ('+' + deltaSec + 's ⏩');
+    rip.classList.add('show');
+    clearTimeout(rip._t);
+    rip._t = setTimeout(() => rip.classList.remove('show'), 520);
+  }
+  showToast((deltaSec > 0 ? '+' : '') + deltaSec + 's');
+}
+
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && (wrapper.classList.contains('is-pseudo-fs') || wrapper.classList.contains('is-landscape-rot'))) {
     e.preventDefault(); wrapper.classList.remove('is-landscape-rot'); exitPseudoFullscreen(); return;
@@ -1059,10 +1494,24 @@ document.addEventListener('keydown', (e) => {
   if (!el) return;
   const k = (e.key || '').toLowerCase();
   if (k === ' ' || k === 'k') { e.preventDefault(); togglePlay(); }
-  else if (k === 'arrowleft') { e.preventDefault(); try { el.currentTime = Math.max(0, (Number(el.currentTime) || 0) - 10); } catch (_) {} }
-  else if (k === 'arrowright') { e.preventDefault(); try { el.currentTime = Math.min(Number(el.duration) || 1e9, (Number(el.currentTime) || 0) + 10); } catch (_) {} }
-  else if (k === 'm') { e.preventDefault(); el.muted = !el.muted; showToast(el.muted ? 'Muted' : 'Unmuted'); }
+  else if (k === 'arrowleft' || k === 'j') { e.preventDefault(); seekPlayerBy(e.shiftKey ? -30 : -10); }
+  else if (k === 'arrowright' || k === 'l') { e.preventDefault(); seekPlayerBy(e.shiftKey ? 30 : 10); }
+  else if (k === 'arrowup' || k === '=' || k === '+') {
+    e.preventDefault();
+    if (typeof window.__stepCustomVol === 'function') window.__stepCustomVol(0.1);
+  }
+  else if (k === 'arrowdown' || k === '-' || k === '_') {
+    e.preventDefault();
+    if (typeof window.__stepCustomVol === 'function') window.__stepCustomVol(-0.1);
+  }
+  else if (k === 'm') {
+    e.preventDefault();
+    if (typeof window.__toggleCustomMute === 'function') window.__toggleCustomMute();
+    else { el.muted = !el.muted; showToast(el.muted ? 'Muted' : 'Unmuted'); }
+  }
   else if (k === 'f') { e.preventDefault(); toggleFullscreen(); }
+  else if (k === 'n' && e.shiftKey) { e.preventDefault(); document.getElementById('nextGroupBtn')?.click(); }
+  else if (k === 'p' && e.shiftKey) { e.preventDefault(); document.getElementById('prevGroupBtn')?.click(); }
 });
 
 // Switch & External Player Menus
@@ -1376,7 +1825,7 @@ function syncFullscreenUI() {
 }
 
 function closeAllPlayerPops() {
-  ['switchPop', 'laptopPop', 'audioPop', 'subPop'].forEach((id) => {
+  ['switchPop', 'laptopPop', 'audioPop', 'subPop', 'speedPop'].forEach((id) => {
     document.getElementById(id)?.classList.remove('open');
   });
 }
@@ -1748,8 +2197,34 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
   const brand = 'HITLER YT';
   const SCROLL_STYLE_ID = 'amz-track-scroll-style';
   const SCROLL_CSS = `
-    [part*="progress"],[part*="seek"],[class*="progress-bar"],[class*="seek-bar"],[class*="timeline"]{
-      opacity:1 !important;visibility:visible !important;min-height:6px !important;
+    video,canvas,[part="video"]{
+      display:block !important;opacity:1 !important;visibility:visible !important;
+      width:100% !important;height:100% !important;object-fit:contain !important;
+      position:relative !important;z-index:1 !important;
+    }
+    [part*="subtitle"],[part*="caption"],[class*="subtitle-display"],[class*="caption-display"],[class*="cue"]{
+      display:block !important;opacity:1 !important;visibility:visible !important;
+    }
+    [class*="transcript"]:not(:has(video)):not(:has(canvas)),
+    [part*="transcript"]:not(:has(video)):not(:has(canvas)),
+    [class*="drawer"]:not(:has(video)):not(:has(canvas)),
+    [part*="drawer"]:not(:has(video)):not(:has(canvas)),
+    [part*="controls"]:not(:has(video)):not(:has(canvas)),
+    [part*="bottom-controls"]:not(:has(video)):not(:has(canvas)),
+    [part*="control-bar"]:not(:has(video)):not(:has(canvas)),
+    [part*="bottom-bar"]:not(:has(video)):not(:has(canvas)),
+    [part*="top-bar"]:not(:has(video)):not(:has(canvas)),
+    [part*="progress"]:not(:has(video)):not(:has(canvas)),
+    [part*="seek"]:not(:has(video)):not(:has(canvas)),
+    [part*="play-button"]:not(:has(video)):not(:has(canvas)),
+    [part*="spinner"]:not(:has(video)):not(:has(canvas)),
+    [class*="control-bar"]:not(:has(video)):not(:has(canvas)),
+    [class*="bottom-bar"]:not(:has(video)):not(:has(canvas)),
+    [class*="big-play"]:not(:has(video)):not(:has(canvas)),
+    [class*="center-play"]:not(:has(video)):not(:has(canvas)),
+    [class*="spinner"]:not(:has(video)):not(:has(canvas)),
+    [role="menu"],[role="listbox"]{
+      display:none !important;opacity:0 !important;visibility:hidden !important;pointer-events:none !important;
     }
     [role="menu"]:not([class*="bar"]),
     [role="listbox"]:not([class*="bar"]),
@@ -1908,6 +2383,21 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
       if (!sr) return;
       enforceShadowMenuScroll(sr);
       bindShadowScrollGuards(sr);
+
+      // Remove/hide any built-in movi-player Transcript drawer/header completely
+      sr.querySelectorAll('input[placeholder*="transcript" i], [class*="transcript" i], [part*="transcript" i], [aria-label*="transcript" i]').forEach((el) => {
+        let cur = el;
+        while (cur && cur !== sr && cur.parentElement && cur.parentElement !== sr) {
+          if (cur.parentElement.querySelector('video, canvas')) break;
+          cur = cur.parentElement;
+        }
+        if (cur && !cur.querySelector('video, canvas')) {
+          cur.style.setProperty('display', 'none', 'important');
+          cur.style.setProperty('visibility', 'hidden', 'important');
+          cur.style.setProperty('pointer-events', 'none', 'important');
+        }
+      });
+
       const w = document.createTreeWalker(sr, NodeFilter.SHOW_TEXT, null);
       let n;
       while ((n = w.nextNode())) {
@@ -1945,6 +2435,25 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
     });
   }
 
+  const LANG_NAMES = {
+    hin:'Hindi', hi:'Hindi', tam:'Tamil', ta:'Tamil', tel:'Telugu', te:'Telugu',
+    eng:'English', en:'English', jpn:'Japanese', ja:'Japanese', kor:'Korean', ko:'Korean',
+    mal:'Malayalam', ml:'Malayalam', kan:'Kannada', kn:'Kannada', mar:'Marathi', mr:'Marathi',
+    ben:'Bengali', bn:'Bengali', guj:'Gujarati', pun:'Punjabi', spa:'Spanish', es:'Spanish',
+    fre:'French', fra:'French', fr:'French', ger:'German', deu:'German', de:'German',
+    chi:'Chinese', zho:'Chinese', zh:'Chinese', ara:'Arabic', ar:'Arabic', rus:'Russian', ru:'Russian',
+    ita:'Italian', por:'Portuguese', ind:'Indonesian', tha:'Thai', vie:'Vietnamese', und:'Default'
+  };
+  function cleanTrackLabel(rawLabel, lang, fallback) {
+    const lCode = String(lang || '').trim().toLowerCase();
+    const friendly = LANG_NAMES[lCode] || (lCode && lCode !== 'und' ? lCode.toUpperCase() : '');
+    let lbl = String(rawLabel || '').trim();
+    if (!lbl || /https?:\/\/|t\.me\/|telegram\.me\/|@[a-z0-9_]+/i.test(lbl)) {
+      return friendly || fallback;
+    }
+    return lbl;
+  }
+
   function getMoviAudioTracks() {
     const tracks = [];
     try {
@@ -1956,7 +2465,6 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
           const t = raw[i];
           if (!t) continue;
           const label = t.label || t.title || t.name || t.language || ('Audio Track ' + (i + 1));
-          const lang = t.language || t.lang || '';
           const codec = t.codec || t.codecs || '';
           const active = !!(t.enabled || t.active || t.selected || mp.audioTrack === i || mp.audioTrack === t.id);
           tracks.push({ index: i, id: t.id != null ? t.id : i, label, lang, codec, active, raw: t });
@@ -2007,8 +2515,8 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
           const t = raw[i];
           if (!t) continue;
           if (t.kind && !/subtitles?|captions?|text|srt|ass|vtt/i.test(String(t.kind))) continue;
-          const label = t.label || t.title || t.name || t.language || t.lang || ('Subtitle ' + (i + 1));
           const lang = t.language || t.lang || '';
+          const label = cleanTrackLabel(t.label || t.title || t.name, lang, 'Subtitle ' + (i + 1));
           const active = !!(t.mode === 'showing' || t.enabled || t.active || t.selected || mp.subtitleTrack === i || mp.subtitleTrack === t.id || mp.textTrack === i || mp.textTrack === t.id);
           tracks.push({ index: i, id: t.id != null ? t.id : i, label, lang, active, raw: t });
         }
@@ -2156,7 +2664,7 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
     if (!tracks.length) {
       const empty = document.createElement('div');
       empty.style.cssText = 'padding:10px 12px;font-size:12px;color:#94a3b8;line-height:1.45';
-      empty.textContent = 'Audio tracks appear once playback metadata loads (or use the player gear icon).';
+      empty.textContent = 'Audio tracks appear once playback metadata loads.';
       audioList.appendChild(empty);
       return;
     }
@@ -2257,6 +2765,8 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
     }
   });
 
+  let _trackPollCnt = 0;
+  const _trackPollTimer = setInterval(() => { _trackPollCnt++; renderAudioMenu(); renderSubMenu(); if (_trackPollCnt >= 12) clearInterval(_trackPollTimer); }, 1000);
   ['loadedmetadata', 'loadeddata', 'canplay', 'playing'].forEach((ev) => {
     mp?.addEventListener(ev, () => {
       renderAudioMenu();
@@ -2271,10 +2781,12 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
 
 function forceMoviSoftwareAttributeReload() {
   if (!mp) return false;
-  if (!mp.hasAttribute('sw')) mp.setAttribute('sw', '');
   triedSoftDecode = true;
+  const curT = Number((mp && mp.currentTime) || 0);
   try { if (typeof renderSwitchMenu === 'function') renderSwitchMenu(); } catch (_) {}
   const activeUrl = (usedBackendFallback && BACKEND_STREAM_URL) ? BACKEND_STREAM_URL : STREAM_URL;
+  if (typeof window.__remountMoviWithSw === 'function') return window.__remountMoviWithSw(activeUrl, curT, 'Switching to software decode…');
+  if (!mp.hasAttribute('sw')) mp.setAttribute('sw', '');
   showToast('Using HITLER YT software decoding…');
   recoverStream(activeUrl);
   return true;
@@ -2448,8 +2960,10 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
         const p2 = mp.play && mp.play();
         if (p2 && p2.then) {
           p2.then(() => {
-            showToast('Playing muted — tap video to unmute');
-            const unmuteOnce = () => { forceUnmuteActive(); };
+            const upill = document.getElementById('p4uUnmutePill');
+            if (upill) { upill.classList.add('open'); upill.onclick = (ev) => { ev.stopPropagation(); forceUnmuteActive(); try { mp.volume = 1; } catch (_) {} upill.classList.remove('open'); }; }
+            showToast('Playing muted — tap for 100% sound');
+            const unmuteOnce = () => { forceUnmuteActive(); try { mp.volume = 1; } catch (_) {} upill?.classList.remove('open'); };
             wrapper.addEventListener('pointerdown', unmuteOnce, { once: true, capture: true });
           }).catch(() => {
             mp.muted = false;
@@ -2611,6 +3125,328 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
     setInterval(syncFs, 500);
   }
 })();
+
+(function setupCustomVolumeAndFsSpeed(){
+  const muteBtn = document.getElementById('pcMuteBtn');
+  const volRange = document.getElementById('pcVolRange');
+  const fsMute = document.getElementById('fsMuteBtn');
+  const fsVol = document.getElementById('fsVolRange');
+  const fsSpeed = document.getElementById('fsSpeedBtn');
+  const speedSel = document.getElementById('pcSpeedSelect');
+  const VOL_KEY = 'ddstream:vol';
+
+  let savedVol = 1;
+  try {
+    const v = parseFloat(localStorage.getItem(VOL_KEY));
+    if (!isNaN(v) && v > 0.01 && v <= 1) savedVol = v;
+  } catch (_) {}
+
+  function applyVol(v, muted) {
+    const clamped = Math.max(0, Math.min(1, Number(v)));
+    const pct = Math.round(clamped * 100);
+    const isMuted = !!muted || pct === 0;
+    const icon = isMuted ? '🔇' : (pct < 45 ? '🔉' : '🔊');
+    [mp, getMediaEl()].forEach((t) => {
+      if (!t) return;
+      try { t.volume = clamped; } catch (_) {}
+      try { t.muted = isMuted; } catch (_) {}
+    });
+    if (mp && mp.shadowRoot) {
+      mp.shadowRoot.querySelectorAll('video, audio').forEach((av) => {
+        try { av.volume = clamped; av.muted = isMuted; } catch (_) {}
+      });
+    }
+    [muteBtn, fsMute].forEach((b) => { if (b) b.textContent = icon; });
+    [volRange, fsVol].forEach((r) => {
+      if (!r) return;
+      r.value = String(isMuted ? 0 : pct);
+      const fill = isMuted ? 0 : pct;
+      r.style.background = 'linear-gradient(90deg, #f59e0b ' + fill + '%, rgba(255,255,255,.18) ' + fill + '%)';
+    });
+    try { localStorage.setItem(VOL_KEY, String(clamped)); } catch (_) {}
+  }
+
+  function toggleMute() {
+    const m = getMediaEl();
+    const curMuted = !!((mp && mp.muted) || (m && m.muted) || (Number(volRange?.value || 100) === 0));
+    if (curMuted) {
+      const restore = savedVol > 0.05 ? savedVol : 0.8;
+      applyVol(restore, false);
+      showToast('Volume: ' + Math.round(restore * 100) + '%');
+    } else {
+      const curV = Number((volRange && volRange.value) || 100) / 100;
+      if (curV > 0.05) savedVol = curV;
+      applyVol(savedVol, true);
+      showToast('Muted');
+    }
+  }
+
+  [muteBtn, fsMute].forEach((b) => b?.addEventListener('click', (e) => { e.stopPropagation(); toggleMute(); }));
+  [volRange, fsVol].forEach((r) => {
+    r?.addEventListener('input', (e) => {
+      e.stopPropagation();
+      const v = Number(r.value) / 100;
+      if (v > 0.05) savedVol = v;
+      applyVol(v, v === 0);
+    });
+    r?.addEventListener('click', (e) => e.stopPropagation());
+  });
+
+
+
+  window.__toggleCustomMute = toggleMute;
+  window.__stepCustomVol = function(delta) {
+    const cur = Number((volRange && volRange.value) || 100) / 100;
+    const next = Math.max(0, Math.min(1, cur + delta));
+    if (next > 0.05) savedVol = next;
+    applyVol(next, next === 0);
+    showToast('Volume: ' + Math.round(next * 100) + '%');
+  };
+
+  window.__applySavedVol = () => applyVol(savedVol, false);
+  setTimeout(() => applyVol(savedVol, false), 250);
+  if (mp) {
+    mp.addEventListener('volumechange', () => {
+      const m = getMediaEl();
+      const v = Number((mp && mp.volume != null ? mp.volume : (m && m.volume != null ? m.volume : savedVol)));
+      const mu = !!((mp && mp.muted) || (m && m.muted));
+      if (!isNaN(v)) {
+        const pct = mu ? 0 : Math.round(v * 100);
+        const icon = mu || pct === 0 ? '🔇' : (pct < 45 ? '🔉' : '🔊');
+        [muteBtn, fsMute].forEach((b) => { if (b) b.textContent = icon; });
+        [volRange, fsVol].forEach((r) => {
+          if (!r) return;
+          r.value = String(pct);
+          r.style.background = 'linear-gradient(90deg, #f59e0b ' + pct + '%, rgba(255,255,255,.18) ' + pct + '%)';
+        });
+      }
+    });
+  }
+})();
+
+// Custom Center Skip, Stage Tap-to-Toggle & Double-Tap Seek (v74)
+(function setupCustomStageGestures(){
+  const cBack = document.getElementById('centerBackBtn');
+  const cFwd = document.getElementById('centerFwdBtn');
+  const ripL = document.getElementById('p4uTapRippleL');
+  const ripR = document.getElementById('p4uTapRippleR');
+  cBack?.addEventListener('click', (e) => { e.stopPropagation(); document.getElementById('pcSeekBackBtn')?.click(); });
+  cFwd?.addEventListener('click', (e) => { e.stopPropagation(); document.getElementById('pcSeekFwdBtn')?.click(); });
+
+  let centerTimer = null;
+  function flashCenterWhilePlaying() {
+    wrapper.classList.add('show-center-while-playing');
+    clearTimeout(centerTimer);
+    centerTimer = setTimeout(() => { wrapper.classList.remove('show-center-while-playing'); }, 2800);
+  }
+  function flashRipple(el) {
+    if (!el) return;
+    el.classList.add('show');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove('show'), 520);
+  }
+
+  let lastTapAt = 0;
+  let singleTapTimer = null;
+  wrapper.addEventListener('click', (e) => {
+    if (e.target.closest('button, a, input, select, .p4u-pop, .p4u-top, .p4u-fs-bottom, .p4u-center-cluster')) return;
+    const now = Date.now();
+    const rect = wrapper.getBoundingClientRect();
+    const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+    if (now - lastTapAt < 290) {
+      clearTimeout(singleTapTimer);
+      lastTapAt = 0;
+      if (relX < 0.38) {
+        document.getElementById('pcSeekBackBtn')?.click();
+        flashRipple(ripL);
+      } else if (relX > 0.62) {
+        document.getElementById('pcSeekFwdBtn')?.click();
+        flashRipple(ripR);
+      } else {
+        togglePlay();
+      }
+      return;
+    }
+    lastTapAt = now;
+    clearTimeout(singleTapTimer);
+    singleTapTimer = setTimeout(() => {
+      if (wrapper.classList.contains('controls-hidden')) {
+        if (typeof window.togglePlayerControls === 'function') window.togglePlayerControls(true);
+        flashCenterWhilePlaying();
+      } else if (wrapper.classList.contains('show-center-while-playing')) {
+        wrapper.classList.remove('show-center-while-playing');
+      } else {
+        flashCenterWhilePlaying();
+      }
+    }, 240);
+  });
+})();
+
+
+// Auto-Next Episode Countdown + Preferred Quality Auto-Select + Seek Tooltip (v78)
+(function setupAutoNextAndPolish(){
+  const AUTO_NEXT_KEY = 'ddstream:autonext';
+  const autoNextBtn = document.getElementById('pcAutoNextBtn');
+  const overlay = document.getElementById('p4uUpNextOverlay');
+  const timerEl = document.getElementById('p4uUpNextTimer');
+  const titleEl = document.getElementById('p4uUpNextTitle');
+  const playNowBtn = document.getElementById('p4uUpNextPlayBtn');
+  const cancelBtn = document.getElementById('p4uUpNextCancelBtn');
+
+  let autoNextOn = true;
+  try { autoNextOn = localStorage.getItem(AUTO_NEXT_KEY) !== '0'; } catch (_) {}
+
+  function syncAutoNextBtn() {
+    if (!autoNextBtn) return;
+    autoNextBtn.textContent = autoNextOn ? '⏭ Auto-Next: ON' : '⏭ Auto-Next: OFF';
+    autoNextBtn.classList.toggle('is-on', autoNextOn);
+  }
+  syncAutoNextBtn();
+  autoNextBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    autoNextOn = !autoNextOn;
+    try { localStorage.setItem(AUTO_NEXT_KEY, autoNextOn ? '1' : '0'); } catch (_) {}
+    syncAutoNextBtn();
+    showToast(autoNextOn ? 'Auto-Next Episode: ON' : 'Auto-Next Episode: OFF');
+  });
+
+  let cdTimer = null;
+  function cancelUpNext() {
+    clearInterval(cdTimer);
+    cdTimer = null;
+    overlay?.classList.remove('open');
+  }
+  cancelBtn?.addEventListener('click', (e) => { e.stopPropagation(); cancelUpNext(); });
+
+  window.__triggerAutoNextEpisode = function() {
+    if (!autoNextOn || !WATCH_GROUPS.length || GROUP_INDEX >= WATCH_GROUPS.length - 1) return;
+    const nextGi = GROUP_INDEX + 1;
+    const nextBi = preferredButtonForGroup(nextGi);
+    const nextGrp = WATCH_GROUPS[nextGi];
+    if (titleEl) titleEl.textContent = (nextGrp && nextGrp.name) || ('Episode ' + (nextGi + 1));
+    let secs = 5;
+    if (timerEl) timerEl.textContent = 'Up Next in ' + secs + 's';
+    overlay?.classList.add('open');
+    const goNext = () => {
+      cancelUpNext();
+      goToGroupButton(nextGi, nextBi);
+    };
+    if (playNowBtn) playNowBtn.onclick = (e) => { e.stopPropagation(); goNext(); };
+    clearInterval(cdTimer);
+    cdTimer = setInterval(() => {
+      secs -= 1;
+      if (secs <= 0) { goNext(); return; }
+      if (timerEl) timerEl.textContent = 'Up Next in ' + secs + 's';
+    }, 1000);
+  };
+
+  // Apply user's saved preferred quality automatically when opening default b=0
+  try {
+    const params = new URLSearchParams(location.search);
+    const explicitB = params.get('b');
+    const pref = getPreferredQuality();
+    if ((!explicitB || explicitB === '0') && pref && WATCH_GROUPS[GROUP_INDEX]) {
+      const btns = WATCH_GROUPS[GROUP_INDEX].buttons || [];
+      const curName = normQualityName(btns[BUTTON_INDEX] && btns[BUTTON_INDEX].name);
+      if (curName !== pref) {
+        const matchIdx = btns.findIndex(b => normQualityName(b && b.name) === pref);
+        if (matchIdx > 0 && matchIdx !== BUTTON_INDEX) {
+          setTimeout(() => goToGroupButton(GROUP_INDEX, matchIdx), 80);
+        }
+      }
+    }
+  } catch (_) {}
+
+  // Seek bar hover/touch timestamp preview tooltip
+  const seekRow = document.getElementById('p4uSeekRow');
+  const seekRange = document.getElementById('p4uSeekRange');
+  const seekTip = document.getElementById('p4uSeekTip');
+  if (seekRow && seekRange && seekTip) {
+    const fmtT = (sec) => {
+      const s = Math.max(0, Math.floor(Number(sec) || 0));
+      const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+      return h > 0 ? (h + ':' + String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0')) : (m + ':' + String(r).padStart(2, '0'));
+    };
+    const updateTip = (clientX) => {
+      const m = getMediaEl();
+      const dur = Number((mp && mp.duration) || (m && m.duration) || 0);
+      if (!(dur > 0 && isFinite(dur))) { seekTip.classList.remove('show'); return; }
+      const rRect = seekRange.getBoundingClientRect();
+      const rowRect = seekRow.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (clientX - rRect.left) / Math.max(1, rRect.width)));
+      seekTip.textContent = fmtT(ratio * dur);
+      seekTip.style.left = ((rRect.left - rowRect.left) + ratio * rRect.width) + 'px';
+      seekTip.classList.add('show');
+    };
+    seekRange.addEventListener('pointermove', (e) => updateTip(e.clientX));
+    seekRange.addEventListener('input', () => {
+      const m = getMediaEl();
+      const dur = Number((mp && mp.duration) || (m && m.duration) || 0);
+      if (dur > 0 && isFinite(dur)) {
+        const rRect = seekRange.getBoundingClientRect();
+        const rowRect = seekRow.getBoundingClientRect();
+        const ratio = Number(seekRange.value) / 1000;
+        seekTip.textContent = fmtT(ratio * dur);
+        seekTip.style.left = ((rRect.left - rowRect.left) + ratio * rRect.width) + 'px';
+        seekTip.classList.add('show');
+      }
+    });
+    seekRange.addEventListener('pointerleave', () => seekTip.classList.remove('show'));
+    seekRange.addEventListener('change', () => setTimeout(() => seekTip.classList.remove('show'), 400));
+  }
+})();
+
+
+// Remount <movi-player> cleanly when switching to software decode (sw="")
+window.__remountMoviWithSw = function(url, resumeAt, toastMsg) {
+  const oldMp = document.getElementById('moviPlayer');
+  if (!oldMp || !oldMp.parentNode) return false;
+  const fresh = document.createElement('movi-player');
+  for (const attr of Array.from(oldMp.attributes)) {
+    if (attr.name !== 'src') fresh.setAttribute(attr.name, attr.value);
+  }
+  fresh.setAttribute('sw', '');
+  fresh.id = 'moviPlayer';
+  oldMp.replaceWith(fresh);
+  mp = fresh;
+  bindPlayerEvents(fresh);
+  if (typeof window.__rebindMoviSeekAndVol === 'function') window.__rebindMoviSeekAndVol(fresh);
+  loadStreamOnActive(url || ((usedBackendFallback && BACKEND_STREAM_URL) ? BACKEND_STREAM_URL : STREAM_URL), resumeAt, toastMsg || 'Switched to software decode…');
+  return true;
+};
+
+// Auto-detect black canvas (10-bit HEVC hardware decode failure) and switch to software decode
+(function watchBlackCanvas(){
+  let blackChecks = 0;
+  const timer = setInterval(() => {
+    if (triedSoftDecode || !mp) { clearInterval(timer); return; }
+    const m = getMediaEl();
+    const ct = Number((mp && mp.currentTime) || (m && m.currentTime) || 0);
+    const playing = !!(wrapper.classList.contains('is-playing') && ct > 2.0);
+    if (!playing) return;
+    try {
+      const cvs = mp.shadowRoot && mp.shadowRoot.querySelector('canvas');
+      if (cvs && cvs.width > 16 && cvs.height > 16) {
+        const ctx = cvs.getContext('2d', { willReadFrequently: true });
+        if (ctx) {
+          let nonBlack = false;
+          for (const [rx, ry] of [[0.25,0.25],[0.5,0.5],[0.75,0.25],[0.25,0.75],[0.75,0.75]]) {
+            const px = ctx.getImageData(Math.floor(cvs.width * rx), Math.floor(cvs.height * ry), 1, 1).data;
+            if (px[0] > 4 || px[1] > 4 || px[2] > 4) { nonBlack = true; break; }
+          }
+          if (nonBlack) { clearInterval(timer); return; }
+          blackChecks++;
+          if (blackChecks >= 3) {
+            clearInterval(timer);
+            triedSoftDecode = true;
+            window.__remountMoviWithSw(null, ct, 'Switching to software decode for crisp video…');
+          }
+        }
+      }
+    } catch (_) {}
+  }, 1200);
+})();
+
 window.__bootMoviPlayer();
 </script>
 {% endblock %}
