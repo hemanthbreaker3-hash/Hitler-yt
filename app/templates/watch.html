@@ -100,8 +100,20 @@
   .p4u-titles{min-width:0}
   .p4u-title{
     font-family:var(--font-display,system-ui);font-size:clamp(14px,2.3vw,18px);
-    font-weight:800;color:#fff;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+    font-weight:800;color:#fff;line-height:1.25;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
   }
+  .p4u-toast{
+    position:absolute;left:50%;bottom:68px;transform:translate(-50%,8px);
+    z-index:60;padding:8px 16px;border-radius:999px;
+    background:rgba(12,16,28,.92);backdrop-filter:blur(12px);
+    border:1px solid rgba(255,255,255,.16);color:#f8fafc;
+    font-size:12.5px;font-weight:700;white-space:nowrap;max-width:90%;overflow:hidden;text-overflow:ellipsis;
+    box-shadow:0 10px 28px rgba(0,0,0,.55);
+    opacity:0;visibility:hidden;pointer-events:none;
+    transition:opacity .18s ease,transform .18s ease,visibility .18s ease;
+  }
+  .p4u-toast.active{opacity:1;visibility:visible;transform:translate(-50%,0)}
   .p4u-sub{font-size:12px;color:#cbd5e1;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .p4u-sub .p4u-lang{color:#38bdf8;font-weight:700}
 
@@ -425,7 +437,8 @@
 
   /* === Watch Page v71 Layout, Select Arrow & Below-Bar Polish === */
   .p4u-below-bar{display:flex!important;flex-direction:column!important;gap:8px!important;align-items:stretch!important}
-  .p4u-ctrl-group{display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;width:100%}
+  .p4u-ctrl-group{display:flex;align-items:center;justify-content:center;gap:5px;flex-wrap:wrap;width:100%}
+  .p4u-below-bar .p4u-up-btn{padding:7px 10px;font-size:11.5px;height:34px}
   .p4u-ep-nav-row{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding-top:6px;border-top:1px solid rgba(255,255,255,.07)}
   .p4u-ep-nav-row .p4u-ep-pill{flex:1 1 0;justify-content:center;max-width:220px}
   .p4u-circle-btn,.p4u-back-btn{width:33px;height:33px}
@@ -833,6 +846,7 @@
         </div>
       </div>
       <button type="button" class="p4u-unmute-pill" id="p4uUnmutePill">🔊 Tap for 100% Sound</button>
+      <div id="toast" class="p4u-toast" role="status" aria-live="polite"><span id="toast-message"></span></div>
 
       <div class="p4u-pop quality-pop" id="switchPop" role="menu">
         <div class="pop-title">Switch Quality / Stream</div>
@@ -1322,6 +1336,7 @@ function bindPlayerEvents(el) {
 
 const centerPlayBtn = document.getElementById('centerPlayBtn');
 function togglePlay() {
+  if (typeof window.__closeOtherPops === 'function') window.__closeOtherPops();
   const el = activeEl();
   const m = getMediaEl();
   if (!m && !el) return;
@@ -1376,7 +1391,9 @@ document.getElementById('pcPlayPauseBtn')?.addEventListener('click', (e) => {
 });
 
 // Below-bar Skip & Speed controls
-document.getElementById('pcSeekBackBtn')?.addEventListener('click', () => {
+document.getElementById('pcSeekBackBtn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (typeof window.__closeOtherPops === 'function') window.__closeOtherPops();
   const el = activeEl(); const m = getMediaEl();
   const cur = Number((el && el.currentTime) || (m && m.currentTime) || 0);
   const next = Math.max(0, cur - 10);
@@ -1384,7 +1401,9 @@ document.getElementById('pcSeekBackBtn')?.addEventListener('click', () => {
   try { if (m && m !== el) m.currentTime = next; } catch (_) {}
   showToast('-10s');
 });
-document.getElementById('pcSeekFwdBtn')?.addEventListener('click', () => {
+document.getElementById('pcSeekFwdBtn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (typeof window.__closeOtherPops === 'function') window.__closeOtherPops();
   const el = activeEl(); const m = getMediaEl();
   const cur = Number((el && el.currentTime) || (m && m.currentTime) || 0);
   const dur = Number((el && el.duration) || (m && m.duration) || 1e9);
@@ -2512,6 +2531,9 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
           });
         }
       } catch (_) {}
+    }
+    if (tracks.length > 0 && !tracks.some(t => t.active)) {
+      tracks[0].active = true;
     }
     return tracks;
   }
