@@ -123,20 +123,16 @@ function isShortenerEnabled(cfg) {
 async function loadShortenerConfig(db) {
   try {
     const local = await db.collection('site_settings').findOne({ _id: 'shortener_config' });
-    if (local && isShortenerEnabled(local)) return local;
-    if (local) {
-      // Keep disabled local config if nothing better is found later
-    }
+    if (local) return local;
     const client = await getMongoClient();
     for (const name of dbCandidateNames()) {
       try {
-        if (resolvedDbName && name === resolvedDbName && local) continue;
+        if (resolvedDbName && name === resolvedDbName) continue;
         const alt = await client.db(name).collection('site_settings').findOne({ _id: 'shortener_config' });
-        if (alt && isShortenerEnabled(alt)) return alt;
-        if (!local && alt) return alt;
+        if (alt) return alt;
       } catch {}
     }
-    return local || { enabled: false, shorteners: [], expiry_seconds: 300 };
+    return { enabled: false, shorteners: [], expiry_seconds: 300 };
   } catch {
     return { enabled: false, shorteners: [], expiry_seconds: 300 };
   }
@@ -4697,10 +4693,10 @@ function isShortenerHost(host) {
 }
 function isProtectedTitlePath(path) {
   if (typeof path !== 'string') return false;
-  // Normalize: drop query already handled; trim trailing slash except root
   let p = path.split('?')[0].split('#')[0].trim();
   if (p.length > 1 && p.endsWith('/')) p = p.slice(0, -1);
-  return p.startsWith('/title/') && p.length > 7 && !p.startsWith('//');
+  if (!p.startsWith('/') || p.startsWith('//')) return false;
+  return (p.startsWith('/title/') && p.length > 7) || p === '/watch' || (p.startsWith('/watch/') && p.length > 7);
 }
 function parseCookies(req) {
   const out = {};
@@ -5080,14 +5076,14 @@ export default async function handler(req, res) {
       const token = pathname.slice('/get-key/'.length);
       const nowTs = Math.floor(Date.now() / 1000);
       const rec = await db.collection('access_keys').findOne({ token, expires_at: { $gt: nowTs } });
-      if (!rec) { sendHtml(res, 410, '<h1>Key request expired</h1><p>Return to the title page and request a new key.</p>'); return; }
-      const key = escapeHtml(rec.key);
-      const target = escapeHtml(rec.target);
-      const remaining = Math.max(0, rec.expires_at - nowTs);
-      let remainLabel = `${remaining}s`;
-      if (remaining >= 3600) remainLabel = `${Math.floor(remaining / 3600)}h ${Math.floor((remaining % 3600) / 60)}m`;
-      else if (remaining >= 60) remainLabel = `${Math.floor(remaining / 60)} minutes`;
-      sendHtml(res, 200, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Your access key</title><style>body{background:#090d18;color:white;font:16px system-ui;display:grid;place-items:center;min-height:100vh;margin:0;padding:20px}main{background:#111827;padding:28px;border-radius:16px;width:min(400px,90vw);border:1px solid #263449}h2{margin:0 0 8px}p{color:#aab7ca;font-size:14px}input,button,a{box-sizing:border-box;width:100%;padding:13px;margin-top:12px;border-radius:9px;font:inherit}input{background:#0b1220;color:white;border:1px solid #334155;text-align:center;font-weight:700;letter-spacing:.4px}button{background:#38bdf8;border:0;font-weight:800;color:#06111b;cursor:pointer}a{display:block;text-align:center;color:#e2e8f0;text-decoration:none;border:1px solid #334155}.hint{color:#a3e635;font-size:13px;margin-top:14px;text-align:center}</style></head><body><main><h2>✅ Your key is ready</h2><p>This key unlocks <b>all title pages</b> on the site. Copy it, then continue.</p><input id="k" readonly value="${key}"><button id="copyBtn">📋 Copy Key &amp; Continue</button><a href="${target}">Open requested page</a><p class="hint">Valid for ~${remainLabel} · works on every /title page</p></main><script>document.getElementById('copyBtn').addEventListener('click',async()=>{const field=document.getElementById('k');try{await navigator.clipboard.writeText(field.value);location.href='/key-copied/${encodeURIComponent(token)}';}catch(e){field.select();alert('Select and copy the key, then open the page.');}});</script></body></html>`);
+      if (!rec) { sendHtml(res, 410, '<h1>Verification expired</h1><p>Return to the page and verify again.</p>'); return; }
+      await db.collection('access_keys').updateOne({ _id: rec._id }, { $set: { verified: true } });
+      const target = isProtectedTitlePath(rec.target) ? rec.target : '/';
+      res.statusCode = 303;
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Set-Cookie', `site_access=${encodeURIComponent(token)}; Max-Age=${Math.max(1, rec.expires_at - nowTs)}; Path=/; HttpOnly; Secure; SameSite=Lax`);
+      res.setHeader('Location', target);
+      res.end();
       return;
     }
     if (pathname.startsWith('/key-copied/') && req.method === 'GET') {
@@ -5111,31 +5107,59 @@ export default async function handler(req, res) {
       return;
     }
 
-    // Gate only GET/HEAD title routes. Homepage, search, watch, dl, stream and all APIs bypass.
-    // One valid site_access cookie unlocks ALL /title/* pages for the configured expiry window.
+    // Gate GET/HEAD /title/* and /watch* routes when shortener is enabled.
+    // If not verified, generate a shortlink and redirect directly to it.
     if (isProtectedTitlePath(pathname) && ['GET', 'HEAD'].includes(req.method)) {
       const cfg = await loadShortenerConfig(db);
-      if (isShortenerEnabled(cfg)) {
+      const providers = (cfg.shorteners || []).filter((x) => x && x.url && x.api_key);
+      if (isShortenerEnabled(cfg) && providers.length) {
         const target = pathname + (search || '');
         const token = parseCookies(req).site_access || '';
         const now = Math.floor(Date.now() / 1000);
         let authorized = false;
         if (token) {
-          // Check access_keys in active DB and alternates (bot may write to another name)
-          authorized = Boolean(await db.collection('access_keys').findOne({ token, expires_at: { $gt: now } }));
+          const rec = await db.collection('access_keys').findOne({ token, expires_at: { $gt: now } });
+          authorized = Boolean(rec && rec.verified !== false);
           if (!authorized) {
             try {
               const client = await getMongoClient();
               for (const name of dbCandidateNames()) {
                 if (resolvedDbName && name === resolvedDbName) continue;
-                const rec = await client.db(name).collection('access_keys').findOne({ token, expires_at: { $gt: now } });
-                if (rec) { authorized = true; break; }
+                const altRec = await client.db(name).collection('access_keys').findOne({ token, expires_at: { $gt: now } });
+                if (altRec && altRec.verified !== false) { authorized = true; break; }
               }
             } catch {}
           }
         }
         if (!authorized) {
-          sendKeyPage(res, target);
+          const provider = providers[Math.floor(Math.random() * providers.length)];
+          const newToken = crypto.randomBytes(24).toString('base64url');
+          const newKey = crypto.randomBytes(9).toString('base64url');
+          const expiry = Math.max(1, Number(cfg.expiry_seconds) || 300);
+          const vercelFromEnv = String(process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || '').replace(/^https?:\/\//i, '').split('/')[0].trim();
+          const stateVercel = String(state.vercel_url || '').replace(/^https?:\/\//i, '').split('/')[0].trim();
+          const publicHost = stateVercel || vercelFromEnv || currentHost;
+          const origin = `https://${publicHost}`.replace(/\/+$/, '');
+          const landing = `${origin}/get-key/${newToken}`;
+          await db.collection('access_keys').insertOne({
+            token: newToken,
+            key: newKey,
+            target,
+            scope: 'site',
+            verified: false,
+            created_at: now,
+            expires_at: now + expiry,
+          });
+          try {
+            const shortUrl = await createVercelShortUrl(provider, landing);
+            res.statusCode = 302;
+            res.setHeader('Location', shortUrl);
+            res.setHeader('Cache-Control', 'no-store');
+            res.end();
+          } catch (error) {
+            const detail = String(error.message || error).slice(0, 220);
+            sendHtml(res, 502, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Verification Error</title></head><body style="background:#090d18;color:#fff;font:16px system-ui;display:grid;place-items:center;min-height:100vh"><main style="max-width:440px;padding:24px"><h1>Shortener API failed</h1><p>${escapeHtml(detail)}</p><a href="${escapeHtml(target)}" style="color:#38bdf8">Try Again</a></main></body></html>`);
+          }
           return;
         }
       }

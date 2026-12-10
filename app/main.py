@@ -23,7 +23,7 @@ from app.admin.routes import router as admin_router
 from app.cms import router as cms_router, get_settings, seed_categories, serialize_catalog_doc, backfill_tmdb_backdrops
 from app.shorteners import (
     gate_request, verify_key, config as shortener_config, create_shortlink,
-    get_key_page, is_protected_title_target,
+    get_key_page, is_protected_title_target, _request_origin, _is_https_request,
 )
 from app.utils.ngrok_tunnel import (
     apply_auto_cloudflare_url,
@@ -225,48 +225,55 @@ async def verify_site_key(request: Request):
 
 @app.get("/get-key-start")
 async def start_key_flow(request: Request, target: str = "/"):
-    import secrets, time
+    import secrets, time, random
     if not is_protected_title_target(target, request.url.hostname):
-        raise HTTPException(400, "Shortener verification is available only for /title/* pages")
+        raise HTTPException(400, "Shortener verification is available only for /title/* and /watch* pages")
     cfg = await shortener_config()
-    providers = cfg.get("shorteners", [])
-    providers = [x for x in providers if x.get("url") and x.get("api_key")]
+    providers = [x for x in (cfg.get("shorteners") or []) if x.get("url") and x.get("api_key")]
     if not cfg.get("enabled") or not providers:
         raise HTTPException(503, "No active shortener configured")
-    import random
     provider = random.choice(providers)
     token, key = secrets.token_urlsafe(24), secrets.token_urlsafe(9)
     expiry = max(1, int(cfg.get("expiry_seconds", 300)))
     now = int(time.time())
-    host = str(request.base_url).rstrip("/")
+    host = _request_origin(request)
     landing = f"{host}/get-key/{token}"
     await db.access_keys.insert_one({
         "token": token,
         "key": key,
         "target": target,
         "scope": "site",
+        "verified": False,
         "created_at": now,
         "expires_at": now + expiry,
     })
     try:
-        # Format: https://shortlinkgenerator.onrender.com/api?api=KEY&url=DEST&format=json
         short_url = await create_shortlink(provider["url"], provider["api_key"], landing)
     except Exception as exc:
         logger.exception("Shortener API failed")
         raise HTTPException(502, f"Shortener API failed: {type(exc).__name__}: {exc}")
-    return RedirectResponse(short_url, status_code=302)
+    return RedirectResponse(short_url, status_code=302, headers={"Cache-Control": "no-store"})
 
 @app.get("/get-key/{token}")
 async def show_generated_key(request: Request, token: str):
     return await get_key_page(request, token)
 
 @app.get("/key-copied/{token}")
-async def key_copied(token: str):
+async def key_copied(request: Request, token: str):
     import time
-    rec = await db.access_keys.find_one({"token":token,"expires_at":{"$gt":int(time.time())}})
-    if not rec: raise HTTPException(410, "Key expired")
+    rec = await db.access_keys.find_one({"token": token, "expires_at": {"$gt": int(time.time())}})
+    if not rec:
+        raise HTTPException(410, "Key expired")
+    await db.access_keys.update_one({"_id": rec["_id"]}, {"$set": {"verified": True}})
     response = RedirectResponse(rec["target"], status_code=303)
-    response.set_cookie("site_access", token, max_age=max(1,rec["expires_at"]-int(time.time())), httponly=True, samesite="lax", secure=True)
+    response.set_cookie(
+        "site_access",
+        token,
+        max_age=max(1, rec["expires_at"] - int(time.time())),
+        httponly=True,
+        samesite="lax",
+        secure=_is_https_request(request),
+    )
     return response
 
 @app.get("/health")

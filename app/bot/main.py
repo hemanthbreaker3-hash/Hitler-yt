@@ -2291,37 +2291,63 @@ def register_handlers(bot):
     _ensure_autodelete_sweeper()
     """Register cbgram (Pyrogram-compatible) handlers on the bot client."""
 
-    async def _show_shortener_settings(message):
-        cfg = await db.site_settings.find_one({"_id":"shortener_config"}) or {}
-        providers = cfg.get("shorteners", [])
+    def _format_expiry_label(sec: int) -> str:
+        sec = max(1, int(sec or 300))
+        if sec % 86400 == 0:
+            return f"{sec}s ({sec // 86400}d)"
+        if sec % 3600 == 0:
+            return f"{sec}s ({sec // 3600}h)"
+        if sec % 60 == 0:
+            return f"{sec}s ({sec // 60}m)"
+        return f"{sec}s"
+
+    async def _show_shortener_settings(message, edit: bool = False):
+        cfg = await db.site_settings.find_one({"_id": "shortener_config"}) or {}
+        providers = [x for x in (cfg.get("shorteners") or []) if isinstance(x, dict)]
         state = "🟢 Enabled" if cfg.get("enabled") else "🔴 Disabled"
-        lines = [f"🔗 **Shortener Settings**", f"Status: {state}", f"Configured: {len(providers)}", f"Key expiry: `{cfg.get('expiry_seconds', 300)} seconds`"]
+        exp_sec = int(cfg.get("expiry_seconds") or 300)
+        lines = [
+            "🔗 <b>Shortener Settings</b>",
+            f"Status: {state}",
+            f"Configured: <b>{len(providers)}</b>",
+            f"Verification expiry: <code>{_format_expiry_label(exp_sec)}</code>",
+        ]
         rows = [
-            [build_button("🟢 Enable" if not cfg.get("enabled") else "🔴 Disable", callback_data="shrt:toggle")],
+            [build_button("🔴 Disable" if cfg.get("enabled") else "🟢 Enable", callback_data="shrt:toggle")],
             [build_button("➕ Add", callback_data="shrt:add"), build_button("⏱ Expiry Time", callback_data="shrt:expiry")],
         ]
         for i, item in enumerate(providers):
             url = html.escape(str(item.get("url", "")))
-            lines.append(f"{i + 1}. `{url}`")
+            lines.append(f"{i + 1}. <code>{url}</code>")
             rows.append([build_button(f"🗑 Delete #{i + 1}", callback_data=f"shrt:delete:{i}")])
         if not providers:
             lines.append("No shorteners configured yet.")
         rows.append([build_button("🔄 Refresh", callback_data="shrt:refresh")])
-        await message.reply("\n".join(lines), reply_markup=_kb(rows))
+        text = "\n".join(lines)
+        kb = _kb(rows)
+        if edit:
+            try:
+                await message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+                return
+            except Exception:
+                pass
+        await message.reply(text, reply_markup=kb, parse_mode=ParseMode.HTML)
 
     @bot.on_message(filters.command("shorteners") & filters.private)
     async def shorteners_command(client, message: Message):
         if not message.from_user or not _is_admin_user(message.from_user.id):
             return await message.reply("🚫 Admins only.")
-        await _show_shortener_settings(message)
+        await _show_shortener_settings(message, edit=False)
 
     @bot.on_callback_query(filters.regex(r"^shrt:(toggle|add|expiry|refresh|delete:\d+)$"))
     async def shortener_callback(client, callback: CallbackQuery):
         user = callback.from_user
         if not user or not _is_admin_user(user.id):
             return await callback.answer("Admins only", show_alert=True)
-        action = callback.data.split(":",1)[1]
-        cfg = await db.site_settings.find_one({"_id":"shortener_config"}) or {"_id":"shortener_config","enabled":False,"shorteners":[],"expiry_seconds":300}
+        action = callback.data.split(":", 1)[1]
+        cfg = await db.site_settings.find_one({"_id": "shortener_config"}) or {
+            "_id": "shortener_config", "enabled": False, "shorteners": [], "expiry_seconds": 300
+        }
         if action.startswith("delete:"):
             try:
                 index = int(action.split(":", 1)[1])
@@ -2339,22 +2365,8 @@ def register_handlers(bot):
                 )
                 await callback.answer("Shortener deleted")
                 logger.info("Admin %s deleted configured shortener %s", user.id, removed.get("url", "<unknown>"))
-            await _show_shortener_settings(callback.message)
+            await _show_shortener_settings(callback.message, edit=True)
             return
-        if action in ("img_series", "img_movie"):
-            s_mode = cfg.get("series_image_mode", "landscape")
-            m_mode = cfg.get("movie_image_mode", "landscape")
-            if action == "img_series":
-                s_mode = "portrait" if s_mode == "landscape" else "landscape"
-            else:
-                m_mode = "portrait" if m_mode == "landscape" else "landscape"
-            await save_autoupdate_config(cfg["enabled"], cfg["channels"], series_image_mode=s_mode, movie_image_mode=m_mode)
-            text, kb = await _autoupdate_panel_text_kb()
-            try:
-                await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
-            except Exception:
-                pass
-            return await callback.answer(f"Series: {s_mode.title()} | Movies: {m_mode.title()}")
 
         if action == "toggle":
             new_enabled = not bool(cfg.get("enabled", False))
@@ -2370,17 +2382,30 @@ def register_handlers(bot):
                 upsert=True,
             )
             logger.info("Admin %s set shortener enabled=%s", user.id, new_enabled)
-        elif action == "add":
+            await callback.answer("Enabled" if new_enabled else "Disabled")
+            await _show_shortener_settings(callback.message, edit=True)
+            return
+
+        if action == "add":
             _awaiting_shortener[user.id] = "url"
+            _shortener_draft.pop(user.id, None)
+            await callback.answer()
             return await callback.message.reply(
-                "Send the shortener API URL.\n"
-                "Example: `https://shortlinkgenerator.onrender.com/api`"
+                "Send the shortener API URL (or /cancel to abort).\n"
+                "Example: <code>https://shortlinkgenerator.onrender.com/api</code>",
+                parse_mode=ParseMode.HTML,
             )
-        elif action == "expiry":
+
+        if action == "expiry":
             _awaiting_shortener[user.id] = "expiry"
-            return await callback.message.reply("Send key expiry, e.g. `300s`, `5m`, `2h`, `1d` or `300` (seconds).")
-        await callback.answer("Updated")
-        await _show_shortener_settings(callback.message)
+            await callback.answer()
+            return await callback.message.reply(
+                "Send verification expiry, e.g. <code>300s</code>, <code>5m</code>, <code>2h</code>, <code>1d</code>, or <code>300</code> (or /cancel).",
+                parse_mode=ParseMode.HTML,
+            )
+
+        await callback.answer("Refreshed")
+        await _show_shortener_settings(callback.message, edit=True)
 
     @bot.on_message(filters.command("start") & filters.private)
     async def start_handler(client, message: Message):
@@ -2970,20 +2995,26 @@ def register_handlers(bot):
         raw = (raw_override if raw_override is not None else (message.text or "")).strip()
         pending = _awaiting_shortener.get(user.id) if raw_override is None else None
         if pending and _is_admin_user(user.id):
+            if raw.lower() in ("/cancel", "cancel"):
+                _awaiting_shortener.pop(user.id, None)
+                _shortener_draft.pop(user.id, None)
+                return await message.reply("❌ Shortener setup cancelled.")
             if pending == "url":
                 if not raw.startswith(("http://", "https://")):
-                    return await message.reply("Send a valid http:// or https:// API URL.")
+                    return await message.reply("Send a valid http:// or https:// API URL (or /cancel).")
                 _awaiting_shortener[user.id] = "api"
-                _shortener_draft[user.id] = {"url": raw}
-                return await message.reply("Now send the shortener API key.")
+                _shortener_draft[user.id] = {"url": raw.strip()}
+                return await message.reply("Now send the shortener API key (or /cancel).")
             if pending == "api":
                 draft = _shortener_draft.pop(user.id, {})
                 if not draft:
                     _awaiting_shortener.pop(user.id, None)
                     return await message.reply("Setup expired. Run /shorteners and Add again.")
+                if not raw.strip():
+                    return await message.reply("API key cannot be empty. Send the API key (or /cancel).")
                 cfg = await db.site_settings.find_one({"_id":"shortener_config"}) or {"_id":"shortener_config","shorteners":[],"enabled":False,"expiry_seconds":300}
-                providers = cfg.get("shorteners", [])
-                providers.append({"url":draft["url"],"api_key":raw})
+                providers = list(cfg.get("shorteners") or [])
+                providers.append({"url": draft["url"], "api_key": raw.strip()})
                 await db.site_settings.update_one({"_id":"shortener_config"},{"$set":{"shorteners":providers}},upsert=True)
                 _awaiting_shortener.pop(user.id, None)
                 return await _show_shortener_settings(message)

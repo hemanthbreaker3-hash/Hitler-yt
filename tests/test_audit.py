@@ -149,5 +149,85 @@ class ProjectAuditTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
 
 
+
+    def test_shortener_gate_and_verification_redirect(self):
+        import asyncio
+        from unittest.mock import AsyncMock, MagicMock, patch
+        from starlette.requests import Request
+        import sys, types
+        fake_db_mod = types.ModuleType("app.database.connection")
+        fake_db_mod.db = MagicMock()
+        fake_pkg = types.ModuleType("app.database")
+        fake_httpx = types.ModuleType("httpx")
+        fake_httpx.AsyncClient = MagicMock()
+        with patch.dict(sys.modules, {
+            "app.database": fake_pkg,
+            "app.database.connection": fake_db_mod,
+            "httpx": fake_httpx,
+        }):
+            import app.shorteners as sh
+
+        self.assertTrue(sh.is_protected_target("/title/street-fighter-2", "hitler-yt.duckdns.org"))
+        self.assertTrue(sh.is_protected_target("/watch/48wKLd10", "hitler-yt.duckdns.org"))
+        self.assertTrue(sh.is_protected_target("/watch?code=48wKLd10", "example.com"))
+        self.assertFalse(sh.is_protected_target("/", "hitler-yt.duckdns.org"))
+        self.assertFalse(sh.is_protected_target("/stream/48wKLd10", "hitler-yt.duckdns.org"))
+        self.assertFalse(sh.is_protected_target("/dl/48wKLd10", "hitler-yt.duckdns.org"))
+
+        def make_req(path, query="", cookie=""):
+            headers = [(b"host", b"hitler-yt.duckdns.org"), (b"x-forwarded-proto", b"https")]
+            if cookie:
+                headers.append((b"cookie", f"site_access={cookie}".encode()))
+            return Request({
+                "type": "http",
+                "method": "GET",
+                "scheme": "https",
+                "path": path,
+                "query_string": query.encode(),
+                "headers": headers,
+            })
+
+        async def run_checks():
+            fake_col = MagicMock()
+            fake_col.find_one = AsyncMock(return_value=None)
+            fake_col.insert_one = AsyncMock()
+            fake_col.update_one = AsyncMock()
+            with patch.object(sh, "config", AsyncMock(return_value={
+                "enabled": True,
+                "shorteners": [{"url": "https://short.example/api", "api_key": "k1"}],
+                "expiry_seconds": 300,
+            })), patch.object(sh, "create_shortlink", AsyncMock(return_value="https://short.example/abc123")), patch.object(sh.db, "access_keys", fake_col):
+                # 0. Disabled shortener -> direct access (None)
+                with patch.object(sh, "config", AsyncMock(return_value={"enabled": False, "shorteners": [{"url": "https://short.example/api", "api_key": "k1"}], "expiry_seconds": 300})):
+                    disabled_direct_access_checked = await sh.gate_request(make_req("/watch/48wKLd10", "title=street-fighter-2"))
+                    self.assertIsNone(disabled_direct_access_checked)
+
+                # 1. Unverified request to /watch/48wKLd10 redirects to generated shortlink
+                resp = await sh.gate_request(make_req("/watch/48wKLd10", "title=street-fighter-2"))
+                self.assertIsNotNone(resp)
+                self.assertEqual(resp.status_code, 302)
+                self.assertEqual(resp.headers.get("location"), "https://short.example/abc123")
+
+                # 2. Landing on /get-key/{token} marks verified=True, sets cookie, and redirects to target
+                fake_col.find_one = AsyncMock(return_value={
+                    "_id": "id1", "token": "tok1", "key": "k1",
+                    "target": "/watch/48wKLd10?title=street-fighter-2",
+                    "expires_at": 9999999999, "verified": False,
+                })
+                ok_resp = await sh.get_key_page(make_req("/get-key/tok1"), "tok1")
+                self.assertEqual(ok_resp.status_code, 303)
+                self.assertEqual(ok_resp.headers.get("location"), "/watch/48wKLd10?title=street-fighter-2")
+                self.assertIn("site_access=tok1", ok_resp.headers.get("set-cookie", ""))
+
+                # 3. Verified cookie bypasses gate
+                fake_col.find_one = AsyncMock(return_value={
+                    "_id": "id1", "token": "tok1", "verified": True, "expires_at": 9999999999
+                })
+                allowed = await sh.gate_request(make_req("/title/street-fighter-2", cookie="tok1"))
+                self.assertIsNone(allowed)
+
+        asyncio.run(run_checks())
+
+
 if __name__ == "__main__":
     unittest.main()

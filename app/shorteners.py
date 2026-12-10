@@ -26,33 +26,25 @@ _KEY_PAGE_STYLE = '''
 '''
 
 PROTECTED_TITLE_PREFIX = "/title/"
-PROTECTED_TITLE_HOST = "HITLER YT-yt.vercel.app"
-
-def _is_vercel_title_host(hostname: str | None) -> bool:
-    """Match the production Vercel host and configured Vercel aliases."""
-    if hostname is None:
-        return True
-    host = str(hostname).strip().lower().split(",", 1)[0].split(":", 1)[0].rstrip(".")
-    configured = (os.getenv("VERCEL_PROJECT_PRODUCTION_URL") or os.getenv("VERCEL_URL") or "").lower()
-    configured = configured.removeprefix("https://").removeprefix("http://").split("/", 1)[0].split(":", 1)[0]
-    allowed = {PROTECTED_TITLE_HOST, f"www.{PROTECTED_TITLE_HOST}"}
-    if configured:
-        allowed.update({configured, f"www.{configured}"})
-    return host in allowed or host.endswith(".vercel.app")
 
 
-def is_protected_title_target(target: str, hostname: str | None = None) -> bool:
-    """Only /title/* pages on the public Vercel website can use shortener keys."""
+def is_protected_target(target: str, hostname: str | None = None) -> bool:
+    """Protect /title/*, /watch, and /watch/* pages on the website."""
     if not isinstance(target, str) or not target.startswith("/") or target.startswith("//"):
         return False
     parsed = urllib.parse.urlsplit(target)
+    if parsed.scheme or parsed.netloc:
+        return False
+    p = parsed.path or ""
     return (
-        _is_vercel_title_host(hostname)
-        and not parsed.scheme
-        and not parsed.netloc
-        and parsed.path.startswith(PROTECTED_TITLE_PREFIX)
-        and len(parsed.path) > len(PROTECTED_TITLE_PREFIX)
+        (p.startswith("/title/") and len(p) > len("/title/"))
+        or p == "/watch"
+        or (p.startswith("/watch/") and len(p) > len("/watch/"))
     )
+
+
+def is_protected_title_target(target: str, hostname: str | None = None) -> bool:
+    return is_protected_target(target, hostname)
 
 def _page_key_html(path, error=""):
     # Keep the exact path + query as the scope; never accept a caller-supplied external URL.
@@ -61,44 +53,89 @@ def _page_key_html(path, error=""):
     get_key_target = urllib.parse.quote(path, safe="")
     return f'''<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0a0a0a"><title>Key Verification · HITLER YT</title><style>{_KEY_PAGE_STYLE}</style></head><body><main><h1>🔐 Key Verification</h1><p class="lead">This page is protected. Enter a valid access key to continue, or get one below.</p><form method="post" action="/verify-key"><input type="hidden" name="target" value="{safe_path}"/><input name="key" placeholder="Paste your key here" required autocomplete="off"/><button type="submit">Open Link</button></form><a class="link-btn" href="/get-key-start?target={get_key_target}">Get Key</a>{f'<p class="err">{safe_error}</p>' if safe_error else ''}</main></body></html>'''
 
-async def gate_request(request: Request):
-    """Require a shortener key for every title page.
+def _request_origin(request: Request) -> str:
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",")[0].strip()
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc or "").split(",")[0].strip()
+    if host:
+        return f"{proto}://{host}".rstrip("/")
+    return str(request.base_url).rstrip("/")
 
-    When shortener is enabled, a valid access key (cookie) unlocks ALL /title/*
-    pages until the admin-configured expiry (e.g. 4 hours). Homepage, /search,
-    /watch, media routes, APIs, and static assets are never gated.
+
+def _is_https_request(request: Request) -> bool:
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").split(",")[0].strip().lower()
+    return proto == "https"
+
+
+async def gate_request(request: Request):
+    """Check verification before serving /watch* or /title/* pages.
+
+    If shortener is enabled with at least one active provider and the visitor
+    is not verified (no valid verified `site_access` cookie), generate a
+    shortlink for `/get-key/{token}` and redirect directly to it.
     """
     path = request.url.path
-    if not is_protected_title_target(path, request.url.hostname):
+    if not is_protected_target(path, request.url.hostname):
         return None
     if request.method not in ("GET", "HEAD"):
         return None
     cfg = await config()
-    if not cfg.get("enabled"):
+    providers = [x for x in (cfg.get("shorteners") or []) if isinstance(x, dict) and x.get("url") and x.get("api_key")]
+    if not cfg.get("enabled") or not providers:
         return None
+
     target = path + (f"?{request.url.query}" if request.url.query else "")
+    now = int(time.time())
     token = request.cookies.get("site_access", "")
     if token:
-        now = int(time.time())
-        # Site-wide: any non-expired token unlocks every title page
         rec = await db.access_keys.find_one({"token": token, "expires_at": {"$gt": now}})
-        if rec:
+        if rec and rec.get("verified", True):
             return None
-    return HTMLResponse(_page_key_html(target), status_code=200)
+
+    import random
+    provider = random.choice(providers)
+    new_token = secrets.token_urlsafe(24)
+    new_key = secrets.token_urlsafe(9)
+    expiry = max(1, int(cfg.get("expiry_seconds", 300)))
+    origin = _request_origin(request)
+    landing = f"{origin}/get-key/{new_token}"
+    await db.access_keys.insert_one({
+        "token": new_token,
+        "key": new_key,
+        "target": target,
+        "scope": "site",
+        "verified": False,
+        "created_at": now,
+        "expires_at": now + expiry,
+    })
+    try:
+        short_url = await create_shortlink(provider["url"], provider["api_key"], landing)
+    except Exception as exc:
+        safe_err = html.escape(f"{type(exc).__name__}: {exc}", quote=True)
+        safe_target = html.escape(target, quote=True)
+        return HTMLResponse(
+            f'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            f'<title>Verification Error</title><style>{_KEY_PAGE_STYLE}</style></head><body><main>'
+            f'<h1>⚠️ Shortlink Error</h1><p class="lead">Could not generate verification shortlink.</p>'
+            f'<p class="err">{safe_err}</p>'
+            f'<a class="link-btn" href="{safe_target}">↻ Try Again</a></main></body></html>',
+            status_code=502,
+        )
+    return RedirectResponse(short_url, status_code=302, headers={"Cache-Control": "no-store"})
+
 
 async def verify_key(request: Request):
     form = await request.form()
     key = str(form.get("key", "")).strip()
     target = str(form.get("target", "/"))
-    if not is_protected_title_target(target, request.url.hostname):
-        raise HTTPException(400, "Shortener verification is available only for title pages")
+    if not is_protected_target(target, request.url.hostname):
+        raise HTTPException(400, "Shortener verification is available only for title and watch pages")
     now = int(time.time())
-    # Site-wide: key is valid for all pages until expiry
     rec = await db.access_keys.find_one({"key": key, "expires_at": {"$gt": now}})
     if not rec:
         return HTMLResponse(_page_key_html(target, "Invalid or expired key. Generate a new one with Get Key."), status_code=403)
+    await db.access_keys.update_one({"_id": rec["_id"]}, {"$set": {"verified": True}})
     response = RedirectResponse(target, status_code=303)
-    response.set_cookie("site_access", rec["token"], max_age=max(1, rec["expires_at"]-now), httponly=True, samesite="lax", secure=True)
+    response.set_cookie("site_access", rec["token"], max_age=max(1, rec["expires_at"] - now), httponly=True, samesite="lax", secure=_is_https_request(request))
     return response
 
 _BLOCKED_HOSTS = {
@@ -336,20 +373,20 @@ async def get_key_page(request: Request, token: str):
         return HTMLResponse(
             f'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<title>Expired · HITLER YT</title><style>{_KEY_PAGE_STYLE}</style></head><body><main>'
-            f'<h1>⌛ Key request expired</h1><p class="lead">Return to the page and request a new key.</p></main></body></html>',
+            f'<h1>⌛ Verification expired</h1><p class="lead">Return to the page and verify again.</p></main></body></html>',
             status_code=410,
         )
-    key = html.escape(str(rec["key"]), quote=True)
-    safe_token = html.escape(token, quote=True)
-    safe_target = html.escape(str(rec["target"]), quote=True)
-    remaining = max(0, int(rec["expires_at"]) - now)
-    if remaining >= 3600:
-        remain_label = f"{remaining // 3600}h {(remaining % 3600) // 60}m"
-    elif remaining >= 60:
-        remain_label = f"{remaining // 60} minutes"
-    else:
-        remain_label = f"{remaining} seconds"
-    return HTMLResponse(f'''<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0a0a0a"><title>Your Access Key · HITLER YT</title><style>{_KEY_PAGE_STYLE}
-  #key{{text-align:center;font:700 16px "Space Grotesk",sans-serif;letter-spacing:.5px}}
-  .hint{{color:#a3e635;font-size:13px;margin-top:10px;text-align:center}}
-  </style></head><body><main><h1>✅ Your key is ready</h1><p class="lead">This key unlocks <b>all title pages</b> on the site for the remaining time. Copy it, then continue.</p><input id="key" readonly value="{key}"><button id="copy">📋 Copy Key &amp; Continue</button><a class="link-btn" href="{safe_target}" id="return-link">Open requested page</a><p class="hint">Valid for ~{remain_label} · works on every /title page</p><p class="msg" id="msg">Tap Copy Key to continue automatically.</p></main><script>document.getElementById('copy').addEventListener('click',async()=>{{const field=document.getElementById('key');try{{await navigator.clipboard.writeText(field.value);document.getElementById('msg').textContent='Copied! Redirecting…';location.href='/key-copied/{safe_token}';}}catch(e){{field.select();document.getElementById('msg').textContent='Clipboard blocked. Select and copy the key, then open the page.';}}}});</script></body></html>''')
+    await db.access_keys.update_one({"_id": rec["_id"]}, {"$set": {"verified": True}})
+    target = str(rec.get("target") or "/")
+    if not is_protected_target(target):
+        target = "/"
+    response = RedirectResponse(target, status_code=303, headers={"Cache-Control": "no-store"})
+    response.set_cookie(
+        "site_access",
+        token,
+        max_age=max(1, int(rec["expires_at"]) - now),
+        httponly=True,
+        samesite="lax",
+        secure=_is_https_request(request),
+    )
+    return response
