@@ -361,10 +361,20 @@
 
   /* Built-in In-Player Bottom Control Bar (namovies4u-inspired, active in normal + fullscreen) */
   .p4u-fs-bottom{
-    display:flex;position:absolute;left:0;right:0;bottom:0;z-index:45;
+    display:none;position:absolute;left:0;right:0;bottom:0;z-index:45;
     padding:26px max(14px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));
-    background:linear-gradient(0deg,rgba(5,6,11,.92) 0%,rgba(5,6,11,.55) 68%,transparent 100%);
+    background:linear-gradient(0deg,rgba(5,6,11,.94) 0%,rgba(5,6,11,.62) 68%,transparent 100%);
     flex-direction:column;gap:6px;pointer-events:auto;transition:opacity .22s ease,visibility .22s ease;
+  }
+  .p4u-stage:fullscreen .p4u-fs-bottom,
+  .p4u-stage:-webkit-full-screen .p4u-fs-bottom,
+  .p4u-stage.is-pseudo-fs .p4u-fs-bottom,
+  .p4u-stage.is-landscape-rot .p4u-fs-bottom{
+    display:flex!important;
+  }
+  .p4u-stage.is-landscape-rot .p4u-pop.open{
+    position:absolute!important;right:14px!important;left:auto!important;bottom:78px!important;top:auto!important;
+    max-width:min(320px,82%)!important;max-height:calc(100% - 120px)!important;z-index:10020!important;
   }
   .p4u-stage.controls-hidden .p4u-fs-bottom{
     opacity:0!important;visibility:hidden!important;pointer-events:none!important;
@@ -725,6 +735,51 @@
   .p4u-seek-row{position:relative!important;z-index:25!important;overflow:visible!important}
   .p4u-seek-tip{z-index:60!important}
 
+
+  /* === Clean Non-Mixing Mobile & Desktop Watch Controls === */
+  .p4u-show-ctrl-pill{
+    position:absolute;right:14px;bottom:14px;z-index:58;
+    display:none;align-items:center;gap:6px;height:32px;padding:0 12px;
+    border-radius:999px;border:1px solid rgba(255,122,0,.55);
+    background:rgba(11,14,20,.88);backdrop-filter:blur(10px);
+    color:#fde68a;font-size:11.5px;font-weight:800;cursor:pointer;
+    box-shadow:0 8px 24px rgba(0,0,0,.65);
+  }
+  .p4u-stage.controls-hidden .p4u-show-ctrl-pill{display:inline-flex!important}
+  .p4u-vol-btn svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:block}
+  .p4u-below-bar .p4u-ctrl-group{
+    display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;width:100%;
+  }
+  .p4u-below-bar .p4u-up-btn{
+    flex:0 1 auto;min-height:36px;height:36px;padding:0 11px;font-size:12px;border-radius:10px;
+  }
+  .p4u-hide-btn{min-width:96px;justify-content:center}
+  @media(max-width:640px){
+    .p4u-seek-row{padding:8px 10px!important;gap:6px!important}
+    .p4u-seek-play{padding:0 9px!important;height:32px!important;font-size:11.5px!important}
+    #pcPlayPauseBtn .lbl-txt,#pcLandscapeBtn .lbl-txt{display:none}
+    .p4u-below-bar{padding:10px!important;gap:8px!important}
+    .p4u-below-bar .p4u-ctrl-group{
+      display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:6px!important;
+    }
+    .p4u-below-bar .p4u-up-btn{
+      width:100%!important;justify-content:center!important;padding:0 6px!important;font-size:11.5px!important;height:36px!important;
+    }
+    .p4u-vol-wrap{
+      grid-column:span 2;width:100%!important;justify-content:center!important;padding:0 8px!important;height:36px!important;
+    }
+    .p4u-vol-range{flex:1!important;width:auto!important;min-width:44px!important}
+    .p4u-hide-btn{grid-column:span 2;min-width:0!important}
+    .p4u-ep-nav-row{gap:6px!important;flex-wrap:wrap!important}
+    .p4u-ep-nav-row .p4u-ep-pill{flex:1 1 calc(50% - 4px)!important;min-width:0!important}
+    .p4u-ep-nav-row .p4u-autonext-pill{flex:1 1 100%!important;order:3}
+  }
+  @media(max-width:380px){
+    .p4u-below-bar .p4u-ctrl-group{grid-template-columns:repeat(3,minmax(0,1fr))!important}
+    .p4u-vol-wrap{grid-column:span 3!important}
+    .p4u-hide-btn{grid-column:span 1!important}
+    #pcShareBtn{display:inline-flex!important}
+  }
 </style>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
@@ -779,15 +834,6 @@
           </div>
         </div>
         <div class="p4u-top-actions">
-          <button type="button" class="p4u-circle-btn" id="pcTopAudioBtn" title="Audio Tracks" aria-label="Audio Tracks">
-            <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
-          </button>
-          <button type="button" class="p4u-circle-btn" id="pcTopSubBtn" title="Subtitles" aria-label="Subtitles">
-            <svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 13h4m2 0h4M7 9h2m2 0h6"/></svg>
-          </button>
-          <button type="button" class="p4u-circle-btn" id="pcTopSwitchBtn" title="Switch Quality / Source" aria-label="Switch Quality or Source">
-            <svg viewBox="0 0 24 24"><path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>
-          </button>
           <button type="button" class="p4u-circle-btn" id="pcLaptopBtn" title="External Player" aria-label="External Player">
             <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>
           </button>
@@ -802,9 +848,6 @@
           </button>
           <button type="button" class="p4u-circle-btn" id="pcShareBtn" title="Share" aria-label="Share">
             <svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
-          </button>
-          <button type="button" class="p4u-circle-btn" id="pcTopHideBtn" title="Hide Controls" aria-label="Hide Controls">
-            <svg viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
           </button>
           <button type="button" class="p4u-circle-btn" id="pcTopFsBtn" title="Fullscreen" aria-label="Fullscreen">
             <svg id="topFsIcon" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
@@ -837,8 +880,8 @@
             <button type="button" class="p4u-fs-btn" id="fsAudioBtn" title="Audio Tracks" aria-label="Audio Tracks">🔊 Audio</button>
             <button type="button" class="p4u-fs-btn" id="fsSwitchBtn" title="Switch Quality / Stream" aria-label="Switch Quality">Switch</button>
             <button type="button" class="p4u-fs-btn" id="fsHideBtn" title="Hide Controls" aria-label="Hide Controls">👁</button>
-            <button type="button" class="p4u-fs-btn" id="fsExitBtn" title="Fullscreen" aria-label="Toggle Fullscreen">
-              <svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+            <button type="button" class="p4u-fs-btn" id="fsExitBtn" title="Exit Fullscreen" aria-label="Toggle Fullscreen">
+              <svg id="fsExitIcon" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M20 15h-5v5M4 15h5v5"/></svg>
             </button>
           </div>
         </div>
@@ -853,6 +896,7 @@
         </div>
       </div>
       <button type="button" class="p4u-unmute-pill" id="p4uUnmutePill">🔊 Tap for 100% Sound</button>
+      <button type="button" class="p4u-show-ctrl-pill" id="p4uShowCtrlPill" aria-label="Show Controls">👁 Show Controls</button>
       <div id="toast" class="p4u-toast" role="status" aria-live="polite"><span id="toast-message"></span></div>
 
       <div class="p4u-pop quality-pop" id="switchPop" role="menu">
@@ -883,11 +927,11 @@
 
     <div class="p4u-seek-row" id="p4uSeekRow">
       <div class="p4u-seek-tip" id="p4uSeekTip">0:00</div>
-      <button type="button" class="p4u-seek-play" id="pcPlayPauseBtn" aria-label="Play or Pause">▶ Play</button>
+      <button type="button" class="p4u-seek-play" id="pcPlayPauseBtn" aria-label="Play or Pause">▶ <span class="lbl-txt">Play</span></button>
       <span class="p4u-seek-time" id="p4uCurTime">0:00</span>
       <input type="range" class="p4u-seek-range" id="p4uSeekRange" min="0" max="1000" value="0" step="1" aria-label="Seek video">
       <span class="p4u-seek-time" id="p4uDurTime">0:00</span>
-      <button type="button" class="p4u-seek-play" id="pcLandscapeBtn" aria-label="Landscape Fullscreen">⛶ Landscape</button>
+      <button type="button" class="p4u-seek-play" id="pcLandscapeBtn" aria-label="Landscape Fullscreen">⛶ <span class="lbl-txt">Landscape</span></button>
     </div>
 
     <div class="p4u-below-bar">
@@ -905,7 +949,7 @@
         <button type="button" class="p4u-up-btn" id="pcAudioBtn" title="Select Audio Track">🔊 Audio</button>
         <button type="button" class="p4u-up-btn" id="pcSubBtn" title="Select Subtitles">💬 Subtitles</button>
         <button type="button" class="p4u-up-btn" id="pcSwitchBtn">Switch</button>
-        <button type="button" class="p4u-up-btn" id="pcHideCtrlBtn" aria-pressed="false" title="Hide or show player overlay controls">👁 Hide Controls</button>
+        <button type="button" class="p4u-up-btn p4u-hide-btn" id="pcHideCtrlBtn" aria-pressed="false" title="Hide or show player overlay controls">👁 Hide</button>
       </div>
       <div class="p4u-ep-nav-row">
         <button type="button" class="p4u-ep-pill" id="prevGroupBtn" disabled>← Previous</button>
@@ -1291,6 +1335,7 @@ function bindPlayerEvents(el) {
   let visible = true;
   const belowHideBtn = document.getElementById('pcHideCtrlBtn');
   const topHideBtn = document.getElementById('pcTopHideBtn');
+  const showPill = document.getElementById('p4uShowCtrlPill');
 
   function syncMoviShadow(show) {
     try {
@@ -1315,7 +1360,7 @@ function bindPlayerEvents(el) {
     wrapper.classList.toggle('controls-hidden', !visible);
     syncMoviShadow(visible);
     if (belowHideBtn) {
-      belowHideBtn.textContent = visible ? '👁 Hide Controls' : '👁 Show Controls';
+      belowHideBtn.textContent = visible ? '👁 Hide' : '👁 Show';
       belowHideBtn.setAttribute('aria-pressed', String(!visible));
       belowHideBtn.classList.toggle('is-active', !visible);
     }
@@ -1340,6 +1385,7 @@ function bindPlayerEvents(el) {
 
   belowHideBtn?.addEventListener('click', (e) => { e.stopPropagation(); setVisible(!visible); });
   topHideBtn?.addEventListener('click', (e) => { e.stopPropagation(); setVisible(!visible); });
+  showPill?.addEventListener('click', (e) => { e.stopPropagation(); setVisible(true); });
 
   wrapper.addEventListener('pointerdown', () => { forceUnmuteActive(); }, { once: true, capture: true });
   wrapper.addEventListener('click', (e) => {
@@ -1396,7 +1442,7 @@ function syncPlayUI() {
   const playing = !!((m && !m.paused && !m.ended) || (mp && mp.paused === false && !mp.ended));
   wrapper.classList.toggle('is-playing', playing);
   const ppBtn = document.getElementById('pcPlayPauseBtn');
-  if (ppBtn) ppBtn.textContent = playing ? '⏸ Pause' : '▶ Play';
+  if (ppBtn) ppBtn.innerHTML = playing ? '⏸ <span class="lbl-txt">Pause</span>' : '▶ <span class="lbl-txt">Play</span>';
   const fsPpBtn = document.getElementById('fsPlayBtn');
   if (fsPpBtn) fsPpBtn.textContent = playing ? '⏸ Pause' : '▶ Play';
 }
@@ -1469,7 +1515,6 @@ document.getElementById('pcSeekFwdBtn')?.addEventListener('click', (e) => {
     updateSpeedUI(curSpeed);
     speedPop?.classList.toggle('open');
     if (speedPop?.classList.contains('open')) {
-      try { const r = wrapper.getBoundingClientRect(); if (r.bottom < 160 || r.top < -80) wrapper.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {}
     }
   });
 
@@ -1516,8 +1561,21 @@ function seekPlayerBy(deltaSec) {
   showToast((deltaSec > 0 ? '+' : '') + deltaSec + 's');
 }
 
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && isFullscreenActive()) {
+    e.preventDefault();
+    e.stopPropagation();
+    wrapper.classList.remove('is-landscape-rot');
+    try { if (screen.orientation && typeof screen.orientation.unlock === 'function') screen.orientation.unlock(); } catch (_) {}
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
+      try { Promise.resolve(exitFn && exitFn.call(document)).catch(() => {}); } catch (_) {}
+    }
+    exitPseudoFullscreen();
+  }
+}, true);
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && (wrapper.classList.contains('is-pseudo-fs') || wrapper.classList.contains('is-landscape-rot'))) {
+  if (e.key === 'Escape' && isFullscreenActive()) {
     e.preventDefault(); wrapper.classList.remove('is-landscape-rot'); exitPseudoFullscreen(); return;
   }
   if (e.target && /^(INPUT|TEXTAREA|SELECT)$/i.test(e.target.tagName)) return;
@@ -1715,10 +1773,17 @@ function initExternalPlayers(){
     setTimeout(() => URL.revokeObjectURL(url), 4000);
     showToast('M3U playlist downloaded — open with VLC/MPV');
   });
-  addExtItem('Copy Stream URL', '#copy', () => {
-    lpPop?.classList.remove('open');
-    copyTextSafe(EXTERNAL_STREAM_URL, 'External Stream URL copied!');
-  });
+  {
+    const a = document.createElement('a');
+    a.href = '#copy';
+    a.textContent = 'Copy Stream URL';
+    a.onclick = (e) => {
+      e.preventDefault();
+      lpPop?.classList.remove('open');
+      copyTextSafe(EXTERNAL_STREAM_URL, 'External Stream URL copied!');
+    };
+    lpList?.appendChild(a);
+  }
 
   // If opened in system browser via ?ext=<playerId>, auto-launch & show direct tap button
   try {
@@ -1831,9 +1896,11 @@ function syncFullscreenUI() {
     ? '<path d="M9 4v5H4M15 4v5h5M20 15h-5v5M4 15h5v5"/>'
     : '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>';
   if (topFsIcon) topFsIcon.innerHTML = path;
+  const fsExitIcon = document.getElementById('fsExitIcon');
+  if (fsExitIcon) fsExitIcon.innerHTML = path;
   if (topFsBtn) topFsBtn.title = isFull ? 'Exit Fullscreen' : 'Fullscreen';
   const lsBtn = document.getElementById('pcLandscapeBtn');
-  if (lsBtn) lsBtn.textContent = isFull ? '✕ Exit' : '⛶ Landscape';
+  if (lsBtn) lsBtn.innerHTML = isFull ? '✕ <span class="lbl-txt">Exit</span>' : '⛶ <span class="lbl-txt">Landscape</span>';
 }
 
 function closeAllPlayerPops() {
@@ -1858,10 +1925,9 @@ function toggleLandscapeFullscreen() {
   const isPortrait = window.innerHeight > window.innerWidth;
   toggleFullscreen();
   if (!isPortrait) {
-    // Desktop / already landscape: guarantee fullscreen engages (native or pseudo-fs) without touching playback time
     setTimeout(() => {
       if (!isFullscreenActive()) enterPseudoFullscreen();
-    }, 120);
+    }, 80);
     return;
   }
   try {
@@ -1939,8 +2005,9 @@ function toggleFullscreen() {
   } else enterPseudoFullscreen();
 }
 topFsBtn?.addEventListener('click', (e) => { e.stopPropagation(); toggleFullscreen(); });
-document.addEventListener('fullscreenchange', syncFullscreenUI);
-document.addEventListener('webkitfullscreenchange', syncFullscreenUI);
+function onNativeFsChange(){ if (!document.fullscreenElement && !document.webkitFullscreenElement) { wrapper.classList.remove('is-landscape-rot','is-pseudo-fs'); document.body.classList.remove('p4u-fs-lock'); try { if (screen.orientation && typeof screen.orientation.unlock === 'function') screen.orientation.unlock(); } catch (_) {} } syncFullscreenUI(); }
+document.addEventListener('fullscreenchange', onNativeFsChange);
+document.addEventListener('webkitfullscreenchange', onNativeFsChange);
 
 // Prev / Next Episode
 const prevBtn = document.getElementById('prevGroupBtn');
@@ -2204,7 +2271,9 @@ document.addEventListener('click', (e) => {
   const brand = 'HITLER YT';
   const SCROLL_STYLE_ID = 'amz-track-scroll-style';
   const SCROLL_CSS = `
-    video,canvas,[part="video"],
+    video,canvas,[part="video"]{
+      max-width:100%;max-height:100%;
+    }
     [part*="subtitle"],[part*="caption"],[class*="subtitle"],[class*="caption"],[class*="cue"]{
       opacity:1 !important;visibility:visible !important;
       color:#ffffff !important;text-shadow:0 2px 6px rgba(0,0,0,.95),0 0 2px #000 !important;
@@ -2638,7 +2707,6 @@ document.addEventListener('click', (e) => {
     renderAudioMenu();
     audioPop?.classList.toggle('open');
     if (audioPop?.classList.contains('open')) {
-      try { const r = wrapper.getBoundingClientRect(); if (r.bottom < 160 || r.top < -80) wrapper.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {}
     }
   }
   function toggleSubPop(e) {
@@ -2650,7 +2718,6 @@ document.addEventListener('click', (e) => {
     renderSubMenu();
     subPop?.classList.toggle('open');
     if (subPop?.classList.contains('open')) {
-      try { const r = wrapper.getBoundingClientRect(); if (r.bottom < 160 || r.top < -80) wrapper.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {}
     }
   }
 
@@ -2955,9 +3022,9 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
   fsPlay?.addEventListener('click', (e) => { e.stopPropagation(); togglePlay(); });
   fsBack?.addEventListener('click', (e) => { e.stopPropagation(); document.getElementById('pcSeekBackBtn')?.click(); });
   fsFwd?.addEventListener('click', (e) => { e.stopPropagation(); document.getElementById('pcSeekFwdBtn')?.click(); });
-  fsAudio?.addEventListener('click', (e) => { e.stopPropagation(); document.getElementById('pcTopAudioBtn')?.click(); });
-  fsSub?.addEventListener('click', (e) => { e.stopPropagation(); document.getElementById('pcTopSubBtn')?.click(); });
-  fsSw?.addEventListener('click', (e) => { e.stopPropagation(); document.getElementById('pcTopSwitchBtn')?.click(); });
+  fsAudio?.addEventListener('click', (e) => { e.stopPropagation(); document.getElementById('pcAudioBtn')?.click(); });
+  fsSub?.addEventListener('click', (e) => { e.stopPropagation(); document.getElementById('pcSubBtn')?.click(); });
+  fsSw?.addEventListener('click', (e) => { e.stopPropagation(); document.getElementById('pcSwitchBtn')?.click(); });
   fsHide?.addEventListener('click', (e) => { e.stopPropagation(); if (typeof window.togglePlayerControls === 'function') window.togglePlayerControls(); });
   fsExit?.addEventListener('click', (e) => { e.stopPropagation(); toggleLandscapeFullscreen(); });
   document.getElementById('fsPipBtn')?.addEventListener('click', async (e) => {
@@ -3057,7 +3124,7 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
     const clamped = Math.max(0, Math.min(1, Number(v)));
     const pct = Math.round(clamped * 100);
     const isMuted = !!muted || pct === 0;
-    const icon = isMuted ? '🔇' : (pct < 45 ? '🔉' : '🔊');
+    const icon = isMuted ? '<svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>' : (pct < 45 ? '<svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>' : '<svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>');
     [mp, getMediaEl()].forEach((t) => {
       if (!t) return;
       try { t.volume = clamped; } catch (_) {}
@@ -3068,7 +3135,7 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
         try { av.volume = clamped; av.muted = isMuted; } catch (_) {}
       });
     }
-    [muteBtn, fsMute].forEach((b) => { if (b) b.textContent = icon; });
+    [muteBtn, fsMute].forEach((b) => { if (b) b.innerHTML = icon; });
     [volRange, fsVol].forEach((r) => {
       if (!r) return;
       r.value = String(isMuted ? 0 : pct);
@@ -3124,8 +3191,8 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
       const mu = !!((mp && mp.muted) || (m && m.muted));
       if (!isNaN(v)) {
         const pct = mu ? 0 : Math.round(v * 100);
-        const icon = mu || pct === 0 ? '🔇' : (pct < 45 ? '🔉' : '🔊');
-        [muteBtn, fsMute].forEach((b) => { if (b) b.textContent = icon; });
+        const icon = (mu || pct === 0) ? '<svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>' : (pct < 45 ? '<svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>' : '<svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>');
+        [muteBtn, fsMute].forEach((b) => { if (b) b.innerHTML = icon; });
         [volRange, fsVol].forEach((r) => {
           if (!r) return;
           r.value = String(pct);
