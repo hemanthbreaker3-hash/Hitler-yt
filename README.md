@@ -1,74 +1,155 @@
-# HITLER YT
+# HITLER YT — Anime, Movies & Streaming Platform + Telegram Bot
 
-High-speed Telegram media streaming, FileStore delivery, Mini App integration, and Play4u-inspired dark/amber OTT catalog website powered by **FastAPI**, **cbgram**, **MongoDB**, **Redis**, **movi-player@0.4.1**, and **Caddy / Vercel / Cloudflare Pages**.
-
-- **Updates Channel:** https://t.me/HiTLERYT
+A full-stack **Anime, Movies & Web Series** streaming platform and **Telegram Bot** powered by **FastAPI**, **MongoDB**, **cbgram (Pyrogram)**, and **Movi Player** (WASM + WebCodecs). Designed for high-speed parallel Telegram streaming, universal download-to-watch compatibility, and serverless frontend hosting on **Vercel** or **Cloudflare Pages**.
 
 ---
 
-## Key Features
+## Features
 
-### 1. 100% Custom Built-In Player (`app/templates/watch.html`)
-- **`movi-player@0.4.1` WASM Engine with Custom UI**: Powered by WebCodecs + FFmpeg WASM (`engine="wasm"`) with all native/shadow-DOM control chrome hidden and replaced by unified custom controls across mobile, tablet, and desktop.
-- **Auto-Play & 100% Default Volume**: Automatically starts playback at 100% volume (`localStorage` persisted), with a one-tap unmute pill if browser autoplay policy initially mutes audio.
-- **User Preferred Quality & Auto-Next Episode**: Remembers the user's selected quality (e.g. `720P`, `1080P`, `480P`) for subsequent episodes and includes a 5-second **Up Next** auto-play countdown (toggleable via `Auto-Next: ON/OFF`).
-- **Custom Controls & Gestures**: Top action bar, center `-10s` / Play-Pause / `+10s` cluster, double-tap left/right seek ripples, hover/touch timestamp preview tooltip, custom volume slider (`ArrowUp`/`ArrowDown` shortcuts), custom speed popup (`0.5x`–`2.0x`), clean Audio & Subtitle track menus (stripping channel URLs from MKV metadata), Switch quality/software-decode menu, External Players (VLC, MX Player, MPV, PotPlayer, IINA, `.M3U`), and Fullscreen/Landscape bottom dock.
-
-### 2. Catalog UI & Multi-Device Experience (`base.html`, `index.html`, `title.html`, `search.html`)
-- **Play4u Dark + Amber OTT Theme**: Deep obsidian (`#0b0e14`) surfaces, `#f59e0b` amber active/season/pagination pills, `Unbounded` + `Plus Jakarta Sans` typography, collapsible left navigation rail, **Hero Spotlight**, **Top Trending**, and **Continue Watching**.
-- **Responsive Zero-Cutoff Layout**: Optimized grid columns across mobile portrait, landscape, tablet, laptop, and desktop with smooth vertical scrolling and persistent `/baseurl` routing.
-
-### 3. Multi-Bot System (`app/bot/main.py`, `app/bot/autoupdate.py`, `app/utils/button_build.py`)
-- **Main Bot & Search-Enabled Admin Commands**: Supports search & paginated pickers across `/ubdate`, `/addgroups`, `/languages`, `/categories`, `/edit`, `/manage`, and `/changeposter`, plus `/help` and `/ping`.
-- **Dedicated FileStore Bot (`/filestore`)**: Interactive Season → Episode → Quality navigator, bulk season delivery, colored inline buttons, and MongoDB-backed auto-delete queue (`/fspanel`, `/autodel`).
-- **Dedicated Mini App Bot (`/miniapp`)**: Deep-link handoff (`p_<b64>` / `h_<code>` shortener) and Force Subscribe verification.
-- **Auto-Update Broadcaster (`/autoubdate`)**: Deduplicated channel posting, Portrait/Landscape poster toggles, automatic first/majority-group audio language detection, and colored **GET FILES** + **STREAM & DOWNLOAD** buttons.
+- **Modern Responsive OTT UI**: Clean dark-mode interface built with an **Orange, Green, Red, Blue, White, and Black** palette, fully responsive across mobile (`2–3` columns), tablet (`4` columns), laptop (`5` columns), desktop (`6` columns), and ultra-wide (`7` columns) screens.
+- **Strict Movi Player Integration**: Hardware/WASM playback via `<movi-player>` with custom Shadow-DOM-safe controls (`-10s`/`+10s`, `0.5x–2.0x` speed, audio track switching, subtitle selection, aspect-ratio fit, Picture-in-Picture, landscape fullscreen lock, and automatic stall/buffering recovery).
+- **Universal Download-to-Watch Compatibility**: Every `/dl/<code>`, `/stream/<code>`, `/remux/<code>`, `t.me/...?start=file_<code>`, and direct external media URL plays seamlessly through **Watch Now** (`/watch/<code>`, `/watch?path=<code>`, `/watch?url=...`).
+- **Multi-Bot Parallel Streaming Engine**: Pool multiple Telegram bot tokens (`/addbots`) for high-throughput parallel chunk prefetching with RFC 7233 Byte-Range (`206 Partial Content`) support.
+- **Dedicated FileStore & Mini App Bots**: Separate FileStore bot (`/filestore`) for `file_<code>` deep links and Mini App bot (`/miniapp`) with silent background Force-Subscribe verification.
+- **Dynamic DNS & Tunneling**: Built-in support for **Cloudflare Quick Tunnel**, **DuckDNS** (`/duckdns`), **Dynu** (`/dynu*`), and **Dynv6** (`/dynv6`), plus instant `/baseurl` rewriting across all catalog pages.
+- **Serverless Frontend Support**: Deploy the catalog, search, title, and watch frontend to **Vercel** (`api/[...path].js`) or **Cloudflare Pages** (`functions/[[path]].js`) backed directly by MongoDB and TMDB.
 
 ---
 
-## Bot Admin Commands
+## Project Structure
 
-| Command | Description |
-| --- | --- |
-| `/start` | Start bot or open `file_` / `grp_` FileStore deep links |
-| `/help` / `/ping` | Show command reference or check bot latency |
-| `/search <query>` | Search TMDB and publish catalog pages (`movie:` / `tv:`) |
-| `/batch <range> [filter] [-new]` | Cached batch link generator (`.txt` export if >3 messages) |
-| `/link` / `/genlink` | Generate watch, download, or FileStore deep links |
-| `/addgroups <name/slug/url>` + `/done` | Search catalog pages and publish Watch/Download groups |
-| `/ubdate <query>` | Search/list catalog pages alphabetically with pagination |
-| `/autoubdate` | Manage auto-update channels & Portrait/Landscape posters |
-| `/button` | Build and preview channel posts with colored URL buttons |
-| `/miniapp` | Configure dedicated Website Mini App bot & Force Subscribe |
-| `/filestore <token>` | Configure dedicated FileStore bot |
-| `/fspanel` / `/autodel` | Manage FileStore admins, FSub channels, and auto-delete timer |
-| `/languages` / `/categories` | Search pages and update audio languages or categories |
-| `/changeposter` | Search pages and replace Home Grid or Page poster image |
-| `/addbots` | Pool helper bot tokens for parallel streaming & downloads |
-| `/shorteners` | Configure link shorteners & verification expiry |
-| `/baseurl <url\|off>` | Set permanent public Base URL for all bots & Watch/Download links |
-| `/backendurl <url>` | Set backend tunnel/server URL |
-| `/duckdns` / `/dynu` / `/dynv6` | Configure Dynamic DNS & HTTPS |
-| `/panel` / `/manage` / `/edit` | Open web admin panel or search & edit pages |
-| `/save` | Export/restore full MongoDB backup ZIP |
-| `/ss` / `/sv` / `/mi` | Generate screenshots, sample video, or MediaInfo |
+```text
+├── api/                  # Vercel serverless API & SSR frontend (index.js, [...path].js)
+├── app/
+│   ├── admin/            # Admin authentication & dashboard routes
+│   ├── bot/              # Telegram bot commands, callbacks, FSub, batch, autoupdate
+│   ├── cache/            # Redis / memory caching helpers
+│   ├── database/         # MongoDB Motor connection, settings & indexes
+│   ├── models/           # Pydantic schemas
+│   ├── static/           # Static assets & fallback poster images
+│   ├── streamer/         # Parallel Telegram chunk streamer, ffmpeg remux & ffprobe
+│   ├── templates/        # Jinja2 HTML templates (base, index, search, title, watch, admin)
+│   ├── utils/            # Helpers, FSub, DDNS (DuckDNS/Dynu/Dynv6), autoupdate, rate limiter
+│   ├── cms.py            # Catalog API, TMDB backdrop sync, Mini App & M3U endpoints
+│   ├── main.py           # FastAPI application entrypoint
+│   └── shorteners.py     # Optional URL shortener gate
+├── functions/            # Cloudflare Pages Edge handler
+├── tests/                # Automated unit & integration tests
+├── config.py             # Environment configuration loader
+├── deploy.vps            # Automated VPS deployment script with Caddy HTTPS
+├── Dockerfile            # Container build with Python + FFmpeg
+├── docker-compose.yml    # Docker Compose stack
+├── requirements.txt      # Python dependencies
+└── vercel.json           # Vercel routing configuration
+```
+
+---
+
+## Environment Configuration
+
+Copy `.env.example` to `.env` and configure the required variables:
+
+| Variable | Required | Description |
+| :--- | :---: | :--- |
+| `API_ID` | Yes | Telegram API ID from [my.telegram.org](https://my.telegram.org) |
+| `API_HASH` | Yes | Telegram API Hash from [my.telegram.org](https://my.telegram.org) |
+| `BOT_TOKEN` | Yes | Main Telegram Bot token from [@BotFather](https://t.me/BotFather) |
+| `OWNER_ID` | Yes | Numeric Telegram user ID of the bot owner |
+| `MONGODB_URI` | Yes | MongoDB connection string |
+| `DATABASE_NAME` | Yes | MongoDB database name (e.g. `hitler_yt_db`) |
+| `TMDB_API_KEY` | Yes | TMDB API v3 key for posters, backdrops & metadata |
+| `BASE_URL` | No | Public HTTPS URL of your VPS/tunnel (can be set via `/baseurl`) |
+| `PORT` | No | Web server port (default: `8000`) |
+| `ADMIN_USERNAME` | No | Web admin panel username (can be updated via `/username`) |
+| `ADMIN_PASSWORD` | No | Web admin panel password (can be updated via `/password`) |
+| `UPDATE_CHANNEL_URL` | No | Telegram updates channel URL shown in header/footer/popup |
+
+---
+
+## Installation & Running Locally
+
+### 1. Prerequisites
+- Python **3.11+**
+- **FFmpeg** & **FFprobe** installed in system `PATH`
+- **MongoDB** (Atlas or local)
+
+### 2. Setup
+```bash
+git clone <your-repo-url>
+cd Hitler-yt-main
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+# Edit .env with your credentials
+```
+
+### 3. Run the Server & Bot
+```bash
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+Visit `http://localhost:8000` for the web catalog and `http://localhost:8000/panel` for the admin panel.
 
 ---
 
 ## Deployment
 
-### 1. VPS One-Click Deploy (`deploy.vps` & `deploy-user.vps`)
+### Option A: Automated VPS Deployment (`deploy.vps`)
+Supports Ubuntu/Debian VPS with automatic **Caddy** HTTPS reverse proxy and optional DDNS (`duckdns`, `dyno`, or `dyn6`):
 ```bash
-bash deploy.vps
+chmod +x deploy.vps
+export dns=duckdns   # or dyno / dyn6
+./deploy.vps
 ```
-- Supports `ACCESS=auto` (default), `ACCESS=sudo`, or `ACCESS=nonroot` (`deploy-user.vps` without `sudo`).
-- Supports `export dns=duckdns`, `export dns=dynu`, `export dns=dynv6`, or Cloudflare Quick Tunnel.
-- Automatically restarts the main bot, FileStore bot, Mini App bot, and helper bot pool from MongoDB on boot.
 
-### 2. Docker Compose
+### Option B: Docker / Docker Compose
 ```bash
 docker compose up -d --build
 ```
 
-### 3. Vercel / Cloudflare Pages Gateway
-Deploy `api/[...path].js` (Vercel) or `functions/[[path]].js` (Cloudflare Pages) with `MONGODB_URI` and `DB_NAME` configured to share the catalog and stream via your VPS backend URL.
+### Option C: Vercel (Frontend + Catalog SSR)
+1. Import the repository into Vercel.
+2. Set `MONGODB_URI`, `DATABASE_NAME`, and `TMDB_API_KEY` in Vercel Environment Variables.
+3. Deploy — `api/[...path].js` serves the catalog, search, title, and watch pages directly from MongoDB while streaming media from your VPS/tunnel.
+
+### Option D: Cloudflare Pages
+1. Connect the repository to Cloudflare Pages (build output: `public`, functions: `functions/[[path]].js`).
+2. Add `MONGODB_URI`, `DATABASE_NAME`, and `TMDB_API_KEY` in Pages Environment Variables.
+
+---
+
+## Telegram Bot Commands
+
+### User Commands
+- `/start` — Start the bot or open a deep-linked file / Mini App
+- `/help` — Show available commands and usage
+- `/search <query>` — Search the media catalog
+- `/ping` — Check bot & database latency
+- `/about` — Service information
+
+### Admin & Catalog Commands
+- `/panel` — Open web admin panel credentials & link
+- `/stats` — View users, files, and system stats
+- `/link` / `/genlink` — Generate Watch & Download links for a forwarded/replied file
+- `/batch` — Batch-process multiple channel/group messages into Watch & Download links (supports `-new` and `.txt` export)
+- `/addgroups <title>` & `/done` — Attach Watch/Download groups to an existing catalog page
+- `/autoubdate` — Format and post movie/series update cards with TMDB info
+- `/languages <page_link>` — Set comma-separated languages for a catalog page
+- `/changeposter <query>` — Update custom poster/thumbnail for a catalog page
+- `/categories`, `/edit`, `/manage` — Manage catalog categories and pages
+- `/addbots` — Add helper bot tokens to boost parallel streaming/download speed
+- `/filestore <token>` & `/fspanel` — Configure dedicated FileStore bot & Force-Sub
+- `/miniapp` — Configure Telegram Mini App bot & Force-Sub
+- `/baseurl <url|off>` — Set or clear the active public base URL across all links
+- `/duckdns`, `/dynu`, `/dynv6` — Configure dynamic DNS providers
+- `/shorteners` — Manage URL shortener gates
+- `/broadcast`, `/ban`, `/unban`, `/autodel`, `/del`, `/save` — User management & database backup/restore
+
+---
+
+## Testing
+
+Run the test suite:
+```bash
+python3 -m unittest discover -s tests -v
+```

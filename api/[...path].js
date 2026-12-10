@@ -230,6 +230,9 @@ function rewriteMediaOrButtonUrl(targetUrl, cloudflareBase, forceReplaceDomain =
     if (!['http:', 'https:'].includes(parsed.protocol)) return target;
     const cf = new URL(cfValid);
     const host = parsed.hostname.toLowerCase();
+    if (host === 't.me' || host === 'telegram.me' || host === 'telegram.dog' || host.endsWith('.t.me')) {
+      return target;
+    }
     const isMediaPath = /^\/(dl|stream|watch|remux)\//.test(parsed.pathname);
     if (forceReplaceDomain || isMediaPath || host.endsWith('.trycloudflare.com') || host.endsWith('.ngrok-free.app') || host.endsWith('.ngrok-free.dev') || host.endsWith('.ngrok.io') || host.endsWith('.vercel.app')) {
       parsed.protocol = cf.protocol;
@@ -3384,7 +3387,7 @@ function renderWatchHtml(file, settings, streamBaseUrl, extra = {}) {
   <div>
     <div class="p4u-stage" id="playerWrapper">
   ${posterUrl ? `<div class="p4u-backdrop" style="background-image:url('${escapeHtml(posterUrl)}')"></div>` : ''}
-  <movi-player id="moviPlayer" engine="wasm" playsinline controls preload="auto" spinnerdelay="400" subtitlepicker fastseek resume persist theme="dark" themecolor="#dc2626" tabindex="0"></movi-player>
+  <movi-player id="moviPlayer" engine="wasm" playsinline controls preload="auto" spinnerdelay="400" subtitlepicker fastseek resume persist theme="dark" themecolor="#ff7a00" tabindex="0"></movi-player>
   <button type="button" class="p4u-center-play" id="centerPlayBtn" aria-label="Play or Pause">
     <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
   </button>
@@ -3492,7 +3495,7 @@ function showToast(msg) {
   clearTimeout(showToast._timer);
   showToast._timer = setTimeout(() => t?.classList.remove('active'), 2400);
 }
-function showLoading() { loadingEl?.classList.add('active'); clearTimeout(showLoading._t); showLoading._t = setTimeout(hideLoading, 3500); }
+function showLoading() { loadingEl?.classList.add('active'); clearTimeout(showLoading._t); showLoading._t = setTimeout(hideLoading, 25000); }
 function hideLoading() { clearTimeout(showLoading._t); loadingEl?.classList.remove('active'); }
 function fmtTime(sec) {
   sec = Math.max(0, Math.floor(Number(sec) || 0));
@@ -5786,7 +5789,18 @@ export default async function handler(req, res) {
       return;
     }
 
-    if ((req.method === 'GET' || req.method === 'HEAD') && pathname.startsWith('/watch/')) {
+    if ((req.method === 'GET' || req.method === 'HEAD') && (pathname === '/watch' || pathname.startsWith('/watch/'))) {
+      if (pathname === '/watch') {
+        const qp = String(searchParams.get('path') || searchParams.get('code') || '').trim();
+        const qu = String(searchParams.get('url') || '').trim();
+        if (qp) {
+          const m = qp.match(/(?:^|\/)?(?:watch|dl|stream|remux)\/([A-Za-z0-9_-]{3,64})(?:\/|$|\?|#)/i);
+          pathname = '/watch/' + (m ? m[1] : qp.replace(/^\/+/, '').split('/')[0]);
+        } else if (qu) {
+          const m = qu.match(/(?:^|\/)?(?:watch|dl|stream|remux)\/([A-Za-z0-9_-]{3,64})(?:\/|$|\?|#)/i) || qu.match(/[?&]start=file_([A-Za-z0-9_-]{3,64})(?:&|$|#)/i);
+          pathname = '/watch/' + (m ? m[1] : 'ext');
+        }
+      }
       // Pathname from getRequestPath has no query; short code only.
       // Button URLs from the bot are already full /watch/<code> links — we only need the code.
       let shortCodeRaw = pathname.slice('/watch/'.length);

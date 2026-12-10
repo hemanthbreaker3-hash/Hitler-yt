@@ -1,51 +1,52 @@
 {% extends "base.html" %}
-{% block title %}{% if query %}Search: {{ query }}{% else %}Search{% endif %} · HITLER YT{% endblock %}
+{% block title %}{% if query %}Search: {{ query }}{% else %}Search{% endif %} · {{ BRANDING or 'HITLER YT' }}{% endblock %}
 {% block head %}
 <style>
   .search-hero{margin:4px 0 14px}
-  .search-hero h1{margin:0 0 4px;font-size:clamp(1.25rem,3vw,1.7rem);font-weight:800;letter-spacing:-.02em}
-  .search-hero p{margin:0;font-size:13px;color:var(--muted)}
+  .search-hero h1{margin:0 0 4px;font-family:var(--font-display);font-size:clamp(1.25rem,3vw,1.75rem);font-weight:800;letter-spacing:-.02em;color:#fff}
+  .search-hero p{margin:0;font-size:13.5px;color:var(--muted)}
   .search-page-bar{
-    display:flex;align-items:center;gap:10px;padding:6px 6px 6px 14px;
-    border-radius:14px;background:rgba(16,20,30,.85);border:1px solid var(--line-strong);
-    margin:12px 0 10px;max-width:640px;
+    display:flex;align-items:center;gap:10px;padding:6px 6px 6px 15px;
+    border-radius:999px;background:var(--bg-card-solid);border:1px solid var(--line-strong);
+    margin:14px 0 12px;max-width:660px;transition:border-color .16s,box-shadow .16s;
   }
-  .search-page-bar:focus-within{border-color:var(--accent)}
+  .search-page-bar:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px rgba(255,122,0,.16)}
   .search-page-bar input{
-    flex:1;min-width:0;background:transparent;border:0;outline:0;color:var(--text);
+    flex:1;min-width:0;background:transparent;border:0;outline:0;color:var(--ink);
     font:500 14px var(--font);padding:6px 0;
   }
   .search-page-bar button{
-    border:0;border-radius:10px;background:var(--accent);color:#111;font:800 13px var(--font);
-    padding:9px 16px;cursor:pointer;flex:0 0 auto;
+    border:0;border-radius:999px;background:linear-gradient(135deg,var(--accent),#ff5500);color:#050609;
+    font:800 13px var(--font);padding:9px 20px;cursor:pointer;flex:0 0 auto;transition:filter .15s;
   }
+  .search-page-bar button:hover{filter:brightness(1.08)}
   .search-filters{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 18px}
   .search-filters select{
-    appearance:none;-webkit-appearance:none;background:rgba(16,20,30,.85);
-    border:1px solid var(--line-strong);color:var(--text);border-radius:10px;
-    padding:8px 30px 8px 12px;font:600 12.5px var(--font);cursor:pointer;outline:0;
-    background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
+    appearance:none;-webkit-appearance:none;background:var(--bg-card-solid);
+    border:1px solid var(--line-strong);color:var(--ink);border-radius:10px;
+    padding:9px 32px 9px 13px;font:600 12.5px var(--font);cursor:pointer;outline:0;
+    background-image:linear-gradient(45deg,transparent 50%,var(--accent-hi) 50%),linear-gradient(135deg,var(--accent-hi) 50%,transparent 50%);
     background-position:calc(100% - 14px) calc(50% - 2px),calc(100% - 9px) calc(50% - 2px);
-    background-size:5px 5px,5px 5px;background-repeat:no-repeat;
+    background-size:5px 5px,5px 5px;background-repeat:no-repeat;transition:border-color .15s;
   }
-  .search-filters select:hover{border-color:var(--accent)}
+  .search-filters select:hover,.search-filters select:focus{border-color:var(--accent)}
   .search-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:6px 0 14px}
-  .search-head h2{margin:0;font-size:17px;font-weight:800}
+  .search-head h2{margin:0;font-family:var(--font-display);font-size:clamp(1.05rem,2vw,1.3rem);font-weight:800;color:#fff}
   @media(max-width:640px){
     .search-page-bar{max-width:none}
     .search-filters select{flex:1 1 calc(50% - 4px);min-width:130px}
   }
-  .search-count{font-size:12px;font-weight:700;color:var(--muted);padding:4px 10px;border-radius:999px;background:rgba(255,255,255,.06);border:1px solid var(--line)}
+  .search-count{font-size:12px;font-weight:800;color:#fff;padding:5px 12px;border-radius:999px;background:rgba(37,99,235,.22);border:1px solid rgba(56,189,248,.38)}
 </style>
 {% endblock %}
 {% block content %}
 <div class="search-hero">
   <h1>{% if query %}Results for "{{ query }}"{% else %}Browse the catalog{% endif %}</h1>
-  <p>Find anime, movies and series by title, year, genre or category.</p>
+  <p>Find anime, movies and series by title, year, genre, language or category.</p>
 </div>
 
 <form class="search-page-bar" action="/search" method="get" role="search">
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--muted);flex:0 0 auto"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--accent-hi);flex:0 0 auto"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
   <input name="q" value="{{ query }}" placeholder="Search anime, movies, series…" autocomplete="off" maxlength="100" aria-label="Search">
   <button type="submit">Search</button>
 </form>
@@ -96,32 +97,31 @@
       {% set _img = p.backdrop_path if p.backdrop_path.startswith('http') else 'https://image.tmdb.org/t/p/w780' + p.backdrop_path %}
     {% endif %}
     {% set _is_tv = (p.media_type or '')|lower == 'tv' %}
-    {% set _yr = (p.release_date or '')[:4] %}
+    {% set _yr = (p.release_date or p.first_air_date or '')[:4] %}
     {% set _langs = p.languages or [] %}
-    <a class="card" href="/title/{{ p.slug }}">
+    <a class="card" href="/title/{{ p.slug|urlencode }}">
       <div class="poster">
-        <div class="poster-blur-bg" style="background-image:url('{{ _img }}')"></div>
-        <img src="{{ _img }}" alt="{{ p.title|e }} poster" loading="lazy" decoding="async" onload="window.applyAutoFitPoster&&window.applyAutoFitPoster(this)">
-        <span class="badge-season">{{ 'SERIES' if _is_tv else 'MOVIE' }}</span>
-        {% if p.rating is not none and p.rating > 0 %}
+        <img src="{{ _img }}" alt="{{ p.title|e }} poster" loading="lazy" decoding="async" onload="window.applyAutoFitPoster&&window.applyAutoFitPoster(this)" onerror="this.onerror=null;this.src='/static/images/poster.jpg'">
+        {% if p.rating is not none and (p.rating|float) > 0 %}
         <span class="badge-age">★ {{ '%.1f'|format(p.rating|float) }}</span>
         {% endif %}
-        {% if _langs %}
-        <span class="badge-langs">{{ _langs[:2]|join(' · ')|upper }}</span>
-        {% endif %}
-        <div class="card-play">▶</div>
+        <div class="poster-badges">
+          <span class="badge-season">{{ 'SERIES' if _is_tv else 'MOVIE' }}</span>
+          {% if _langs %}
+          <div class="badge-langs">{% for lg in _langs[:3] %}<span class="badge-lang">{{ lg }}</span>{% endfor %}</div>
+          {% endif %}
+        </div>
       </div>
-      <div class="title">{{ p.title }}</div>
-      <div class="meta">
-        <span>{{ _yr or ('Series' if _is_tv else 'Movie') }}</span>
-        {% if p.genres %}<span>• {{ p.genres[0] }}</span>{% endif %}
+      <div class="poster-meta">
+        <div class="poster-name">{{ p.title }}</div>
+        <div class="poster-sub">{{ _yr ~ ' · ' if _yr else '' }}{{ 'Series' if _is_tv else 'Movie' }}{% if p.genres %} · {{ p.genres[0] }}{% endif %}</div>
       </div>
     </a>
     {% endfor %}
   {% else %}
-    <p class="muted" style="grid-column:1/-1;padding:48px 0;text-align:center">
+    <div class="empty-state">
       No titles match your filters.<br>Try another keyword or clear the filters.
-    </p>
+    </div>
   {% endif %}
 </div>
 {% endblock %}

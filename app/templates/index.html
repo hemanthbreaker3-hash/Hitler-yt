@@ -30,7 +30,7 @@
     {% set _pimg = p.poster_path if (p.poster_path and p.poster_path.startswith('http')) else (('https://image.tmdb.org/t/p/w500' + p.poster_path) if p.poster_path else (p.backdrop_path if (p.backdrop_path and p.backdrop_path.startswith('http')) else (('https://image.tmdb.org/t/p/w780' + p.backdrop_path) if p.backdrop_path else '/static/images/poster.jpg'))) %}
     <a class="card" href="/title/{{ p.slug|urlencode }}">
       <div class="poster">
-        <img src="{{ _pimg }}" alt="{{ p.title or 'Poster' }}" loading="lazy" decoding="async">
+        <img src="{{ _pimg }}" alt="{{ p.title or 'Poster' }}" loading="lazy" decoding="async" onload="window.applyAutoFitPoster&&window.applyAutoFitPoster(this)" onerror="this.onerror=null;this.src='/static/images/poster.jpg'">
         {% if p.rating is not none and (p.rating|float) > 0 %}
         <span class="badge-age badge-age--teen">★ {{ '%.1f'|format(p.rating|float) }}</span>
         {% endif %}

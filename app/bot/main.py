@@ -5989,7 +5989,7 @@ def register_handlers(bot):
 
             await status.edit_text("📤 Uploading backup…")
             await client.send_document(
-                chat_id=message.chat.id if False else callback.message.chat.id,
+                chat_id=callback.message.chat.id,
                 document=zip_path,
                 caption=(
                     "📦 **Project Backup (`data.zip`)**\n\n"

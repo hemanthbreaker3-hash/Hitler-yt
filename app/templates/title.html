@@ -1,72 +1,88 @@
 {% extends "base.html" %}
-{% block title %}{{ page.title }} · HITLER YT{% endblock %}
+{% block title %}{{ page.title }} · {{ BRANDING or 'HITLER YT' }}{% endblock %}
 {% block head %}
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preload" as="script" href="https://cdn.jsdelivr.net/npm/movi-player@0.4.1/dist/element.global.js" crossorigin>
 <style>
   .detail{display:block;margin-top:12px}
   .meta{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
-  .meta span{background:rgba(255,255,255,.07);backdrop-filter:blur(10px);border:1px solid var(--line-strong);padding:6px 13px;border-radius:999px;color:#e2e8f0;font-size:12px;font-weight:700}
-  .tools{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
-  .tools .btn-yellow{font-size:13px;padding:10px 18px;border-radius:12px}
+  .meta span{background:rgba(255,255,255,.08);backdrop-filter:blur(10px);border:1px solid var(--line-strong);padding:6px 13px;border-radius:999px;color:#f3f4f6;font-size:12px;font-weight:700}
+  .meta span.meta-rating{background:rgba(16,185,129,.22);border-color:rgba(16,185,129,.45);color:#6ee7b7}
+  .meta span.meta-views{background:rgba(37,99,235,.22);border-color:rgba(56,189,248,.4);color:#bae6fd}
+  .hero-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+  .hero-cta-watch{background:linear-gradient(135deg,var(--accent),var(--red))!important;color:#fff!important;padding:12px 22px!important;font-size:14px!important;border-radius:12px!important;box-shadow:0 8px 24px rgba(255,122,0,.32)}
+  .hero-cta-dl{background:linear-gradient(135deg,var(--green),#059669)!important;color:#fff!important;padding:12px 20px!important;font-size:14px!important;border-radius:12px!important}
+  .tools{display:flex;flex-wrap:wrap;gap:9px;margin-top:12px}
+  .tools .btn-yellow{font-size:13px;padding:9px 15px;border-radius:11px}
+  .dl-pair{display:inline-flex;align-items:center;gap:5px;background:rgba(255,255,255,.04);border:1px solid var(--line);padding:4px;border-radius:12px}
+  .dl-pair .dl-link-btn{background:linear-gradient(135deg,var(--green),#059669)!important;color:#fff!important;padding:8px 13px!important;border-radius:9px!important;font-size:12.5px!important}
+  .dl-pair .dl-watch-btn{background:linear-gradient(135deg,var(--accent),#ff5500)!important;color:#050609!important;padding:8px 11px!important;border-radius:9px!important;font-size:12px!important;font-weight:800}
   .link-box{
     background:var(--bg-card);backdrop-filter:blur(18px);border:1px solid var(--line-strong);
-    border-radius:20px;padding:20px;margin-top:18px;box-shadow:0 16px 44px rgba(0,0,0,.35);
+    border-radius:20px;padding:20px;margin-top:18px;box-shadow:0 16px 44px rgba(0,0,0,.45);
     transition:border-color .2s,box-shadow .2s;
   }
-  .link-box:hover{border-color:rgba(255,255,255,.22)}
-  .link-box h2{font-size:1.1rem;margin:0 0 14px;display:flex;align-items:center;gap:10px}
-  .link-box.watch h2{color:#fb7185}.link-box.download h2{color:#34d399}.link-box.telegram h2{color:#38bdf8}
-  .link-box.telegram{border-color:rgba(56,189,248,.24);background:linear-gradient(155deg,rgba(12,25,38,.86),rgba(10,16,28,.9))}
+  .link-box:hover{border-color:rgba(255,255,255,.24)}
+  .link-box h2{font-family:var(--font-display);font-size:1.08rem;margin:0 0 14px;display:flex;align-items:center;gap:10px}
+  .link-box.watch{border-color:rgba(239,68,68,.28)}
+  .link-box.watch h2{color:var(--red-hi)}
+  .link-box.download{border-color:rgba(16,185,129,.28)}
+  .link-box.download h2{color:var(--green-hi)}
+  .link-box.telegram{border-color:rgba(56,189,248,.28);background:linear-gradient(155deg,rgba(10,22,40,.88),rgba(7,10,18,.92))}
+  .link-box.telegram h2{color:var(--blue-hi)}
   .link-box .box-hint{color:var(--muted);font-size:12px;margin:-6px 0 12px;line-height:1.4}
-  .groups-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;margin-top:8px}
+  .groups-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;margin-top:8px}
   .groups-empty{grid-column:1/-1}
-  .group-block{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:0;display:flex;flex-direction:column;justify-content:space-between;transition:border-color .18s ease,background .18s ease}
-  .group-block:hover{border-color:rgba(255,255,255,.22);background:rgba(255,255,255,.05)}
-  .group-block h3{font-size:14px;margin:0 0 10px;color:var(--text);font-weight:700}
-  .tools a[href*="t.me/"]{background:linear-gradient(135deg,#0ea5e9,#2563eb)!important;color:#fff;border:0}
+  .group-block{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;justify-content:space-between;transition:border-color .18s ease,background .18s ease}
+  .group-block:hover{border-color:rgba(255,122,0,.35);background:rgba(255,255,255,.05)}
+  .group-block h3{font-size:14px;margin:0 0 8px;color:var(--ink);font-weight:700}
+  .tools a[href*="t.me/"]{background:linear-gradient(135deg,var(--blue),var(--tg))!important;color:#fff!important;border:0}
   .groups-pager{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
-  .groups-pager .pg-btn{background:var(--bg-card-solid);border:1px solid var(--line-strong);color:var(--text);border-radius:10px;padding:8px 12px;font:700 13px var(--font);cursor:pointer}
+  .groups-pager .pg-btn{background:var(--bg-card-solid);border:1px solid var(--line-strong);color:var(--ink);border-radius:10px;padding:8px 12px;font:700 13px var(--font);cursor:pointer}
   .groups-pager .pg-btn:disabled{opacity:.4;cursor:not-allowed}
   .groups-pager .pg-info{color:var(--muted);font-size:13px;min-width:90px;text-align:center}
   .groups-pager .pg-jump{display:flex;align-items:center;gap:6px;margin-left:auto}
   .groups-pager .pg-jump label{color:var(--muted);font-size:12px}
   .groups-pager .pg-jump input{width:64px;background:var(--bg);border:1px solid var(--line-strong);color:#fff;border-radius:10px;padding:8px 10px;font:600 13px var(--font);text-align:center}
-  .groups-pager .pg-jump button{background:var(--accent);border:0;color:#fff;border-radius:10px;padding:8px 14px;font:800 13px var(--font);cursor:pointer}
+  .groups-pager .pg-jump button{background:var(--accent);border:0;color:#050609;border-radius:10px;padding:8px 14px;font:800 13px var(--font);cursor:pointer}
   .auto-open-banner{
     display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:15px 18px;margin:12px 0 0;border-radius:16px;
-    background:linear-gradient(135deg,rgba(255,42,75,.16),rgba(139,92,246,.14));
-    border:1px solid rgba(255,42,75,.34);color:var(--text);backdrop-filter:blur(12px);
+    background:linear-gradient(135deg,rgba(255,122,0,.16),rgba(239,68,68,.16));
+    border:1px solid rgba(255,122,0,.38);color:var(--ink);backdrop-filter:blur(12px);
   }
   .auto-open-banner .spinner{width:22px;height:22px;border-radius:50%;border:2.5px solid rgba(255,255,255,.2);border-top-color:var(--accent);animation:title-spin .7s linear infinite}
   @keyframes title-spin{to{transform:rotate(360deg)}}
-  .auto-open-banner a{color:var(--accent-2);font-weight:800;margin-left:auto}
+  .auto-open-banner a{color:var(--accent-hi);font-weight:800;margin-left:auto}
   .hero-poster{width:100%;border-radius:16px;border:1px solid var(--line-strong);box-shadow:var(--shadow)}
-  .hero-eyebrow{color:var(--accent);font-weight:800;font-size:11px;letter-spacing:.16em;text-transform:uppercase;margin-bottom:8px;font-family:var(--font-display)}
-  .hero-h1{font-size:clamp(1.6rem,4.6vw,2.9rem);line-height:1.08;margin:0 0 12px;color:#fff}
+  .hero-eyebrow{color:var(--accent-hi);font-weight:800;font-size:11px;letter-spacing:.16em;text-transform:uppercase;margin-bottom:8px;font-family:var(--font-display)}
+  .hero-h1{font-family:var(--font-display);font-size:clamp(1.5rem,4.4vw,2.75rem);line-height:1.08;margin:0 0 12px;color:#fff}
   .hero-detail{display:grid;grid-template-columns:minmax(140px,195px) 1fr;gap:26px;align-items:end}
   @media(max-width:650px){
     .groups-pager .pg-jump{margin-left:0;width:100%}
     .hero-detail{grid-template-columns:1fr;text-align:center;justify-items:center;gap:16px}
     .hero-detail .hero-poster{max-width:155px}
-    .meta,.tools{justify-content:center}
+    .meta,.tools,.hero-actions{justify-content:center}
     .groups-list{grid-template-columns:1fr}
+    .link-box{padding:15px}
   }
-
-  .season-selector{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px;padding:10px;border:1px solid var(--line);border-radius:14px;background:rgba(5,6,11,.55)}
+  .season-selector{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px;padding:10px;border:1px solid var(--line);border-radius:14px;background:rgba(5,6,9,.65)}
   .season-selector button{border:1px solid var(--line-strong);background:rgba(255,255,255,.04);color:var(--muted);border-radius:999px;padding:8px 14px;font-weight:700;font-size:12px;cursor:pointer;transition:all .18s ease}
-  .season-selector button:hover{color:var(--text);background:rgba(255,255,255,.08)}
-  .season-selector button.active{background:linear-gradient(135deg,var(--accent),var(--accent-3));color:#fff;border-color:transparent;box-shadow:0 6px 18px rgba(255,42,75,.28)}
+  .season-selector button:hover{color:#fff;background:rgba(255,122,0,.14);border-color:rgba(255,122,0,.45)}
+  .season-selector button.active{background:linear-gradient(135deg,var(--accent),var(--red));color:#fff;border-color:transparent;box-shadow:0 6px 18px rgba(255,122,0,.28)}
 </style>
 {% endblock %}
 {% block content %}
 {% set all_groups = page.groups or [] %}
 {% set watch_box_groups = all_groups|selectattr('box', 'equalto', 'watch')|list %}
 {% set watch_box_groups = watch_box_groups + (all_groups|rejectattr('box', 'defined')|list) %}
+{% set dl_box_groups = all_groups|selectattr('box', 'equalto', 'download')|list %}
 {% set first_watch_url = '' %}
 {% if watch_box_groups and watch_box_groups[0].buttons and watch_box_groups[0].buttons[0].url %}
   {% set first_watch_url = watch_box_groups[0].buttons[0].url %}
+{% elif dl_box_groups and dl_box_groups[0].buttons and dl_box_groups[0].buttons[0].url %}
+  {% set first_watch_url = dl_box_groups[0].buttons[0].url %}
 {% endif %}
+{% set first_dl_url = (dl_box_groups[0].buttons[0].url if (dl_box_groups and dl_box_groups[0].buttons and dl_box_groups[0].buttons[0].url) else '') %}
 
 {% set _backdrop = '' %}
 {% if page.backdrop_path %}
@@ -79,20 +95,30 @@
   <div class="backdrop-scrim"></div>
   <div class="backdrop-content">
     <div class="hero-detail">
-      <img class="hero-poster" src="{{ _poster }}" alt="{{ page.title }} poster">
+      <img class="hero-poster" src="{{ _poster }}" alt="{{ page.title }} poster" onerror="this.onerror=null;this.src='/static/images/poster.jpg'">
       <div>
         <div class="hero-eyebrow">{{ BRANDING or 'HITLER YT' }} · {{ (page.media_type or 'movie')|upper }}</div>
         <h1 class="hero-h1">{{ page.title }}</h1>
         <div class="meta">
           <span>{{ page.release_date or 'Release date unavailable' }}</span>
-          <span>★ {{ page.rating or 'N/A' }}</span>
-          <span>▶ {{ (page.view_count or 0)|int }} verified views</span>
+          <span class="meta-rating">★ {{ page.rating or 'N/A' }}</span>
+          <span class="meta-views">▶ {{ (page.view_count or 0)|int }} verified views</span>
           {% if page.genres %}{% for genre in page.genres %}<span>{{ genre }}</span>{% endfor %}{% endif %}
           {% if page.languages %}<span>🌐 {{ page.languages|join(', ') }}</span>{% endif %}
         </div>
         <p class="muted" style="margin:10px 0 0;line-height:1.55;max-width:70ch">{{ page.overview }}</p>
         {% if page.imdb_id %}<p class="muted" style="margin-top:8px">IMDb: {{ page.imdb_id }}</p>{% endif %}
         {% if page.tagline %}<p style="margin-top:8px"><em>{{ page.tagline }}</em></p>{% endif %}
+        {% if first_watch_url or first_dl_url %}
+        <div class="hero-actions">
+          {% if first_watch_url %}
+          <a class="btn hero-cta-watch" id="heroWatchNowBtn" href="{{ first_watch_url }}" data-raw-url="{{ first_watch_url }}">▶ Watch Now</a>
+          {% endif %}
+          {% if first_dl_url %}
+          <a class="btn hero-cta-dl cf-media-btn" id="heroFastDlBtn" href="{{ first_dl_url }}" data-raw-url="{{ first_dl_url }}" target="_blank" rel="noopener">⬇ Fast Download</a>
+          {% endif %}
+        </div>
+        {% endif %}
       </div>
     </div>
   </div>
@@ -100,8 +126,6 @@
 
 <article class="detail">
   <div>
-    
-
     {% if first_watch_url %}
     <div class="auto-open-banner" id="autoOpenBanner">
       <div class="spinner" aria-hidden="true"></div>
@@ -119,6 +143,7 @@
       {% set box_groups = all_groups|selectattr('box', 'equalto', box_key)|list %}
       {% if box_key == 'watch' %}{% set box_groups = box_groups + (all_groups|rejectattr('box', 'defined')|list) %}{% endif %}
       {% if box_key == 'watch' %}<div class="season-selector" id="seasonSelector" hidden aria-label="Available seasons"></div>{% endif %}
+      {% if box_key == 'download' %}<p class="box-hint">Fast direct download or tap ▶ Watch on any link to stream immediately.</p>{% endif %}
       <div class="groups-list" data-box="{{ box_key }}">
       {% for group in box_groups %}
       {% set g_idx = loop.index0 %}
@@ -126,13 +151,33 @@
         <h3>{{ group.name }}</h3>
         <div class="tools">
           {% for button in group.buttons or [] %}
-          <a class="btn btn-yellow cf-media-btn {% if box_key == 'watch' %}watch-btn{% endif %}"
+          {% if box_key == 'watch' %}
+          <a class="btn btn-yellow cf-media-btn watch-btn"
              href="{{ button.url }}"
              data-raw-url="{{ button.url }}"
              data-group-index="{{ g_idx }}"
              data-button-index="{{ loop.index0 }}"
-             rel="noopener"
-             {% if box_key != 'watch' %}target="_blank"{% endif %}>{{ button.name }}</a>
+             data-btn-name="{{ button.name|e }}"
+             rel="noopener">{{ button.name }}</a>
+          {% else %}
+          <span class="dl-pair">
+            <a class="btn dl-link-btn cf-media-btn"
+               href="{{ button.url }}"
+               data-raw-url="{{ button.url }}"
+               data-group-index="{{ g_idx }}"
+               data-button-index="{{ loop.index0 }}"
+               data-btn-name="{{ button.name|e }}"
+               target="_blank"
+               rel="noopener">⬇ {{ button.name }}</a>
+            <a class="btn dl-watch-btn watch-from-dl-btn"
+               href="{{ button.url }}"
+               data-raw-url="{{ button.url }}"
+               data-group-index="{{ g_idx }}"
+               data-button-index="{{ loop.index0 }}"
+               data-btn-name="{{ button.name|e }}"
+               title="Watch {{ button.name|e }} now in player">▶ Watch</a>
+          </span>
+          {% endif %}
           {% endfor %}
         </div>
       </div>
@@ -154,18 +199,19 @@
       {% endif %}
     </section>
     {% endfor %}
+
     {% set tg_groups = telegram_groups if telegram_groups is defined else [] %}
     {% if tg_groups and tg_groups|length > 0 %}
     <section class="link-box telegram" aria-label="Telegram links" data-box="telegram">
       <h2><span aria-hidden="true">✈</span>Get in Telegram</h2>
-      <p class="box-hint">Get file in Telegram</p>
+      <p class="box-hint">Get file directly in Telegram</p>
       <div class="groups-list" data-box="telegram">
       {% for group in tg_groups %}
       <div class="group-block" data-group-index="{{ loop.index0 }}">
         <h3>{{ group.name }}</h3>
         <div class="tools">
           {% for button in group.buttons or [] %}
-          <a class="btn btn-yellow" href="{{ button.url }}" rel="noopener" target="_blank">{{ button.name }}</a>
+          <a class="btn btn-blue" href="{{ button.url }}" rel="noopener" target="_blank">{{ button.name }}</a>
           {% endfor %}
         </div>
       </div>
@@ -187,34 +233,57 @@
     {% endif %}
   </div>
 </article>
+
 <script>
 (function(){
   const TITLE_SLUG = {{ page.slug|tojson }};
+
+  // Universal Download-to-Watch extraction: supports /watch/<code>, /dl/<code>, /stream/<code>, /remux/<code>, ?start=file_<code>, and external URLs
   function extractWatchCode(url) {
     if (!url) return null;
     try {
-      const m = String(url).match(/(?:^|\/)watch\/([A-Za-z0-9_-]{3,64})(?:\/|$|\?|#)/i);
-      return m ? m[1] : null;
+      const raw = String(url).trim();
+      const m = raw.match(/(?:^|\/)(?:watch|dl|stream|remux)\/([A-Za-z0-9_-]{3,64})(?:\/|$|\?|#)/i);
+      if (m) return m[1];
+      const mTg = raw.match(/[?&]start=file_([A-Za-z0-9_-]{3,64})(?:&|$|#)/i);
+      if (mTg) return mTg[1];
+      return null;
     } catch (_) { return null; }
   }
-  function buildWatchHref(rawUrl, groupIndex, buttonIndex) {
+
+  function buildWatchHref(rawUrl, groupIndex, buttonIndex, btnName) {
     const code = extractWatchCode(rawUrl);
-    if (!code) return rawUrl;
     const params = new URLSearchParams();
     if (TITLE_SLUG) params.set('title', TITLE_SLUG);
     params.set('g', String(groupIndex || 0));
     params.set('b', String(buttonIndex || 0));
-    return '/watch/' + code + '?' + params.toString();
+    if (code) {
+      return '/watch/' + encodeURIComponent(code) + '?' + params.toString();
+    }
+    const clean = String(rawUrl || '').trim();
+    if (/^https?:\/\//i.test(clean)) {
+      params.set('url', clean);
+      if (btnName) params.set('name', btnName);
+      return '/watch/ext?' + params.toString();
+    }
+    return rawUrl;
   }
 
-  document.querySelectorAll('a.watch-btn').forEach(a => {
+  document.querySelectorAll('a.watch-btn, a.watch-from-dl-btn').forEach(a => {
     const raw = a.getAttribute('data-raw-url') || a.getAttribute('href') || '';
     const gi = parseInt(a.getAttribute('data-group-index') || '0', 10) || 0;
     const bi = parseInt(a.getAttribute('data-button-index') || '0', 10) || 0;
-    const href = buildWatchHref(raw, gi, bi);
+    const nm = a.getAttribute('data-btn-name') || '';
+    const href = buildWatchHref(raw, gi, bi, nm);
     a.setAttribute('href', href);
     a.removeAttribute('target');
   });
+
+  const heroWatchBtn = document.getElementById('heroWatchNowBtn');
+  if (heroWatchBtn) {
+    const raw = heroWatchBtn.getAttribute('data-raw-url') || heroWatchBtn.getAttribute('href') || '';
+    heroWatchBtn.setAttribute('href', buildWatchHref(raw, 0, 0, 'Watch Now'));
+  }
 
   (async () => {
     let cfBase = {{ (cloudflare_url if cloudflare_url is defined else '')|tojson }};
@@ -225,6 +294,8 @@
       if (rawHref.startsWith('/')) return cleanBase + rawHref;
       try {
         const u = new URL(rawHref, window.location.origin);
+        const h = (u.hostname || '').toLowerCase();
+        if (h === 't.me' || h === 'telegram.me' || h.endsWith('.t.me')) return rawHref;
         const cf = new URL(cleanBase);
         if (u.protocol === 'http:' || u.protocol === 'https:') {
           u.protocol = cf.protocol;
@@ -254,7 +325,8 @@
   })();
 
   const firstBtn = document.querySelector('a.watch-btn[data-group-index="0"][data-button-index="0"]')
-    || document.querySelector('a.watch-btn');
+    || document.querySelector('a.watch-btn')
+    || document.querySelector('a.watch-from-dl-btn');
   if (firstBtn) {
     const dest = firstBtn.getAttribute('href');
     const manual = document.getElementById('manualWatchLink');
@@ -264,7 +336,7 @@
     if (!skip && dest) {
       try {
         const m = dest.match(/\/watch\/([A-Za-z0-9_-]+)/);
-        if (m && m[1]) {
+        if (m && m[1] && m[1] !== 'ext') {
           fetch('/stream/' + m[1], { headers: { Range: 'bytes=0-131071' }, keepalive: true }).catch(() => {});
         }
         fetch(dest, { keepalive: true }).catch(() => {});

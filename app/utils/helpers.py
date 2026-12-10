@@ -1,4 +1,5 @@
 import ipaddress
+import os
 import random
 import re
 import string
@@ -209,6 +210,8 @@ def rewrite_media_or_button_url(target_url: str, cloudflare_base: str | None, fo
         return target
 
     host = (parsed.hostname or "").lower().rstrip(".")
+    if host in ("t.me", "telegram.me", "telegram.dog") or host.endswith((".t.me", ".telegram.me")):
+        return target
     should_replace_domain = (
         force_replace_domain
         or parsed.path.startswith(media_prefixes)
@@ -253,3 +256,14 @@ def rewrite_page_groups_to_cloudflare(groups: list | None, cloudflare_base: str 
             g_copy["buttons"] = new_buttons
         updated_groups.append(g_copy)
     return updated_groups
+
+
+def extract_any_playable_short_code(url: str | None) -> str | None:
+    """Extract short_code from /watch/, /dl/, /stream/, /remux/, or t.me?start=file_<code>."""
+    code = extract_short_code_from_media_url(url)
+    if code:
+        return code
+    if not url or not isinstance(url, str):
+        return None
+    m = re.search(r"[?&]start=file_([A-Za-z0-9_-]{3,64})(?:&|$|#)", url.strip(), re.I)
+    return m.group(1) if m else None

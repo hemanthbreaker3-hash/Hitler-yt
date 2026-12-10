@@ -7,6 +7,7 @@ import time
 from typing import Optional
 
 from cbgram.enums import ChatMemberStatus
+from cbgram.types import InlineKeyboardButton
 from cbgram.errors import UserNotParticipant, ChatAdminRequired, ChannelPrivate
 from app.utils.button_build import build_button
 

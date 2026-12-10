@@ -175,15 +175,15 @@
   .p4u-seek-time{font-size:11.5px;font-weight:700;color:#cbd5e1;font-variant-numeric:tabular-nums;min-width:42px;text-align:center}
   .p4u-seek-range{
     flex:1;min-width:0;-webkit-appearance:none;appearance:none;height:6px;border-radius:999px;
-    background:rgba(255,255,255,.16);outline:none;cursor:pointer;accent-color:var(--accent,#ff9000);
+    background:rgba(255,255,255,.16);outline:none;cursor:pointer;accent-color:var(--accent,#ff7a00);
   }
   .p4u-seek-range::-webkit-slider-thumb{
     -webkit-appearance:none;appearance:none;width:14px;height:14px;border-radius:50%;
-    background:var(--accent,#ff9000);border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.5);cursor:pointer;
+    background:var(--accent,#ff7a00);border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.5);cursor:pointer;
   }
   .p4u-seek-range::-moz-range-thumb{
     width:14px;height:14px;border-radius:50%;
-    background:var(--accent,#ff9000);border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.5);cursor:pointer;
+    background:var(--accent,#ff7a00);border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.5);cursor:pointer;
   }
   /* Below-Player Glass Control Bar */
   .p4u-below-bar{
@@ -300,7 +300,7 @@
     position:relative!important;left:auto!important;top:auto!important;transform:none!important;
     display:flex!important;width:66px;height:66px;border-radius:50%;
     border:1.5px solid rgba(255,255,255,.32);
-    background:linear-gradient(135deg,#f59e0b,#d97706);
+    background:linear-gradient(135deg,#ff7a00,#d97706);
     color:#0b0e14;box-shadow:0 12px 34px rgba(245,158,11,.46);
     align-items:center;justify-content:center;cursor:pointer;transition:transform .16s ease,box-shadow .16s ease;
   }
@@ -318,7 +318,7 @@
     display:inline-flex;align-items:center;justify-content:center;
     transition:transform .15s ease,border-color .15s ease,background .15s ease;
   }
-  .p4u-center-skip:hover{transform:scale(1.08);border-color:#f59e0b;background:rgba(245,158,11,.22);color:#fde68a}
+  .p4u-center-skip:hover{transform:scale(1.08);border-color:#ff7a00;background:rgba(245,158,11,.22);color:#fde68a}
   .p4u-tap-ripple{
     position:absolute;top:50%;transform:translateY(-50%) scale(.9);z-index:22;
     padding:10px 16px;border-radius:999px;
@@ -333,7 +333,7 @@
     appearance:none;-webkit-appearance:none;
     padding:7px 26px 7px 10px!important;
     background-color:rgba(12,16,28,.92)!important;
-    background-image:linear-gradient(45deg,transparent 50%,#f59e0b 50%),linear-gradient(135deg,#f59e0b 50%,transparent 50%)!important;
+    background-image:linear-gradient(45deg,transparent 50%,#ff7a00 50%),linear-gradient(135deg,#ff7a00 50%,transparent 50%)!important;
     background-position:calc(100% - 13px) calc(50% - 2px),calc(100% - 8px) calc(50% - 2px)!important;
     background-size:5px 5px,5px 5px!important;
     background-repeat:no-repeat!important;
@@ -359,36 +359,38 @@
   .ext-btn{display:inline-flex;align-items:center;justify-content:center;text-align:center;padding:9px 10px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid var(--line);font-size:12px;font-weight:700;transition:all .16s ease}
   .ext-btn:hover{border-color:var(--accent-2);background:rgba(34,211,238,.12);transform:translateY(-1px)}
 
-  /* Fullscreen / Landscape Bottom Control Dock (inside #playerWrapper) */
+  /* Built-in In-Player Bottom Control Bar (namovies4u-inspired, active in normal + fullscreen) */
   .p4u-fs-bottom{
-    display:none;position:absolute;left:0;right:0;bottom:0;z-index:45;
-    padding:22px max(14px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));
-    background:linear-gradient(0deg,rgba(5,6,11,.94) 0%,rgba(5,6,11,.68) 65%,transparent 100%);
-    flex-direction:column;gap:8px;pointer-events:auto;transition:opacity .22s ease,visibility .22s ease;
-  }
-  .p4u-stage:fullscreen .p4u-fs-bottom,
-  .p4u-stage:-webkit-full-screen .p4u-fs-bottom,
-  .p4u-stage.is-pseudo-fs .p4u-fs-bottom,
-  .p4u-stage.is-landscape-rot .p4u-fs-bottom{
-    display:flex;
+    display:flex;position:absolute;left:0;right:0;bottom:0;z-index:45;
+    padding:26px max(14px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));
+    background:linear-gradient(0deg,rgba(5,6,11,.92) 0%,rgba(5,6,11,.55) 68%,transparent 100%);
+    flex-direction:column;gap:6px;pointer-events:auto;transition:opacity .22s ease,visibility .22s ease;
   }
   .p4u-stage.controls-hidden .p4u-fs-bottom{
     opacity:0!important;visibility:hidden!important;pointer-events:none!important;
   }
   .p4u-fs-seek{display:flex;align-items:center;gap:8px;width:100%}
-  .p4u-fs-acts{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
-  .p4u-fs-group{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .p4u-fs-seek .p4u-seek-time{font-size:11.5px;font-weight:700;color:#e2e8f0;min-width:36px}
+  .p4u-fs-seek .p4u-seek-range{height:4px;accent-color:#ff7a00}
+  .p4u-fs-acts{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:nowrap}
+  .p4u-fs-group{display:flex;align-items:center;gap:4px;flex-wrap:nowrap;min-width:0}
   .p4u-fs-btn{
-    height:32px;padding:0 10px;border-radius:8px;border:1px solid rgba(255,255,255,.22);
-    background:rgba(12,16,28,.82);color:#fff;font-size:11.5px;font-weight:700;cursor:pointer;
-    display:inline-flex;align-items:center;gap:4px;white-space:nowrap;
+    height:30px;padding:0 8px;border-radius:8px;border:1px solid transparent;
+    background:transparent;color:#f8fafc;font-size:11.5px;font-weight:700;cursor:pointer;
+    display:inline-flex;align-items:center;justify-content:center;gap:4px;white-space:nowrap;
+    transition:background .15s ease,border-color .15s ease,color .15s ease;
   }
-  .p4u-fs-btn:hover{border-color:var(--accent);background:rgba(255,144,0,.22)}
-  .p4u-stage:fullscreen .p4u-pop,
-  .p4u-stage:-webkit-full-screen .p4u-pop,
-  .p4u-stage.is-pseudo-fs .p4u-pop,
-  .p4u-stage.is-landscape-rot .p4u-pop{
-    bottom:92px!important;max-height:calc(100% - 148px)!important;
+  .p4u-fs-btn svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
+  .p4u-fs-btn:hover{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.18);color:#fff}
+  .p4u-fs-vol{display:inline-flex;align-items:center;gap:4px}
+  .p4u-fs-vol .p4u-vol-range{width:56px}
+  .p4u-pop{bottom:84px!important;max-height:calc(100% - 136px)!important}
+  .p4u-toast{bottom:86px!important}
+  @media(max-width:640px){
+    .p4u-fs-bottom{padding:18px 10px 8px}
+    .p4u-fs-btn{height:28px;padding:0 6px;font-size:11px}
+    .p4u-fs-vol .p4u-vol-range{display:none}
+    .p4u-fs-btn .fs-lbl{display:none}
   }
 
 
@@ -403,13 +405,13 @@
     border:1px solid rgba(255,255,255,.09)!important;
   }
   .p4u-seek-play:hover,.p4u-up-btn:hover,.p4u-ep-pill:hover:not(:disabled),.p4u-fs-btn:hover{
-    border-color:#f59e0b!important;
+    border-color:#ff7a00!important;
     background:rgba(245,158,11,.18)!important;
     box-shadow:0 4px 14px rgba(245,158,11,.16)!important;
   }
   .p4u-up-btn.is-active,.side-ep-btn.active,.p4u-pop button.active-opt{
     background:rgba(245,158,11,.22)!important;
-    border-color:#f59e0b!important;
+    border-color:#ff7a00!important;
     color:#fde68a!important;
   }
   .p4u-pop{
@@ -423,7 +425,7 @@
     border-color:rgba(245,158,11,.28)!important;
     color:#fde68a!important;
   }
-  .p4u-spinner{border-top-color:#f59e0b!important}
+  .p4u-spinner{border-top-color:#ff7a00!important}
 
 
   .p4u-frame-preview{
@@ -497,15 +499,15 @@
   }
   .p4u-vol-range{
     -webkit-appearance:none;appearance:none;width:74px;height:5px;border-radius:999px;
-    background:linear-gradient(90deg,#f59e0b 100%,rgba(255,255,255,.18) 100%);
-    outline:none;cursor:pointer;accent-color:#f59e0b;
+    background:linear-gradient(90deg,#ff7a00 100%,rgba(255,255,255,.18) 100%);
+    outline:none;cursor:pointer;accent-color:#ff7a00;
   }
   .p4u-vol-range::-webkit-slider-thumb{
     -webkit-appearance:none;appearance:none;width:13px;height:13px;border-radius:50%;
-    background:#f59e0b;border:2px solid #fff;box-shadow:0 1px 6px rgba(0,0,0,.5);cursor:pointer;
+    background:#ff7a00;border:2px solid #fff;box-shadow:0 1px 6px rgba(0,0,0,.5);cursor:pointer;
   }
   .p4u-vol-range::-moz-range-thumb{
-    width:13px;height:13px;border-radius:50%;background:#f59e0b;border:2px solid #fff;cursor:pointer;
+    width:13px;height:13px;border-radius:50%;background:#ff7a00;border:2px solid #fff;cursor:pointer;
   }
   .p4u-fs-vol{display:inline-flex;align-items:center;gap:5px;padding:0 7px;height:32px;border-radius:8px;border:1px solid rgba(255,255,255,.22);background:rgba(12,16,28,.82)}
   .p4u-fs-vol .p4u-vol-range{width:56px}
@@ -538,7 +540,7 @@
   }
   .p4u-back-btn:hover,.p4u-circle-btn:hover{
     background:rgba(245,158,11,.24)!important;
-    border-color:#f59e0b!important;
+    border-color:#ff7a00!important;
     color:#fde68a!important;
     transform:translateY(-1px) scale(1.05);
   }
@@ -672,7 +674,7 @@
   .p4u-upnext-title{font-size:13.5px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .p4u-upnext-acts{display:flex;align-items:center;gap:8px;margin-top:2px}
   .p4u-upnext-play{
-    flex:1;height:34px;border:0;border-radius:10px;background:#f59e0b;color:#0b0e14;
+    flex:1;height:34px;border:0;border-radius:10px;background:#ff7a00;color:#0b0e14;
     font-size:12px;font-weight:800;cursor:pointer;
   }
   .p4u-upnext-cancel{
@@ -689,7 +691,7 @@
   .p4u-seek-row{position:relative}
   .p4u-seek-tip{
     position:absolute;bottom:calc(100% + 6px);transform:translateX(-50%);
-    padding:3px 8px;border-radius:7px;background:#f59e0b;color:#0b0e14;
+    padding:3px 8px;border-radius:7px;background:#ff7a00;color:#0b0e14;
     font-size:11px;font-weight:800;font-variant-numeric:tabular-nums;
     pointer-events:none;opacity:0;transition:opacity .12s ease;white-space:nowrap;z-index:40;
   }
@@ -698,7 +700,7 @@
     flex:0 0 auto!important;padding:8px 11px!important;font-size:11.5px!important;
   }
   .p4u-autonext-pill.is-on{
-    border-color:#f59e0b!important;background:rgba(245,158,11,.18)!important;color:#fde68a!important;
+    border-color:#ff7a00!important;background:rgba(245,158,11,.18)!important;color:#fde68a!important;
   }
 
 
@@ -751,7 +753,7 @@
       {% if _bg %}<div class="p4u-backdrop" style="background-image:url('{{ _bg }}')"></div>{% endif %}
       <img id="p4uFramePreview" class="p4u-frame-preview" src="{{ _bg or '/static/images/poster.jpg' }}" alt="" aria-hidden="true">
 
-      <movi-player id="moviPlayer" playsinline autoplay preload="auto" spinnerdelay="400" fastseek theme="dark" themecolor="#f59e0b" tabindex="0"></movi-player>
+      <movi-player id="moviPlayer" playsinline autoplay preload="auto" spinnerdelay="400" fastseek theme="dark" themecolor="#ff7a00" tabindex="0"></movi-player>
 
       <div class="p4u-center-cluster" id="p4uCenterCluster">
         <button type="button" class="p4u-center-skip" id="centerBackBtn" aria-label="Rewind 10 seconds">-10s</button>
@@ -812,27 +814,32 @@
 
       <div class="p4u-fs-bottom" id="p4uFsBottom">
         <div class="p4u-fs-seek">
-          <button type="button" class="p4u-fs-btn" id="fsPlayBtn">▶ Play</button>
           <span class="p4u-seek-time" id="fsCurTime">0:00</span>
-          <input type="range" class="p4u-seek-range" id="fsSeekRange" min="0" max="1000" value="0" step="1" aria-label="Seek video fullscreen">
+          <input type="range" class="p4u-seek-range" id="fsSeekRange" min="0" max="1000" value="0" step="1" aria-label="Seek video">
           <span class="p4u-seek-time" id="fsDurTime">0:00</span>
         </div>
         <div class="p4u-fs-acts">
           <div class="p4u-fs-group">
-            <button type="button" class="p4u-fs-btn" id="fsBack10Btn">-10s</button>
-            <button type="button" class="p4u-fs-btn" id="fsFwd10Btn">+10s</button>
+            <button type="button" class="p4u-fs-btn" id="fsPlayBtn" title="Play / Pause" aria-label="Play or Pause">▶ Play</button>
+            <button type="button" class="p4u-fs-btn" id="fsBack10Btn" title="Rewind 10s" aria-label="Rewind 10 seconds">-10s</button>
+            <button type="button" class="p4u-fs-btn" id="fsFwd10Btn" title="Forward 10s" aria-label="Forward 10 seconds">+10s</button>
             <div class="p4u-fs-vol">
-              <button type="button" class="p4u-vol-btn" id="fsMuteBtn" aria-label="Mute or Unmute">🔊</button>
-              <input type="range" class="p4u-vol-range" id="fsVolRange" min="0" max="100" value="100" step="1" aria-label="Volume fullscreen">
+              <button type="button" class="p4u-vol-btn" id="fsMuteBtn" title="Mute / Unmute" aria-label="Mute or Unmute">🔊</button>
+              <input type="range" class="p4u-vol-range" id="fsVolRange" min="0" max="100" value="100" step="1" aria-label="Volume">
             </div>
-            <button type="button" class="p4u-fs-btn" id="fsSpeedBtn">1.0x</button>
-            <button type="button" class="p4u-fs-btn" id="fsAudioBtn">🔊 Audio</button>
-            <button type="button" class="p4u-fs-btn" id="fsSubBtn">💬 Subtitles</button>
-            <button type="button" class="p4u-fs-btn" id="fsSwitchBtn">Switch</button>
           </div>
           <div class="p4u-fs-group">
-            <button type="button" class="p4u-fs-btn" id="fsHideBtn">👁 Hide</button>
-            <button type="button" class="p4u-fs-btn" id="fsExitBtn">✕ Exit</button>
+            <button type="button" class="p4u-fs-btn" id="fsPipBtn" title="Picture-in-Picture" aria-label="Picture in Picture">
+              <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="12" width="7" height="5" rx="1" fill="currentColor" stroke="none"/></svg>
+            </button>
+            <button type="button" class="p4u-fs-btn" id="fsSubBtn" title="Subtitles / Captions" aria-label="Subtitles">💬 Sub</button>
+            <button type="button" class="p4u-fs-btn" id="fsSpeedBtn" title="Playback Speed" aria-label="Playback Speed">1.0x</button>
+            <button type="button" class="p4u-fs-btn" id="fsAudioBtn" title="Audio Tracks" aria-label="Audio Tracks">🔊 Audio</button>
+            <button type="button" class="p4u-fs-btn" id="fsSwitchBtn" title="Switch Quality / Stream" aria-label="Switch Quality">Switch</button>
+            <button type="button" class="p4u-fs-btn" id="fsHideBtn" title="Hide Controls" aria-label="Hide Controls">👁</button>
+            <button type="button" class="p4u-fs-btn" id="fsExitBtn" title="Fullscreen" aria-label="Toggle Fullscreen">
+              <svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+            </button>
           </div>
         </div>
       </div>
@@ -935,7 +942,7 @@
 
       <div class="watch-tools">
         {% if player_settings.downloads_enabled %}
-        <a class="btn btn-accent" id="infoDlBtn" href="{{ effective_stream_base }}/dl/{{ file.short_code }}" download>⬇ Fast Download</a>
+        <a class="btn btn-green" id="infoDlBtn" href="{{ effective_stream_base }}/dl/{{ file.short_code }}" download>⬇ Fast Download</a>
         {% endif %}
         {% if _fs %}
         <a class="btn" id="tgBotBtn" href="https://t.me/{{ _fs }}?start=file_{{ file.short_code }}" target="_blank" rel="noopener" style="background:linear-gradient(135deg,#0ea5e9,#2563eb);color:#fff;border:0">✈ Get in Telegram</a>
@@ -966,6 +973,11 @@ let STREAM_URL = IS_SAME_VPS_HOST ? PROXY_STREAM_URL : (HAS_DIRECT_TUNNEL ? DIRE
 const FILE_NAME = {{ file.filename|tojson }};
 const EXT_FILE_PART = '/' + encodeURIComponent(FILE_NAME || 'video.mkv');
 let EXTERNAL_STREAM_URL = (IS_SAME_VPS_HOST ? PROXY_STREAM_URL : DIRECT_STREAM_URL) + EXT_FILE_PART;
+let BACKEND_STREAM_URL = (DIRECT_STREAM_URL !== STREAM_URL) ? DIRECT_STREAM_URL : PROXY_STREAM_URL;
+let RESUME_KEY = 'ddstream:pos:' + SHORT_CODE;
+let pendingResume = 0;
+try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch (_) {}
+let stallRetries = 0, lastProgressAt = Date.now(), lastTimeVal = -1, recoveryInFlight = false, stallTimer = null, usedBackendFallback = false, isBuffering = false, triedSoftDecode = false;
 const DOWNLOADS_ENABLED = {{ player_settings.downloads_enabled|tojson }};
 const FILESTORE_BOT = {{ (player_settings.filestore_bot_username or '')|tojson }};
 let DL_URL = DOWNLOADS_ENABLED
@@ -1042,16 +1054,18 @@ function captureVideoFrameSnapshot() {
   return false;
 }
 
-function showLoading() { loadingEl?.classList.add('active'); clearTimeout(showLoading._t); showLoading._t = setTimeout(hideLoading, 3500); }
+function showLoading() { loadingEl?.classList.add('active'); clearTimeout(showLoading._t); showLoading._t = setTimeout(() => { hideLoading(); }, 25000); }
 function hideLoading() { clearTimeout(showLoading._t); loadingEl?.classList.remove('active'); }
 
 function extractWatchCode(url) {
   if (!url) return null;
-  const s = String(url);
-  const m = s.match(/(?:^|\/)watch\/([A-Za-z0-9_-]{3,64})(?:\/|$|\?|#)/i);
+  const s = String(url).trim();
+  const m = s.match(/(?:^|\/)?(?:watch|dl|stream|remux)\/([A-Za-z0-9_-]{3,64})(?:\/|$|\?|#)/i);
   if (m) return m[1];
-  const q = s.match(/[?&]path=([A-Za-z0-9_-]{3,64})(?:&|$|#)/i);
-  return q ? q[1] : null;
+  const q = s.match(/[?&](?:path|code)=([A-Za-z0-9_-]{3,64})(?:&|$|#)/i);
+  if (q) return q[1];
+  const tg = s.match(/[?&]start=file_([A-Za-z0-9_-]{3,64})(?:&|$|#)/i);
+  return tg ? tg[1] : null;
 }
 
 const PREF_QUALITY_KEY = 'ddstream:pref_quality';
@@ -1461,11 +1475,9 @@ document.getElementById('pcSeekFwdBtn')?.addEventListener('click', (e) => {
 
   fsSpeed?.addEventListener('click', (e) => {
     e.stopPropagation();
-    const idx = SPEEDS.indexOf(curSpeed);
-    const next = SPEEDS[(idx + 1) % SPEEDS.length];
-    setPlaybackSpeed(next);
-    updateSpeedUI(next);
-    showToast('Speed: ' + (next === '1' ? '1.0' : next) + 'x');
+    window.__closeOtherPops('speedPop');
+    updateSpeedUI(curSpeed);
+    speedPop?.classList.toggle('open');
   });
 
   document.addEventListener('click', (e) => {
@@ -2185,12 +2197,7 @@ document.addEventListener('click', (e) => {
 
 })();
 
-// Strict Movi-Player v0.4.1 Only — Buffering & Software-Decode Recovery (No Fallback Engines)
-let stallRetries = 0, lastProgressAt = Date.now(), lastTimeVal = -1, recoveryInFlight = false, stallTimer = null, usedBackendFallback = false, isBuffering = false, triedSoftDecode = false;
-let BACKEND_STREAM_URL = (DIRECT_STREAM_URL !== STREAM_URL) ? DIRECT_STREAM_URL : PROXY_STREAM_URL;
-let RESUME_KEY = 'ddstream:pos:' + SHORT_CODE;
-let pendingResume = 0;
-try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch (_) {}
+// Strict Movi-Player v0.4.1 Only — Buffering & Stream Recovery
 
 
 (function rebrandPlayerShadow(){
@@ -2200,6 +2207,7 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
     video,canvas,[part="video"],
     [part*="subtitle"],[part*="caption"],[class*="subtitle"],[class*="caption"],[class*="cue"]{
       opacity:1 !important;visibility:visible !important;
+      color:#ffffff !important;text-shadow:0 2px 6px rgba(0,0,0,.95),0 0 2px #000 !important;
     }
     [class*="transcript"]:not(:has(video)):not(:has(canvas)),
     [part*="transcript"]:not(:has(video)):not(:has(canvas)){
@@ -2661,7 +2669,21 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
     }
   });
 
-  window.__refreshTrackMenus = () => { renderAudioMenu(); renderSubMenu(); };
+  let __serverTracksCache = {};
+  async function ensureServerTracks() {
+    if (!SHORT_CODE || SHORT_CODE.startsWith('ext_') || __serverTracksCache[SHORT_CODE]) return;
+    __serverTracksCache[SHORT_CODE] = { pending: true };
+    try {
+      const r = await fetch('/api/tracks/' + encodeURIComponent(SHORT_CODE));
+      if (r.ok) {
+        const d = await r.json();
+        __serverTracksCache[SHORT_CODE] = d || {};
+        renderAudioMenu();
+        renderSubMenu();
+      }
+    } catch (_) {}
+  }
+  window.__refreshTrackMenus = () => { ensureServerTracks(); renderAudioMenu(); renderSubMenu(); };
   let _trackPollCnt = 0;
   const _trackPollTimer = setInterval(() => { _trackPollCnt++; renderAudioMenu(); renderSubMenu(); if (_trackPollCnt >= 15) clearInterval(_trackPollTimer); }, 1000);
   window.__bindTrackEventsOn = (el) => {
@@ -2888,7 +2910,7 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
     if (dur > 0 && isFinite(dur)) {
       const pct = Math.min(1000, Math.max(0, Math.round((cur / dur) * 1000)));
       range.value = String(pct);
-      range.style.background = 'linear-gradient(90deg, var(--accent, #ff9000) ' + (pct / 10) + '%, rgba(255,255,255,.18) ' + (pct / 10) + '%)';
+      range.style.background = 'linear-gradient(90deg, var(--accent, #ff7a00) ' + (pct / 10) + '%, rgba(255,255,255,.18) ' + (pct / 10) + '%)';
     }
   };
   range.addEventListener('input', () => {
@@ -2898,7 +2920,7 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
     if (dur > 0 && isFinite(dur)) {
       const pct = Number(range.value) / 1000;
       if (curEl) curEl.textContent = fmt(pct * dur);
-      range.style.background = 'linear-gradient(90deg, var(--accent, #ff9000) ' + (pct * 100) + '%, rgba(255,255,255,.18) ' + (pct * 100) + '%)';
+      range.style.background = 'linear-gradient(90deg, var(--accent, #ff7a00) ' + (pct * 100) + '%, rgba(255,255,255,.18) ' + (pct * 100) + '%)';
     }
   });
   range.addEventListener('change', () => {
@@ -2938,6 +2960,36 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
   fsSw?.addEventListener('click', (e) => { e.stopPropagation(); document.getElementById('pcTopSwitchBtn')?.click(); });
   fsHide?.addEventListener('click', (e) => { e.stopPropagation(); if (typeof window.togglePlayerControls === 'function') window.togglePlayerControls(); });
   fsExit?.addEventListener('click', (e) => { e.stopPropagation(); toggleLandscapeFullscreen(); });
+  document.getElementById('fsPipBtn')?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    if (typeof window.__closeOtherPops === 'function') window.__closeOtherPops();
+    try {
+      const m = getMediaEl();
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+        showToast('Exited Picture-in-Picture');
+        return;
+      }
+      if (mp && typeof mp.requestPictureInPicture === 'function') {
+        await mp.requestPictureInPicture();
+        showToast('Picture-in-Picture active');
+        return;
+      }
+      if (mp && mp.player && typeof mp.player.togglePiP === 'function') {
+        await mp.player.togglePiP();
+        showToast('Picture-in-Picture active');
+        return;
+      }
+      if (m && typeof m.requestPictureInPicture === 'function') {
+        await m.requestPictureInPicture();
+        showToast('Picture-in-Picture active');
+        return;
+      }
+      showToast('Picture-in-Picture not supported here');
+    } catch (_) {
+      showToast('Picture-in-Picture unavailable');
+    }
+  });
 
   if (fsRange && mp) {
     let draggingFs = false;
@@ -2958,7 +3010,7 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
       if (dur > 0 && isFinite(dur)) {
         const pct = Math.min(1000, Math.max(0, Math.round((cur / dur) * 1000)));
         fsRange.value = String(pct);
-        fsRange.style.background = 'linear-gradient(90deg, var(--accent, #ff9000) ' + (pct / 10) + '%, rgba(255,255,255,.22) ' + (pct / 10) + '%)';
+        fsRange.style.background = 'linear-gradient(90deg, var(--accent, #ff7a00) ' + (pct / 10) + '%, rgba(255,255,255,.22) ' + (pct / 10) + '%)';
       }
     };
     fsRange.addEventListener('input', () => {
@@ -2968,7 +3020,7 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
       if (dur > 0 && isFinite(dur)) {
         const pct = Number(fsRange.value) / 1000;
         if (fsCur) fsCur.textContent = fmt(pct * dur);
-        fsRange.style.background = 'linear-gradient(90deg, var(--accent, #ff9000) ' + (pct * 100) + '%, rgba(255,255,255,.22) ' + (pct * 100) + '%)';
+        fsRange.style.background = 'linear-gradient(90deg, var(--accent, #ff7a00) ' + (pct * 100) + '%, rgba(255,255,255,.22) ' + (pct * 100) + '%)';
       }
     });
     fsRange.addEventListener('change', () => {
@@ -3021,7 +3073,7 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
       if (!r) return;
       r.value = String(isMuted ? 0 : pct);
       const fill = isMuted ? 0 : pct;
-      r.style.background = 'linear-gradient(90deg, #f59e0b ' + fill + '%, rgba(255,255,255,.18) ' + fill + '%)';
+      r.style.background = 'linear-gradient(90deg, #ff7a00 ' + fill + '%, rgba(255,255,255,.18) ' + fill + '%)';
     });
     try { localStorage.setItem(VOL_KEY, String(clamped)); } catch (_) {}
   }
@@ -3077,7 +3129,7 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
         [volRange, fsVol].forEach((r) => {
           if (!r) return;
           r.value = String(pct);
-          r.style.background = 'linear-gradient(90deg, #f59e0b ' + pct + '%, rgba(255,255,255,.18) ' + pct + '%)';
+          r.style.background = 'linear-gradient(90deg, #ff7a00 ' + pct + '%, rgba(255,255,255,.18) ' + pct + '%)';
         });
       }
     });

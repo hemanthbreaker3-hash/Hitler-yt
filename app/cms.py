@@ -11,6 +11,7 @@ from app.database.connection import (
     db,
     settings,
     settings_col,
+    files_col,
     get_active_cloudflare_url,
     get_active_website_url,
 )
@@ -1131,7 +1132,8 @@ async def download_m3u_playlist(short_code: str, request: Request):
     file_data = await files_col.find_one({'short_code': short_code})
     fname = (file_data or {}).get('filename') or f'{short_code}.mkv'
     base = str(request.base_url).rstrip('/')
-    stream_url = f"{base}/stream/{short_code}/{quote(str(fname))}"
+    ext_url = (file_data or {}).get('external_url')
+    stream_url = ext_url if (ext_url and str(ext_url).startswith(('http://', 'https://'))) else f"{base}/stream/{short_code}/{quote(str(fname))}"
     m3u = f"#EXTM3U\n#EXTINF:-1,{fname}\n{stream_url}\n"
     safe_name = re.sub(r'[^A-Za-z0-9._-]+', '_', str(fname).rsplit('.', 1)[0]) or short_code
     return Response(
