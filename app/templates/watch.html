@@ -2197,105 +2197,15 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
   const brand = 'HITLER YT';
   const SCROLL_STYLE_ID = 'amz-track-scroll-style';
   const SCROLL_CSS = `
-    video,canvas,[part="video"]{
-      opacity:1 !important;visibility:visible !important;
-    }
-    [part*="subtitle"],[part*="caption"],[class*="subtitle-display"],[class*="caption-display"],[class*="cue"]{
+    video,canvas,[part="video"],
+    [part*="subtitle"],[part*="caption"],[class*="subtitle"],[class*="caption"],[class*="cue"]{
       opacity:1 !important;visibility:visible !important;
     }
     [class*="transcript"]:not(:has(video)):not(:has(canvas)),
-    [part*="transcript"]:not(:has(video)):not(:has(canvas)),
-    [class*="drawer"]:not(:has(video)):not(:has(canvas)),
-    [part*="drawer"]:not(:has(video)):not(:has(canvas)){
+    [part*="transcript"]:not(:has(video)):not(:has(canvas)){
       display:none !important;opacity:0 !important;visibility:hidden !important;pointer-events:none !important;
     }
-    [part*="controls"]:not(:has(video)):not(:has(canvas)),
-    [part*="bottom-controls"]:not(:has(video)):not(:has(canvas)),
-    [part*="control-bar"]:not(:has(video)):not(:has(canvas)),
-    [part*="bottom-bar"]:not(:has(video)):not(:has(canvas)),
-    [part*="top-bar"]:not(:has(video)):not(:has(canvas)),
-    [part*="progress"]:not(:has(video)):not(:has(canvas)),
-    [part*="seek"]:not(:has(video)):not(:has(canvas)),
-    [part*="play-button"]:not(:has(video)):not(:has(canvas)),
-    [part*="spinner"]:not(:has(video)):not(:has(canvas)),
-    [class*="control-bar"]:not(:has(video)):not(:has(canvas)),
-    [class*="bottom-bar"]:not(:has(video)):not(:has(canvas)),
-    [class*="big-play"]:not(:has(video)):not(:has(canvas)),
-    [class*="center-play"]:not(:has(video)):not(:has(canvas)),
-    [class*="spinner"]:not(:has(video)):not(:has(canvas)),
-    [role="menu"],[role="listbox"]{
-      opacity:0 !important;visibility:hidden !important;pointer-events:none !important;
-    }
-    [role="menu"]:not([class*="bar"]),
-    [role="listbox"]:not([class*="bar"]),
-    [part*="menu"]:not([part*="bar"]),
-    [part*="popover"]:not([part*="bar"]),
-    [part*="settings"]:not([part*="bar"]),
-    [part*="dropdown"]:not([part*="bar"]),
-    [part*="panel"]:not([part*="bar"]),
-    [class*="menu"]:not([class*="bar"]):not([class*="btn"]):not([class*="button"]):not([class*="icon"]):not([class*="progress"]):not([class*="seek"]),
-    [class*="popover"]:not([class*="btn"]):not([class*="button"]),
-    [class*="dropdown"]:not([class*="btn"]):not([class*="button"]),
-    [class*="submenu"]:not([class*="btn"]),
-    [class*="track-list"],
-    [class*="audio-list"],
-    [class*="subtitle-list"],
-    [class*="caption-list"] {
-      max-height: min(calc(100% - 64px), 62vh, 280px) !important;
-      overflow-y: auto !important;
-      overflow-x: hidden !important;
-      -webkit-overflow-scrolling: touch !important;
-      overscroll-behavior: contain !important;
-      touch-action: pan-y !important;
-      pointer-events: auto !important;
-      scrollbar-width: thin !important;
-      scrollbar-color: rgba(255,255,255,.42) rgba(0,0,0,.22) !important;
-    }
-    [role="menu"]::-webkit-scrollbar,
-    [role="listbox"]::-webkit-scrollbar,
-    [class*="menu"]::-webkit-scrollbar,
-    [class*="popover"]::-webkit-scrollbar,
-    [class*="dropdown"]::-webkit-scrollbar,
-    [class*="list"]::-webkit-scrollbar {
-      width: 6px !important;
-      height: 6px !important;
-    }
-    [role="menu"]::-webkit-scrollbar-thumb,
-    [role="listbox"]::-webkit-scrollbar-thumb,
-    [class*="menu"]::-webkit-scrollbar-thumb,
-    [class*="popover"]::-webkit-scrollbar-thumb,
-    [class*="dropdown"]::-webkit-scrollbar-thumb,
-    [class*="list"]::-webkit-scrollbar-thumb {
-      background: rgba(255,255,255,.38) !important;
-      border-radius: 6px !important;
-    }
   `;
-
-  const isScrollableCandidate = (el) => {
-    if (!el || el.nodeType !== 1) return false;
-    const tag = (el.tagName || '').toLowerCase();
-    if (tag === 'video' || tag === 'canvas' || tag === 'svg' || tag === 'style') return false;
-    const cls = String(el.className || '') + ' ' + String(el.getAttribute('part') || '') + ' ' + String(el.getAttribute('role') || '');
-    if (/progress|seek|slider|scrubber|timeline/i.test(cls)) return false;
-    if (el.scrollHeight > el.clientHeight + 4 && el.clientHeight >= 60) return true;
-    if (/menu|popover|dropdown|listbox|panel|tracks|subtitles|audio|captions/i.test(cls)) {
-      const items = el.querySelectorAll('button,[role="menuitem"],[role="menuitemradio"],[role="option"],li');
-      if (items.length >= 3) return true;
-    }
-    return false;
-  };
-
-  const findScrollableInPath = (path) => {
-    for (const node of path || []) {
-      if (node && node.nodeType === 1 && isScrollableCandidate(node)) {
-        if (node.scrollHeight > node.clientHeight + 2) return node;
-        const inner = node.querySelector('[class*="list"],[class*="body"],[class*="content"],[class*="items"],ul,div');
-        if (inner && inner.scrollHeight > inner.clientHeight + 2) return inner;
-        return node;
-      }
-    }
-    return null;
-  };
 
   const enforceShadowMenuScroll = (sr) => {
     if (!sr) return;
@@ -2306,76 +2216,10 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
         st.textContent = SCROLL_CSS;
         sr.appendChild(st);
       }
-      const stageH = Math.max(160, (wrapper && wrapper.clientHeight) || 260);
-      const maxH = Math.max(130, Math.min(340, stageH - 56));
-      const candidates = sr.querySelectorAll('[role="menu"],[role="listbox"],[part*="menu"],[part*="popover"],[part*="settings"],[class*="menu"],[class*="popover"],[class*="dropdown"],[class*="panel"],[class*="list"]');
-      candidates.forEach((el) => {
-        const items = el.querySelectorAll('button,[role="menuitem"],[role="menuitemradio"],[role="option"],li');
-        if (items.length < 3) return;
-        const rect = el.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return;
-        if (rect.height < 64 && rect.width > stageH) return;
-        el.style.setProperty('max-height', maxH + 'px', 'important');
-        el.style.setProperty('overflow-y', 'auto', 'important');
-        el.style.setProperty('overflow-x', 'hidden', 'important');
-        el.style.setProperty('-webkit-overflow-scrolling', 'touch', 'important');
-        el.style.setProperty('overscroll-behavior', 'contain', 'important');
-        el.style.setProperty('touch-action', 'pan-y', 'important');
-        el.style.setProperty('pointer-events', 'auto', 'important');
-        if (el.parentElement && el.parentElement.nodeType === 1) {
-          const p = el.parentElement;
-          const pr = p.getBoundingClientRect();
-          if (pr.height > maxH + 40 && pr.height < stageH) {
-            p.style.setProperty('min-height', '0', 'important');
-          }
-        }
-      });
     } catch (_) {}
   };
 
-  const bindShadowScrollGuards = (sr) => {
-    if (!sr || sr._amzScrollGuarded) return;
-    sr._amzScrollGuarded = true;
-    let touchStartY = 0;
-    let activeScroller = null;
-    sr.addEventListener('wheel', (e) => {
-      const scroller = findScrollableInPath(e.composedPath ? e.composedPath() : []);
-      if (!scroller) return;
-      e.stopPropagation();
-      const before = scroller.scrollTop;
-      if (scroller.scrollHeight > scroller.clientHeight) {
-        const next = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, before + e.deltaY));
-        if (next !== before) {
-          scroller.scrollTop = next;
-          e.preventDefault();
-        }
-      }
-    }, { capture: true, passive: false });
-
-    sr.addEventListener('touchstart', (e) => {
-      const scroller = findScrollableInPath(e.composedPath ? e.composedPath() : []);
-      if (!scroller || !e.touches || !e.touches[0]) { activeScroller = null; return; }
-      activeScroller = scroller;
-      touchStartY = e.touches[0].clientY;
-      e.stopPropagation();
-    }, { capture: true, passive: true });
-
-    sr.addEventListener('touchmove', (e) => {
-      if (!activeScroller || !e.touches || !e.touches[0]) return;
-      e.stopPropagation();
-      if (activeScroller.scrollHeight > activeScroller.clientHeight) {
-        const curY = e.touches[0].clientY;
-        const dy = touchStartY - curY;
-        touchStartY = curY;
-        const before = activeScroller.scrollTop;
-        const next = Math.max(0, Math.min(activeScroller.scrollHeight - activeScroller.clientHeight, before + dy));
-        if (next !== before) {
-          activeScroller.scrollTop = next;
-          if (e.cancelable) e.preventDefault();
-        }
-      }
-    }, { capture: true, passive: false });
-  };
+  const bindShadowScrollGuards = () => {};
 
   const scrub = () => {
     try {
@@ -2691,10 +2535,10 @@ try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch
           try { mp.subtitleTrack = arg; } catch (_) {}
           try { mp.textTrack = arg; } catch (_) {}
         }
-        const raw = (p && (p.subtitleTracks || p.textTracks)) || mp.subtitleTracks || mp.subtitles || mp.textTracks || (getMediaEl() && getMediaEl().textTracks);
+        const raw = getMediaEl() && getMediaEl().textTracks;
         if (raw && raw.length) {
           for (let i = 0; i < raw.length; i++) {
-            try { raw[i].mode = (i === tr.index) ? 'showing' : 'disabled'; raw[i].enabled = (i === tr.index); } catch (_) {}
+            try { if ('mode' in raw[i]) raw[i].mode = (i === tr.index) ? 'showing' : 'disabled'; } catch (_) {}
           }
         }
         showToast('Subtitle: ' + tr.label);
@@ -2953,8 +2797,8 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
     mp.addEventListener('loadedmetadata', onReady, { once: true });
     mp.addEventListener('loadeddata', onReady, { once: true });
     mp.addEventListener('canplay', onReady, { once: true });
-    mp.src = STREAM_URL;
-    if (typeof mp.load === 'function') mp.load();
+    if (mp.src !== STREAM_URL) mp.src = STREAM_URL;
+    else if (typeof mp.load === 'function') mp.load();
     setTimeout(() => {
       if (!gotMeta) {
         if (!usedBackendFallback && BACKEND_STREAM_URL && BACKEND_STREAM_URL !== STREAM_URL) {
