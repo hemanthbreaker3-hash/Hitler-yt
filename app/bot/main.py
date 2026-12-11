@@ -541,6 +541,19 @@ async def deliver_filestore_file(client, user_id: int, file_data: dict, reply_to
         except Exception as te:
             last_err = te
 
+    if copied is None and file_data.get("external_url"):
+        ext_u = str(file_data["external_url"])
+        try:
+            copied = await client.send_message(
+                user_id,
+                f"🎬 <b>{html.escape(fname or 'File')}</b>\n\n🔗 <a href=\"{html.escape(ext_u, quote=True)}\">Direct Link</a>",
+                reply_markup=kb,
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True,
+            )
+        except Exception as ee:
+            last_err = ee
+
     if copied is None:
         detail = str(last_err) if last_err else "no reachable source"
         raise RuntimeError(
@@ -811,12 +824,23 @@ async def _fs_resolve_bundle_data(tok: str) -> tuple[dict | None, str, list[dict
                     for b in (g.get("buttons") or []):
                         if not isinstance(b, dict):
                             continue
-                        raw_u = str(b.get("url") or "").strip()
-                        sc = extract_short_code_from_media_url(raw_u)
-                        if not sc and "start=file_" in raw_u:
-                            m_st = re.search(r"start=file_([A-Za-z0-9_-]{3,64})", raw_u)
-                            if m_st:
-                                sc = m_st.group(1)
+                        raw_u = str(b.get("url") or b.get("link") or "").strip()
+                        sc = str(b.get("code") or "").strip() or extract_any_playable_short_code(raw_u)
+                        if not sc and raw_u:
+                            from urllib.parse import urlparse as _up, parse_qs as _pq
+                            ext_u = ""
+                            if "/watch/ext" in raw_u or "/watch?" in raw_u:
+                                try:
+                                    cand = str((_pq(_up(raw_u).query).get("url") or [""])[0]).strip()
+                                    if cand.startswith(("http://", "https://")):
+                                        ext_u = cand
+                                except Exception:
+                                    pass
+                            elif raw_u.startswith(("http://", "https://")) and not any(d in raw_u.lower() for d in ("t.me/", "telegram.me/", "telegram.dog/")):
+                                ext_u = raw_u
+                            if ext_u:
+                                import hashlib as _hl
+                                sc = "ext_" + _hl.sha1(ext_u.encode("utf-8")).hexdigest()[:12]
                         if sc:
                             g_btns.append({
                                 "name": str(b.get("name") or b.get("text") or "Download").strip() or "Download",

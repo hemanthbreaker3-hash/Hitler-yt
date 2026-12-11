@@ -698,12 +698,21 @@ async def broadcast_autoupdate(page_doc: dict | None, client=None, new_groups: l
         return 0
 
 
-async def _build_autoupdate_get_files_url(page_doc: dict, target_groups: list[dict]) -> str | None:
-    from app.utils.helpers import extract_short_code_from_media_url, generate_short_code
+async def _build_autoupdate_get_files_url(page_doc: dict, target_groups: list[dict], client=None) -> str | None:
+    import hashlib
+    from urllib.parse import urlparse, parse_qs, unquote
+    from app.database.connection import files_col
+    from app.utils.helpers import extract_any_playable_short_code, generate_short_code
+
     runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
-    fs_user = str(runtime.get("filestore_bot_username") or "").strip().lstrip("@")
+    fs_user = (
+        str(runtime.get("filestore_bot_username") or "").strip().lstrip("@")
+        or str(getattr(settings, "FILESTORE_BOT_USERNAME", "") or "").strip().lstrip("@")
+        or str(getattr(getattr(client, "me", None), "username", "") or "").strip().lstrip("@")
+    )
     if not fs_user:
         return None
+
     codes: list[str] = []
     seen: set[str] = set()
     bundle_groups: list[dict] = []
@@ -715,12 +724,45 @@ async def _build_autoupdate_get_files_url(page_doc: dict, target_groups: list[di
         for b in (g.get("buttons") or []):
             if not isinstance(b, dict):
                 continue
-            raw_burl = str(b.get("url") or "").strip()
-            sc = extract_short_code_from_media_url(raw_burl)
-            if not sc and "start=file_" in raw_burl:
-                m_st = re.search(r"start=file_([A-Za-z0-9_-]{3,64})", raw_burl)
-                if m_st:
-                    sc = m_st.group(1)
+            raw_burl = str(b.get("url") or b.get("link") or "").strip()
+            sc = str(b.get("code") or "").strip() or extract_any_playable_short_code(raw_burl)
+            if not sc and raw_burl:
+                ext_url = ""
+                if "/watch/ext" in raw_burl or "/watch?" in raw_burl:
+                    try:
+                        qs = parse_qs(urlparse(raw_burl).query)
+                        cand_u = str((qs.get("url") or [""])[0]).strip()
+                        if cand_u.startswith(("http://", "https://")):
+                            ext_url = cand_u
+                    except Exception:
+                        pass
+                elif raw_burl.startswith(("http://", "https://")) and not any(d in raw_burl.lower() for d in ("t.me/", "telegram.me/", "telegram.dog/")):
+                    ext_url = raw_burl
+                if ext_url:
+                    sc = "ext_" + hashlib.sha1(ext_url.encode("utf-8")).hexdigest()[:12]
+                    try:
+                        path_name = unquote(urlparse(ext_url).path.rstrip("/").split("/")[-1]) or "video.mp4"
+                        await files_col.update_one(
+                            {"short_code": sc},
+                            {"$setOnInsert": {
+                                "file_id": sc,
+                                "file_unique_id": sc,
+                                "filename": str(b.get("name") or b.get("text") or path_name).strip() or path_name,
+                                "mime_type": "video/mp4",
+                                "file_size": 0,
+                                "uploader_id": 0,
+                                "created_at": datetime.datetime.utcnow(),
+                                "expiry_time": None,
+                                "access_count": 0,
+                                "short_code": sc,
+                                "chat_id": 0,
+                                "message_id": 0,
+                                "external_url": ext_url,
+                            }},
+                            upsert=True,
+                        )
+                    except Exception:
+                        pass
             if sc:
                 if sc not in seen:
                     seen.add(sc)
@@ -789,7 +831,7 @@ async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None, new_gr
     page_url = f"{base_url}/title/{slug}" if slug else base_url
 
     all_groups = [g for g in (page_doc.get("groups") or []) if isinstance(g, dict)]
-    get_files_url = await _build_autoupdate_get_files_url(page_doc, all_groups)
+    get_files_url = await _build_autoupdate_get_files_url(page_doc, all_groups, client=client)
 
     # Check Force Mini App setting from runtime doc for Row 2 button
     runtime_doc = await db.site_settings.find_one({"_id": "runtime"}) or {}

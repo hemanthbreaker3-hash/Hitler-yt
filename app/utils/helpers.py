@@ -259,11 +259,17 @@ def rewrite_page_groups_to_cloudflare(groups: list | None, cloudflare_base: str 
 
 
 def extract_any_playable_short_code(url: str | None) -> str | None:
-    """Extract short_code from /watch/, /dl/, /stream/, /remux/, or t.me?start=file_<code>."""
+    """Extract short_code from /watch/, /dl/, /stream/, /remux/, ?code=/path=, or t.me?start=..."""
     code = extract_short_code_from_media_url(url)
-    if code:
+    if code and code.lower() != "ext":
         return code
     if not url or not isinstance(url, str):
         return None
-    m = re.search(r"[?&]start=file_([A-Za-z0-9_-]{3,64})(?:&|$|#)", url.strip(), re.I)
-    return m.group(1) if m else None
+    raw = url.strip()
+    m = re.search(r"[?&]start=(?:file|watch|dl)_([A-Za-z0-9_-]{3,64})(?:&|$|#)", raw, re.I)
+    if m:
+        return m.group(1)
+    q = re.search(r"[?&](?:code|path)=([A-Za-z0-9_-]{3,64})(?:&|$|#)", raw, re.I)
+    if q and q.group(1).lower() != "ext":
+        return q.group(1)
+    return None

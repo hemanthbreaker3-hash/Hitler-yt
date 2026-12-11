@@ -229,5 +229,74 @@ class ProjectAuditTests(unittest.TestCase):
         asyncio.run(run_checks())
 
 
+
+    def test_autoupdate_get_files_manual_panel_links(self):
+        import asyncio, sys, types
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        fake_db = MagicMock()
+        fake_db.site_settings.find_one = AsyncMock(return_value={})
+        fake_db.filestore_bundles.update_one = AsyncMock()
+        fake_files_col = MagicMock()
+        fake_files_col.update_one = AsyncMock()
+
+        fake_db_mod = types.ModuleType("app.database.connection")
+        fake_db_mod.db = fake_db
+        fake_db_mod.files_col = fake_files_col
+        fake_db_mod.get_active_cloudflare_url = AsyncMock(return_value="")
+        fake_db_mod.get_watch_page_base_url = AsyncMock(return_value="")
+        fake_db_mod.get_admin_base_url = AsyncMock(return_value="")
+
+        fake_cfg = types.ModuleType("app.config")
+        fake_cfg.settings = types.SimpleNamespace(
+            FILESTORE_BOT_USERNAME="MyFileStoreBot",
+            BASE_URL="https://example.com",
+            WEBSITE_URL="https://example.com",
+            BRANDING="TestBrand",
+        )
+
+        fake_db_mod.settings = fake_cfg.settings
+        fake_cb_enums = types.ModuleType("cbgram.enums")
+        fake_cb_enums.ChatMemberStatus = MagicMock()
+        fake_cb_enums.ParseMode = MagicMock()
+        fake_cb_types = types.ModuleType("cbgram.types")
+        fake_cb_types.InputMediaPhoto = MagicMock()
+        fake_cb_types.InlineKeyboardMarkup = MagicMock()
+        fake_cb_types.InlineKeyboardButton = MagicMock()
+        with patch.dict(sys.modules, {
+            "app.database": types.ModuleType("app.database"),
+            "app.database.connection": fake_db_mod,
+            "app.config": fake_cfg,
+            "cbgram": types.ModuleType("cbgram"),
+            "cbgram.enums": fake_cb_enums,
+            "cbgram.types": fake_cb_types,
+            "app.utils.button_build": MagicMock(),
+        }):
+            import app.utils.autoupdate as au
+
+            async def run():
+                page = {
+                    "slug": "manual-movie",
+                    "title": "Manual Movie",
+                    "groups": [
+                        {
+                            "name": "Watch 1080p",
+                            "box": "watch",
+                            "buttons": [
+                                {"name": "Watch Direct", "url": "https://cdn.example.com/movie.mp4"},
+                                {"name": "Watch Code", "url": "/watch?code=abc12345"},
+                            ],
+                        }
+                    ],
+                }
+                url = await au._build_autoupdate_get_files_url(page, page["groups"])
+                self.assertIsNotNone(url)
+                self.assertTrue(url.startswith("https://t.me/MyFileStoreBot?start=grp_"))
+                fake_db.filestore_bundles.update_one.assert_awaited_once()
+                fake_files_col.update_one.assert_awaited_once()
+
+            asyncio.run(run())
+
+
 if __name__ == "__main__":
     unittest.main()

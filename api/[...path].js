@@ -5562,6 +5562,16 @@ export default async function handler(req, res) {
           updated_at: now,
         };
         await db.collection('catalog_pages').insertOne(doc);
+        if (cloudflareUrl && /^https?:\/\//i.test(cloudflareUrl)) {
+          fetch(`${cloudflareUrl.replace(/\/+$/, '')}/api/admin/autoupdate/trigger`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
+            },
+            body: JSON.stringify({ slug }),
+          }).catch(() => {});
+        }
         const webBase = state.vercel_url || '';
         sendJson(res, 200, { slug, url: `${webBase}/title/${slug}` });
         return;
@@ -5594,7 +5604,19 @@ export default async function handler(req, res) {
           };
           const result = await db.collection('catalog_pages').updateOne({ slug }, { $set: updateDoc });
           if (!result.matchedCount) sendJson(res, 404, { detail: 'Page not found' });
-          else sendJson(res, 200, { ok: true, groups });
+          else {
+            if (cloudflareUrl && /^https?:\/\//i.test(cloudflareUrl)) {
+              fetch(`${cloudflareUrl.replace(/\/+$/, '')}/api/admin/autoupdate/trigger`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
+                },
+                body: JSON.stringify({ slug }),
+              }).catch(() => {});
+            }
+            sendJson(res, 200, { ok: true, groups });
+          }
           return;
         }
         if (req.method === 'DELETE') {

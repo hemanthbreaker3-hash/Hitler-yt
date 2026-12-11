@@ -916,6 +916,27 @@ async def edit_page(slug: str, data: PageInput, _: bool = Depends(admin_auth)):
     return {'ok': True, 'groups': doc['groups']}
 
 
+
+
+@router.post('/api/admin/autoupdate/trigger')
+async def trigger_autoupdate_endpoint(request: Request, _: bool = Depends(admin_auth)):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    slug = str((body or {}).get('slug') or '').strip()
+    if not slug:
+        raise HTTPException(400, 'slug is required')
+    doc = await pages.find_one({'slug': slug})
+    if not doc:
+        raise HTTPException(404, 'Page not found')
+    if doc.get('published'):
+        import asyncio
+        from app.utils.autoupdate import broadcast_autoupdate
+        asyncio.create_task(broadcast_autoupdate(doc))
+    return {'ok': True, 'slug': slug}
+
+
 @router.delete('/api/admin/pages/{slug}')
 async def delete_page(slug: str, _: bool = Depends(admin_auth)):
     result = await pages.delete_one({'slug': slug})
