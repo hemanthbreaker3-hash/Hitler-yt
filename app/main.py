@@ -62,7 +62,7 @@ async def lifespan(app: FastAPI):
         # Background: fill landscape backdrops for existing catalog pages from TMDB
         async def _bg_backfill():
             try:
-                await backfill_tmdb_backdrops(limit=100)
+                await backfill_tmdb_backdrops(limit=500)
             except Exception:
                 pass
         import asyncio as _asyncio

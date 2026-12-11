@@ -298,5 +298,114 @@ class ProjectAuditTests(unittest.TestCase):
             asyncio.run(run())
 
 
+    def test_autoupdate_skips_new_empty_page_when_not_forced(self):
+        import asyncio, sys, types
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        fake_db_mod = types.ModuleType("app.database.connection")
+        fake_db_mod.db = MagicMock()
+        fake_db_mod.files_col = MagicMock()
+        fake_db_mod.get_active_cloudflare_url = AsyncMock(return_value="")
+        fake_db_mod.get_watch_page_base_url = AsyncMock(return_value="https://example.com")
+        fake_db_mod.get_admin_base_url = AsyncMock(return_value="")
+
+        fake_cfg = types.ModuleType("app.config")
+        fake_cfg.settings = types.SimpleNamespace(
+            FILESTORE_BOT_USERNAME="MyFileStoreBot",
+            BASE_URL="https://example.com",
+            WEBSITE_URL="https://example.com",
+            BRANDING="TestBrand",
+            BOT_TOKEN="123:ABC",
+        )
+        fake_db_mod.settings = fake_cfg.settings
+        fake_cb_enums = types.ModuleType("cbgram.enums")
+        fake_cb_enums.ChatMemberStatus = MagicMock()
+        fake_cb_enums.ParseMode = MagicMock()
+        fake_cb_types = types.ModuleType("cbgram.types")
+        fake_cb_types.InputMediaPhoto = MagicMock()
+        fake_cb_types.InlineKeyboardMarkup = MagicMock()
+        fake_cb_types.InlineKeyboardButton = MagicMock()
+
+        with patch.dict(sys.modules, {
+            "app.database": types.ModuleType("app.database"),
+            "app.database.connection": fake_db_mod,
+            "app.config": fake_cfg,
+            "cbgram": types.ModuleType("cbgram"),
+            "cbgram.enums": fake_cb_enums,
+            "cbgram.types": fake_cb_types,
+            "app.utils.button_build": MagicMock(),
+        }):
+            import importlib
+            import app.utils.autoupdate as au
+            au = importlib.reload(au)
+
+            async def run():
+                empty_page = {"slug": "new-empty", "title": "New Empty", "published": True, "groups": []}
+                sent = await au._broadcast_autoupdate_inner(empty_page, client=MagicMock(), force=False)
+                self.assertEqual(sent, 0)
+
+            asyncio.run(run())
+
+    def test_create_page_endpoints_do_not_trigger_autoupdate(self):
+        cms_src = (ROOT / "app" / "cms.py").read_text(encoding="utf-8")
+        post_section = cms_src.split("@router.put('/api/admin/pages/{slug}')")[0].split("@router.post('/api/admin/pages')")[1]
+        self.assertNotIn("broadcast_autoupdate", post_section)
+
+        api_src = (ROOT / "api" / "[...path].js").read_text(encoding="utf-8")
+        js_post = api_src.split("if (pathname.startsWith('/api/admin/pages/'))")[0].split("if (pathname === '/api/admin/pages' && req.method === 'POST')")[1]
+        self.assertNotIn("autoupdate/trigger", js_post)
+
+    def test_filestore_autodelete_notice_and_duration_helper(self):
+        bot_src = (ROOT / "app" / "bot" / "main.py").read_text(encoding="utf-8")
+        self.assertIn("def _format_duration_human(", bot_src)
+        self.assertIn("async def _send_autodelete_notice(", bot_src)
+        self.assertIn("Please forward or save all files now", bot_src)
+        # Ensure _format_duration_human formats common durations accurately
+        ns = {}
+        start = bot_src.index("def _format_duration_human(")
+        end = bot_src.index("\n\nasync def _send_autodelete_notice(")
+        exec(bot_src[start:end], ns)
+        fn = ns["_format_duration_human"]
+        self.assertEqual(fn(0), "Off")
+        self.assertEqual(fn(45), "45 seconds")
+        self.assertEqual(fn(300), "5 minutes")
+        self.assertEqual(fn(3600), "1 hour")
+        self.assertEqual(fn(86400), "1 day")
+        self.assertEqual(fn(5400), "1 hour 30 minutes")
+
+
+    def test_tmdb_english_title_image_selection_and_fallback(self):
+        cms_src = (ROOT / "app" / "cms.py").read_text(encoding="utf-8")
+        api_src = (ROOT / "api" / "[...path].js").read_text(encoding="utf-8")
+        bot_src = (ROOT / "app" / "bot" / "main.py").read_text(encoding="utf-8")
+
+        self.assertNotIn("hi,ja,ko,te,ta", cms_src)
+        self.assertNotIn("hi,ja,ko,te,ta", api_src)
+        self.assertIn("backdrop_lang_en_v2", cms_src)
+        self.assertIn("backdrop_lang_en_v2", api_src)
+        self.assertIn("include_image_language", bot_src)
+
+        ns = {}
+        start = cms_src.index("def _pick_tmdb_en_image(")
+        end = cms_src.index("\n\nasync def backfill_tmdb_backdrops(")
+        exec(cms_src[start:end], ns)
+        pick = ns["_pick_tmdb_en_image"]
+
+        items_with_en = [
+            {"file_path": "/ja.jpg", "iso_639_1": "ja"},
+            {"file_path": "/en.jpg", "iso_639_1": "en"},
+            {"file_path": "/none.jpg", "iso_639_1": None},
+        ]
+        self.assertEqual(pick(items_with_en, "/normal.jpg"), "/en.jpg")
+
+        items_no_en = [
+            {"file_path": "/ja.jpg", "iso_639_1": "ja"},
+            {"file_path": "/hi.jpg", "iso_639_1": "hi"},
+            {"file_path": "/none.jpg", "iso_639_1": None},
+        ]
+        self.assertEqual(pick(items_no_en, "/normal.jpg"), "/normal.jpg")
+        self.assertEqual(pick([], "/normal.jpg"), "/normal.jpg")
+
+
 if __name__ == "__main__":
     unittest.main()

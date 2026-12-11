@@ -434,7 +434,15 @@ async function syncVercelWebsiteUrls(req, db) {
 }
 
 
-/** Fill missing landscape backdrop_path from TMDB for existing catalog pages (throttled). */
+function pickTmdbEnImage(items, fallback = '') {
+  if (Array.isArray(items)) {
+    const enItem = items.find(x => x && x.file_path && x.iso_639_1 === 'en');
+    if (enItem && enItem.file_path) return String(enItem.file_path);
+  }
+  return String(fallback || '');
+}
+
+/** Fill missing or non-English landscape backdrop_path from TMDB for existing catalog pages (throttled). */
 let _backdropBackfillAt = 0;
 async function ensureTmdbBackdrops(db, tmdbKeyOverride) {
   const now = Date.now();
@@ -455,10 +463,11 @@ async function ensureTmdbBackdrops(db, tmdbKeyOverride) {
           { backdrop_path: { $exists: false } },
           { backdrop_path: null },
           { backdrop_path: '' },
+          { backdrop_lang_en_v2: { $ne: true } },
         ],
       },
       { projection: { slug: 1, tmdb_id: 1, media_type: 1, title: 1, poster_path: 1 } }
-    ).limit(60).toArray();
+    ).limit(100).toArray();
     if (!missing.length) return;
     for (const row of missing) {
       let tid = row.tmdb_id;
@@ -496,22 +505,21 @@ async function ensureTmdbBackdrops(db, tmdbKeyOverride) {
         }
         if (!data) continue;
         let backdrop = data.backdrop_path || '';
+        let poster = data.poster_path || '';
         try {
           const mtImg = (data.media_type === 'tv' || mediaType === 'tv') ? 'tv' : 'movie';
-          const ir = await fetch('https://api.themoviedb.org/3/' + mtImg + '/' + tid + '/images?api_key=' + encodeURIComponent(tmdbKey) + '&include_image_language=en,hi,ja,ko,te,ta,null', { signal: AbortSignal.timeout(5000) });
+          const ir = await fetch('https://api.themoviedb.org/3/' + mtImg + '/' + tid + '/images?api_key=' + encodeURIComponent(tmdbKey) + '&include_image_language=en,null', { signal: AbortSignal.timeout(5000) });
           if (ir.ok) {
             const ij = await ir.json();
-            const bds = Array.isArray(ij.backdrops) ? ij.backdrops : [];
-            const enBd = bds.find(x => x && x.file_path && x.iso_639_1 === 'en') || bds.find(x => x && x.file_path && x.iso_639_1);
-            if (enBd && enBd.file_path) backdrop = enBd.file_path;
+            backdrop = pickTmdbEnImage(ij.backdrops, backdrop);
+            poster = pickTmdbEnImage(ij.posters, poster);
           }
         } catch (_) {}
-        const poster = data.poster_path || '';
         if (!backdrop && !poster) continue;
-        const patch = { updated_at: new Date() };
+        const patch = { backdrop_lang_en: true, backdrop_lang_en_v2: true, updated_at: new Date() };
         if (backdrop) patch.backdrop_path = backdrop;
         if (tid && !row.tmdb_id) patch.tmdb_id = Number(tid) || tid;
-        if (poster && !row.poster_path) patch.poster_path = poster;
+        if (poster && (!row.poster_path || String(row.poster_path).startsWith('/'))) patch.poster_path = poster;
         if (slug) {
           await db.collection('catalog_pages').updateOne({ slug }, { $set: patch }).catch(() => {});
         } else if (tid) {
@@ -5408,16 +5416,16 @@ export default async function handler(req, res) {
         if (!tmdbKey) return json(res, 503, { error: 'TMDB not configured' });
         try {
           if (slugParam) {
-            const bySlug = await db.collection('catalog_pages').findOne({ slug: slugParam }, { projection: { backdrop_path: 1, poster_path: 1, tmdb_id: 1 } });
-            if (bySlug && bySlug.backdrop_path) {
+            const bySlug = await db.collection('catalog_pages').findOne({ slug: slugParam }, { projection: { backdrop_path: 1, poster_path: 1, tmdb_id: 1, backdrop_lang_en_v2: 1 } });
+            if (bySlug && bySlug.backdrop_path && bySlug.backdrop_lang_en_v2) {
               return json(res, 200, { backdrop_path: bySlug.backdrop_path, poster_path: bySlug.poster_path || '', tmdb_id: bySlug.tmdb_id || null });
             }
           }
           if (id && /^\d+$/.test(id)) {
             const idNum = Number(id);
             const idQuery = { $or: [{ tmdb_id: idNum }, { tmdb_id: String(idNum) }, { tmdb_id: id }] };
-            const page = await db.collection('catalog_pages').findOne(idQuery, { projection: { backdrop_path: 1, poster_path: 1 } });
-            if (page && page.backdrop_path) {
+            const page = await db.collection('catalog_pages').findOne(idQuery, { projection: { backdrop_path: 1, poster_path: 1, backdrop_lang_en_v2: 1 } });
+            if (page && page.backdrop_path && page.backdrop_lang_en_v2) {
               return json(res, 200, { backdrop_path: page.backdrop_path, poster_path: page.poster_path || '', tmdb_id: idNum });
             }
           }
@@ -5451,18 +5459,17 @@ export default async function handler(req, res) {
           }
           if (!data) return json(res, 502, { error: 'TMDB fetch failed' });
           let backdrop = data.backdrop_path || '';
+          let poster = data.poster_path || '';
           try {
-            const imgRes = await fetch('https://api.themoviedb.org/3/' + (data.media_type === 'tv' || mediaType === 'tv' ? 'tv' : 'movie') + '/' + (resolvedId || id) + '/images?api_key=' + encodeURIComponent(tmdbKey) + '&include_image_language=en,hi,ja,ko,te,ta,null', { signal: AbortSignal.timeout(5000) });
+            const imgRes = await fetch('https://api.themoviedb.org/3/' + (data.media_type === 'tv' || mediaType === 'tv' ? 'tv' : 'movie') + '/' + (resolvedId || id) + '/images?api_key=' + encodeURIComponent(tmdbKey) + '&include_image_language=en,null', { signal: AbortSignal.timeout(5000) });
             if (imgRes.ok) {
               const imgJson = await imgRes.json();
-              const bds = Array.isArray(imgJson.backdrops) ? imgJson.backdrops : [];
-              const titled = bds.find(b => b && b.file_path && b.iso_639_1 === 'en') || bds.find(b => b && b.file_path && b.iso_639_1);
-              if (titled && titled.file_path) backdrop = titled.file_path;
+              backdrop = pickTmdbEnImage(imgJson.backdrops, backdrop);
+              poster = pickTmdbEnImage(imgJson.posters, poster);
             }
           } catch (_) {}
-          const poster = data.poster_path || '';
           if (backdrop || poster || resolvedId) {
-            const patch = { updated_at: new Date() };
+            const patch = { backdrop_lang_en: true, backdrop_lang_en_v2: true, updated_at: new Date() };
             if (backdrop) patch.backdrop_path = backdrop;
             if (poster) patch.poster_path = poster;
             if (resolvedId) patch.tmdb_id = resolvedId;
@@ -5490,6 +5497,7 @@ export default async function handler(req, res) {
         tmdbUrl.searchParams.set('api_key', tmdbKey);
         tmdbUrl.searchParams.set('query', q);
         tmdbUrl.searchParams.set('include_adult', 'false');
+        tmdbUrl.searchParams.set('language', 'en-US');
         const r = await fetch(tmdbUrl.toString());
         if (!r.ok) {
           sendJson(res, 502, { detail: `TMDB search failed with HTTP ${r.status}` });
@@ -5557,21 +5565,30 @@ export default async function handler(req, res) {
           imdb_id: String(body.imdb_id || ''),
           genres: Array.isArray(body.genres) ? body.genres : [],
           runtime: body.runtime || null,
+          backdrop_lang_en: true,
+          backdrop_lang_en_v2: true,
           published: true,
           created_at: now,
           updated_at: now,
         };
-        await db.collection('catalog_pages').insertOne(doc);
-        if (cloudflareUrl && /^https?:\/\//i.test(cloudflareUrl)) {
-          fetch(`${cloudflareUrl.replace(/\/+$/, '')}/api/admin/autoupdate/trigger`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
-            },
-            body: JSON.stringify({ slug }),
-          }).catch(() => {});
+        if (body.tmdb_id) {
+          const tmdbKeyPost = String(process.env.TMDB_API_KEY || state._raw_map?.tmdb_api_key || '').trim();
+          if (tmdbKeyPost) {
+            try {
+              const ep = body.media_type === 'tv' ? 'tv' : 'movie';
+              const dr = await fetch(`https://api.themoviedb.org/3/${ep}/${encodeURIComponent(body.tmdb_id)}?api_key=${encodeURIComponent(tmdbKeyPost)}&append_to_response=images&language=en-US&include_image_language=en,null`, { signal: AbortSignal.timeout(6000) });
+              if (dr.ok) {
+                const mj = await dr.json();
+                const imgs = mj.images || {};
+                const enBd = pickTmdbEnImage(imgs.backdrops, mj.backdrop_path || '');
+                const enPs = pickTmdbEnImage(imgs.posters, mj.poster_path || '');
+                if (enBd && (!doc.backdrop_path || doc.backdrop_path.startsWith('/'))) doc.backdrop_path = enBd;
+                if (enPs && (!doc.poster_path || doc.poster_path.startsWith('/'))) doc.poster_path = enPs;
+              }
+            } catch (_) {}
+          }
         }
+        await db.collection('catalog_pages').insertOne(doc);
         const webBase = state.vercel_url || '';
         sendJson(res, 200, { slug, url: `${webBase}/title/${slug}` });
         return;
@@ -5600,6 +5617,8 @@ export default async function handler(req, res) {
             category_ids: categoryIds,
             category_slugs: categoryIds,
             groups,
+            backdrop_lang_en: true,
+            backdrop_lang_en_v2: true,
             updated_at: new Date(),
           };
           const result = await db.collection('catalog_pages').updateOne({ slug }, { $set: updateDoc });

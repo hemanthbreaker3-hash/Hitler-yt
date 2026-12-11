@@ -311,6 +311,52 @@ async def _auto_delete_messages(client, chat_id: int, message_ids: list[int], de
         logger.debug("auto-delete failed: %s", e)
 
 
+def _format_duration_human(seconds: int) -> str:
+    """Format a positive duration in seconds into a natural human-readable string."""
+    sec = max(0, int(seconds or 0))
+    if sec <= 0:
+        return "Off"
+    parts: list[str] = []
+    days, rem = divmod(sec, 86400)
+    hours, rem = divmod(rem, 3600)
+    mins, secs = divmod(rem, 60)
+    if days:
+        parts.append(f"{days} {'day' if days == 1 else 'days'}")
+    if hours:
+        parts.append(f"{hours} {'hour' if hours == 1 else 'hours'}")
+    if mins:
+        parts.append(f"{mins} {'minute' if mins == 1 else 'minutes'}")
+    if secs:
+        parts.append(f"{secs} {'second' if secs == 1 else 'seconds'}")
+    return " ".join(parts) if parts else "0 seconds"
+
+
+async def _send_autodelete_notice(client, user_id: int, reply_to_message: Message | None = None) -> None:
+    """If auto-delete is enabled, send one post-delivery notice and schedule it for auto-deletion."""
+    delay_sec = await get_filestore_auto_delete_seconds()
+    if not delay_sec or delay_sec <= 0:
+        return
+    dur_txt = _format_duration_human(delay_sec)
+    notice_text = (
+        "⚠️ <b>Important:</b> Please forward or save all files now — "
+        f"these files will be deleted in <b>{html.escape(dur_txt)}</b>."
+    )
+    notice = None
+    try:
+        if reply_to_message:
+            try:
+                notice = await reply_to_message.reply(notice_text, parse_mode=ParseMode.HTML)
+            except Exception:
+                notice = None
+        if notice is None:
+            notice = await client.send_message(user_id, notice_text, parse_mode=ParseMode.HTML)
+    except Exception as exc:
+        logger.debug("auto-delete notice failed: %s", exc)
+        return
+    if getattr(notice, "id", None):
+        asyncio.create_task(_auto_delete_messages(client, user_id, [notice.id], delay_sec))
+
+
 async def _resolve_preferred_base_url() -> str:
     """Return permanent /baseurl override first, then watch/website/tunnel URL for all bots."""
     try:
@@ -595,6 +641,8 @@ async def deliver_filestore_bundle(client, user_id: int, bundle_token: str, repl
         except Exception as exc:
             last_err = str(exc)
             logger.warning("Bundle delivery failed for code=%s: %s", code, exc)
+    if delivered > 0:
+        await _send_autodelete_notice(client, user_id, reply_to_message=reply_to_message)
     return delivered, last_err
 
 
@@ -898,6 +946,7 @@ async def _fs_show_bundle_entry(client, user_id: int, bundle_token: str, reply_t
             if not fdata:
                 return 0, "File missing from database."
             await deliver_filestore_file(client, user_id, fdata, reply_to_message=reply_to_message)
+            await _send_autodelete_notice(client, user_id, reply_to_message=reply_to_message)
             return 1, None
         text, kb = _fs_build_switch_kb(tok, title, groups[0], 0, skey=None, has_seasons=False)
         if reply_to_message:
@@ -923,6 +972,7 @@ async def _fs_show_bundle_entry(client, user_id: int, bundle_token: str, reply_t
                     sent_cnt += 1
                     await asyncio.sleep(0.15)
             if sent_cnt > 0:
+                await _send_autodelete_notice(client, user_id, reply_to_message=reply_to_message)
                 return sent_cnt, None
 
     sections = _fs_parse_bundle_sections(groups)
@@ -1002,7 +1052,7 @@ async def _handle_fsnav_callback(client, callback: CallbackQuery) -> None:
                         break
         if not codes_to_send:
             return await callback.answer("No files matched that quality.", show_alert=True)
-        await callback.answer(f"📤 Sending {len(codes_to_send)} {quals[q_idx]} file(s)…")
+        await callback.answer(f"📤 Sending {len(codes_to_send)} {quals[q_idx]} {'file' if len(codes_to_send) == 1 else 'files'}…")
         sent_cnt = 0
         for sc in codes_to_send:
             fdata = await files_col.find_one({"short_code": sc})
@@ -1014,6 +1064,7 @@ async def _handle_fsnav_callback(client, callback: CallbackQuery) -> None:
                 except Exception as exc:
                     logger.warning("bulkq delivery failed for %s: %s", sc, exc)
         if sent_cnt > 0:
+            await _send_autodelete_notice(client, uid)
             await record_filestore_user(user, delivered=True)
         return
 
@@ -1034,6 +1085,7 @@ async def _handle_fsnav_callback(client, callback: CallbackQuery) -> None:
         await callback.answer("📤 Sending file…")
         try:
             await deliver_filestore_file(client, uid, fdata)
+            await _send_autodelete_notice(client, uid)
             await record_filestore_user(user, delivered=True)
         except Exception as exc:
             await callback.message.reply(f"❌ <b>Could not deliver file:</b> <code>{html.escape(str(exc)[:200])}</code>", parse_mode=ParseMode.HTML)
@@ -1696,6 +1748,7 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
                 return
             try:
                 await deliver_filestore_file(c, uid, file_data, message)
+                await _send_autodelete_notice(c, uid, message)
                 await record_filestore_user(user, delivered=True)
             except Exception as e:
                 logger.exception("FileStore secondary delivery failed: %s", e)
@@ -1704,9 +1757,9 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
                     "❌ <b>Could not deliver this file</b>\n\n"
                     f"<code>{err}</code>\n\n"
                     "> Possible causes:\n"
-                    "> • Bot cannot access the <b>source</b> channel/message (add bot as member/admin there)\n"
-                    "> • Original message was deleted from Telegram\n"
-                    "> • file_id expired — re-run <code>/batch</code> or <code>/genlink</code> on the source",
+                    "> • The bot cannot access the <b>source</b> channel/message (add the bot as a member/admin there)\n"
+                    "> • The original message was deleted from Telegram\n"
+                    "> • The file_id expired — re-run <code>/batch</code> or <code>/genlink</code> on the source",
                     parse_mode=ParseMode.HTML,
                 )
 
@@ -1754,6 +1807,7 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
                         pass
                     try:
                         await deliver_filestore_file(c, uid, file_data, callback.message)
+                        await _send_autodelete_notice(c, uid, callback.message)
                         await record_filestore_user(user, delivered=True)
                         return
                     except Exception as e:
@@ -2504,15 +2558,16 @@ def register_handlers(bot):
                     try:
                         ok = await deliver_filestore_file(client, user_id, file_data, message)
                         if ok:
+                            await _send_autodelete_notice(client, user_id, message)
                             await record_filestore_user(message.from_user, delivered=True)
                             return
                         return await message.reply(
                             "❌ **Could not deliver this file**\n\n"
                             "> Possible causes:\n"
-                            "> • Bot cannot access the **source** channel/message (add bot as member/admin there)\n"
-                            "> • Original message was deleted from Telegram\n"
-                            "> • file_id expired — re-run `/batch` or `/link` on the source\n\n"
-                            "> Storage channel (`CHANNEL_ID`) is **optional**. Access to the source chat is enough."
+                            "> • The bot cannot access the **source** channel/message (add the bot as a member/admin there)\n"
+                            "> • The original message was deleted from Telegram\n"
+                            "> • The file_id expired — re-run `/batch` or `/link` on the source\n\n"
+                            "> The storage channel (`CHANNEL_ID`) is **optional**. Access to the source chat is enough."
                         )
                     except Exception as e:
                         logger.exception("FileStore delivery failed for short_code=%s: %s", code, e)
@@ -2608,11 +2663,11 @@ def register_handlers(bot):
                 await message.delete()
             except Exception:
                 pass
-            status_msg = await message.reply("⚡ **Validating & starting helper bot token(s)...**")
+            status_msg = await message.reply("⚡ **Validating & starting helper bot tokens...**")
             added, errors = await _process_and_save_bot_tokens(parts[1], user.id)
             summary_lines = []
             if added:
-                summary_lines.append(f"✅ **Added & Started {len(added)} Helper Bot(s):**")
+                summary_lines.append(f"✅ **Added & Started {len(added)} Helper {'Bot' if len(added) == 1 else 'Bots'}:**")
                 for m in added:
                     summary_lines.append(f"• @{html.escape(m.get('username') or '')} (`{m['bot_id']}`)")
             if errors:
@@ -2720,12 +2775,12 @@ def register_handlers(bot):
         except Exception:
             pass
 
-        status_msg = await message.reply(f"⚡ **Connecting & saving {len(matches)} helper bot token(s)...**")
+        status_msg = await message.reply(f"⚡ **Connecting & saving {len(matches)} helper bot {'token' if len(matches) == 1 else 'tokens'}...**")
         added, errors = await _process_and_save_bot_tokens(raw_text, user.id)
 
         lines = []
         if added:
-            lines.append(f"✅ **Successfully Added {len(added)} Helper Bot(s) to Download Booster Pool:**")
+            lines.append(f"✅ **Successfully Added {len(added)} Helper {'Bot' if len(added) == 1 else 'Bots'} to the Download Booster Pool:**")
             for m in added:
                 lines.append(f"• 🤖 @{html.escape(m.get('username') or '')} (`{m['bot_id']}`)")
         if errors:
@@ -3325,7 +3380,7 @@ def register_handlers(bot):
                 except ValueError:
                     base_url = None
             if not base_url:
-                return await status.edit_text("⚠️ Media access is confirmed, but the public link host is not configured yet. Set /baseurl and retry.")
+                return await status.edit_text("⚠️ Media access is confirmed, but the public link host is not configured yet. Set /baseurl and try again.")
 
             links, buttons = [], []
             fs_username = (runtime_cfg.get("filestore_bot_username") or "").strip().lstrip("@")
@@ -3356,7 +3411,7 @@ def register_handlers(bot):
             logger.info("Telegram source link could not be accessed for user %s: %s", user.id, exc)
             reason = str(exc).lower()
             if any(term in reason for term in ("peer_id_invalid", "chat not found", "channel_private", "user_not_participant", "private")):
-                detail = "The bot cannot access this private channel/chat. Add the bot to the channel with permission to read messages, then retry."
+                detail = "The bot cannot access this private channel/chat. Add the bot to the channel with permission to read messages, then try again."
             else:
                 detail = "Telegram could not return that message to this bot. Check that the link is correct and the bot can access the channel."
             try:
@@ -3428,7 +3483,7 @@ def register_handlers(bot):
             ) as http:
                 response = await http.get(
                     f"https://api.themoviedb.org/3/search/{media_filter}",
-                    params={"api_key": api_key, "query": query_text, "include_adult": "false", "page": 1},
+                    params={"api_key": api_key, "query": query_text, "include_adult": "false", "language": "en-US", "page": 1},
                 )
                 response.raise_for_status()
                 payload = response.json()
@@ -3524,16 +3579,27 @@ def register_handlers(bot):
                     async with httpx.AsyncClient(timeout=15) as http:
                         detail = await http.get(
                             f"https://api.themoviedb.org/3/{endpoint}/{pending['tmdb_id']}",
-                            params={"api_key": tmdb_key, "append_to_response": "external_ids"},
+                            params={
+                                "api_key": tmdb_key,
+                                "append_to_response": "external_ids,images",
+                                "language": "en-US",
+                                "include_image_language": "en,null",
+                            },
                         )
                         detail.raise_for_status()
                         metadata = detail.json()
+                    imgs = metadata.get("images") or {}
+                    en_bd = next((x.get("file_path") for x in (imgs.get("backdrops") or []) if isinstance(x, dict) and x.get("file_path") and x.get("iso_639_1") == "en"), None)
+                    en_ps = next((x.get("file_path") for x in (imgs.get("posters") or []) if isinstance(x, dict) and x.get("file_path") and x.get("iso_639_1") == "en"), None)
                     extra = {
                         "genres": [g.get("name", "") for g in metadata.get("genres", [])],
                         "imdb_id": (metadata.get("external_ids") or {}).get("imdb_id") or metadata.get("imdb_id", ""),
                         "runtime": metadata.get("runtime") or (metadata.get("episode_run_time") or [None])[0],
                         "tagline": metadata.get("tagline", ""),
-                        "backdrop_path": metadata.get("backdrop_path") or pending.get("backdrop_path", ""),
+                        "backdrop_path": en_bd or metadata.get("backdrop_path") or pending.get("backdrop_path", ""),
+                        "poster_path": en_ps or metadata.get("poster_path") or pending.get("poster_path", ""),
+                        "backdrop_lang_en": True,
+                        "backdrop_lang_en_v2": True,
                     }
                 except Exception:
                     logger.exception("TMDB details lookup failed; publishing search metadata only")
@@ -3553,11 +3619,6 @@ def register_handlers(bot):
                 **extra,
             }
             await db.catalog_pages.insert_one(new_page_doc)
-            try:
-                from app.utils.autoupdate import broadcast_autoupdate
-                asyncio.create_task(broadcast_autoupdate(new_page_doc, client=client))
-            except Exception:
-                pass
             await db.cms_pending.delete_one({"_id": pending_id})
             web_base = (
                 (await get_watch_page_base_url())
@@ -4744,6 +4805,7 @@ def register_handlers(bot):
                         pass
                     try:
                         await deliver_filestore_file(client, user.id, file_data, callback.message)
+                        await _send_autodelete_notice(client, user.id, callback.message)
                         await record_filestore_user(user, delivered=True)
                         return
                     except Exception as e:
@@ -4961,7 +5023,7 @@ def register_handlers(bot):
         """Manually post an existing catalog page (with all existing groups & auto-detected audio) to /autoubdate channels."""
         user = message.from_user
         if not user or not _is_admin_user(user.id):
-            return await message.reply("⛔ Admin only command.")
+            return await message.reply("🚫 Admins only.")
 
         raw = (message.text or "").strip()
         parts = raw.split(maxsplit=1)
@@ -5697,7 +5759,7 @@ def register_handlers(bot):
                 f"<code>2. Another Group</code>\n"
                 f"<code>Stream: https://...</code>\n"
                 f"<code>Mirror: https://...</code>\n\n"
-                f"📥 Bot will collect every message you send.\n"
+                f"📥 The bot will collect every message you send.\n"
                 f"✅ When finished, send <b>/done</b> to add all collected groups to the page (or /cancel to abort).",
                 parse_mode=ParseMode.HTML,
             )
@@ -5914,7 +5976,7 @@ def register_handlers(bot):
         elif action == "done":
             if not st["home"] and not st["page"]:
                 return await callback.answer("Select Home Grid Image, Page Image, or Both first!", show_alert=True)
-            patch = {"updated_at": datetime.datetime.now(datetime.timezone.utc)}
+            patch = {"backdrop_lang_en": True, "backdrop_lang_en_v2": True, "updated_at": datetime.datetime.now(datetime.timezone.utc)}
             updated_targets = []
             if st["home"]:
                 patch["backdrop_path"] = st["image_url"]
@@ -6347,7 +6409,7 @@ def register_handlers(bot):
             )
             base_url = str(base_url or "").rstrip("/")
             if not base_url:
-                return await status.edit_text("❌ No public website URL configured. Set /baseurl and retry.")
+                return await status.edit_text("❌ No public website URL configured. Set /baseurl and try again.")
 
             runtime_cfg = await db.site_settings.find_one({"_id": "runtime"}) or {}
             downloads_enabled = runtime_cfg.get("downloads_enabled", True)
@@ -7099,7 +7161,7 @@ def register_handlers(bot):
     async def button_cmd(client, message: Message):
         user = message.from_user
         if not user or not _is_admin_user(user.id):
-            return await message.reply("⛔ Admin only command.")
+            return await message.reply("🚫 Admins only.")
 
         cfg = await _get_button_config()
         replied = message.reply_to_message
@@ -7189,7 +7251,7 @@ def register_handlers(bot):
     async def _button_panel_cb_inner(client, cq: CallbackQuery):
         user = cq.from_user
         if not user or not _is_admin_user(user.id):
-            return await cq.answer("⛔ Admin only.", show_alert=True)
+            return await cq.answer("🚫 Admins only.", show_alert=True)
         action = (cq.data or "").split(":", 1)[1]
         cfg = await _get_button_config()
 

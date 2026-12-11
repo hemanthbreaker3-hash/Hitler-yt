@@ -205,7 +205,15 @@ async def get_settings():
 
 
 
-async def backfill_tmdb_backdrops(limit: int = 200) -> int:
+def _pick_tmdb_en_image(items: list[dict] | None, fallback: str = '') -> str:
+    """Pick an English-titled TMDB image (iso_639_1 == 'en'); otherwise use normal fallback."""
+    for item in (items or []):
+        if isinstance(item, dict) and item.get('file_path') and item.get('iso_639_1') == 'en':
+            return str(item['file_path'])
+    return str(fallback or '')
+
+
+async def backfill_tmdb_backdrops(limit: int = 500) -> int:
     """On startup: fetch TMDB landscape backdrops for catalog pages missing them."""
     key = getattr(settings, 'TMDB_API_KEY', None) or ''
     if not key:
@@ -223,7 +231,7 @@ async def backfill_tmdb_backdrops(limit: int = 200) -> int:
                     {'backdrop_path': {'$exists': False}},
                     {'backdrop_path': None},
                     {'backdrop_path': ''},
-                    {'backdrop_lang_en': {'$ne': True}},
+                    {'backdrop_lang_en_v2': {'$ne': True}},
                 ],
             },
             {'tmdb_id': 1, 'media_type': 1, 'title': 1, 'slug': 1},
@@ -274,26 +282,22 @@ async def backfill_tmdb_backdrops(limit: int = 200) -> int:
                     if not data:
                         continue
                     backdrop = data.get('backdrop_path') or ''
+                    poster = data.get('poster_path') or ''
                     try:
                         mt_img = 'tv' if (data.get('media_type') == 'tv' or media_type == 'tv') else 'movie'
                         ir = await client.get(
                             f'https://api.themoviedb.org/3/{mt_img}/{int(tid)}/images',
-                            params={'api_key': key, 'include_image_language': 'en,hi,ja,ko,te,ta,null'},
+                            params={'api_key': key, 'include_image_language': 'en,null'},
                         )
                         if ir.status_code == 200:
-                            bds = ir.json().get('backdrops') or []
-                            en_bd = next((x for x in bds if x.get('file_path') and x.get('iso_639_1') == 'en'), None)
-                            any_lang_bd = next((x for x in bds if x.get('file_path') and x.get('iso_639_1')), None)
-                            if en_bd:
-                                backdrop = en_bd['file_path']
-                            elif any_lang_bd:
-                                backdrop = any_lang_bd['file_path']
+                            ij = ir.json()
+                            backdrop = _pick_tmdb_en_image(ij.get('backdrops') or [], backdrop)
+                            poster = _pick_tmdb_en_image(ij.get('posters') or [], poster)
                     except Exception:
                         pass
-                    poster = data.get('poster_path') or ''
                     if not backdrop and not poster:
                         continue
-                    patch = {'backdrop_lang_en': True, 'updated_at': datetime.now(timezone.utc)}
+                    patch = {'backdrop_lang_en': True, 'backdrop_lang_en_v2': True, 'updated_at': datetime.now(timezone.utc)}
                     if backdrop:
                         patch['backdrop_path'] = backdrop
                     if tid and not row.get('tmdb_id'):
@@ -301,7 +305,8 @@ async def backfill_tmdb_backdrops(limit: int = 200) -> int:
                     if poster:
                         q_match = {'slug': slug} if slug else {'tmdb_id': tid}
                         existing = await pages.find_one(q_match, {'poster_path': 1})
-                        if not (existing or {}).get('poster_path'):
+                        cur_poster = str((existing or {}).get('poster_path') or '')
+                        if not cur_poster or cur_poster.startswith('/'):
                             patch['poster_path'] = poster
                     if slug:
                         await pages.update_one({'slug': slug}, {'$set': patch})
@@ -693,13 +698,13 @@ async def tmdb_backdrop(id: Optional[int] = None, title: str = '', slug: str = '
     """Return TMDB backdrop for home landscape cards; persist onto matching catalog pages."""
     media_type = 'tv' if str(type).lower() == 'tv' else 'movie'
     if slug:
-        page = await pages.find_one({'slug': slug}, {'backdrop_path': 1, 'poster_path': 1, 'tmdb_id': 1})
-        if page and page.get('backdrop_path'):
+        page = await pages.find_one({'slug': slug}, {'backdrop_path': 1, 'poster_path': 1, 'tmdb_id': 1, 'backdrop_lang_en_v2': 1})
+        if page and page.get('backdrop_path') and page.get('backdrop_lang_en_v2'):
             return {'backdrop_path': page['backdrop_path'], 'poster_path': page.get('poster_path') or '', 'tmdb_id': page.get('tmdb_id')}
     if id:
         id_query = {'$or': [{'tmdb_id': id}, {'tmdb_id': str(id)}]}
-        page = await pages.find_one(id_query, {'backdrop_path': 1, 'poster_path': 1})
-        if page and page.get('backdrop_path'):
+        page = await pages.find_one(id_query, {'backdrop_path': 1, 'poster_path': 1, 'backdrop_lang_en_v2': 1})
+        if page and page.get('backdrop_path') and page.get('backdrop_lang_en_v2'):
             return {'backdrop_path': page['backdrop_path'], 'poster_path': page.get('poster_path') or '', 'tmdb_id': id}
     if not id and not title.strip():
         raise HTTPException(400, 'id or title required')
@@ -742,7 +747,20 @@ async def tmdb_backdrop(id: Optional[int] = None, title: str = '', slug: str = '
             raise HTTPException(502, 'TMDB fetch failed')
         backdrop = data.get('backdrop_path') or ''
         poster = data.get('poster_path') or ''
-        patch = {'updated_at': datetime.now(timezone.utc)}
+        if resolved_id:
+            try:
+                mt_img = 'tv' if (data.get('media_type') == 'tv' or media_type == 'tv') else 'movie'
+                ir = await client.get(
+                    f'https://api.themoviedb.org/3/{mt_img}/{int(resolved_id)}/images',
+                    params={'api_key': key, 'include_image_language': 'en,null'},
+                )
+                if ir.status_code == 200:
+                    ij = ir.json()
+                    backdrop = _pick_tmdb_en_image(ij.get('backdrops') or [], backdrop)
+                    poster = _pick_tmdb_en_image(ij.get('posters') or [], poster)
+            except Exception:
+                pass
+        patch = {'backdrop_lang_en': True, 'backdrop_lang_en_v2': True, 'updated_at': datetime.now(timezone.utc)}
         if backdrop:
             patch['backdrop_path'] = backdrop
         if resolved_id:
@@ -771,7 +789,7 @@ async def tmdb_search(q: str, media_type: str = 'multi', _: bool = Depends(admin
     async with httpx.AsyncClient(timeout=15) as client:
         r = await client.get(
             f'https://api.themoviedb.org/3/search/{media_type}',
-            params={'api_key': key, 'query': q, 'include_adult': 'false'},
+            params={'api_key': key, 'query': q, 'include_adult': 'false', 'language': 'en-US'},
         )
         r.raise_for_status()
         payload = r.json()
@@ -846,6 +864,7 @@ async def create_page(data: PageInput, _: bool = Depends(admin_auth)):
                         'api_key': settings.TMDB_API_KEY,
                         'append_to_response': 'external_ids,credits,images,content_ratings,release_dates',
                         'language': 'en-US',
+                        'include_image_language': 'en,null',
                     },
                 )
                 detail.raise_for_status()
@@ -860,10 +879,15 @@ async def create_page(data: PageInput, _: bool = Depends(admin_auth)):
                 doc['vote_count'] = int(meta['vote_count'])
             if not doc.get('overview') and meta.get('overview'):
                 doc['overview'] = meta.get('overview')
-            if not doc.get('poster_path') and meta.get('poster_path'):
-                doc['poster_path'] = meta['poster_path']
-            if not doc.get('backdrop_path') and meta.get('backdrop_path'):
-                doc['backdrop_path'] = meta['backdrop_path']
+            imgs = meta.get('images') or {}
+            en_backdrop = _pick_tmdb_en_image(imgs.get('backdrops') or [], meta.get('backdrop_path') or '')
+            en_poster = _pick_tmdb_en_image(imgs.get('posters') or [], meta.get('poster_path') or '')
+            if en_poster and (not doc.get('poster_path') or str(doc.get('poster_path')).startswith('/')):
+                doc['poster_path'] = en_poster
+            if en_backdrop and (not doc.get('backdrop_path') or str(doc.get('backdrop_path')).startswith('/')):
+                doc['backdrop_path'] = en_backdrop
+            doc['backdrop_lang_en'] = True
+            doc['backdrop_lang_en_v2'] = True
             if not doc.get('release_date'):
                 doc['release_date'] = meta.get('release_date') or meta.get('first_air_date') or ''
             # Top cast (up to 8) for title page UI
@@ -882,13 +906,6 @@ async def create_page(data: PageInput, _: bool = Depends(admin_auth)):
             pass
     doc['updated_at'] = doc['created_at']
     await pages.insert_one(doc)
-    if doc.get('published'):
-        try:
-            import asyncio
-            from app.utils.autoupdate import broadcast_autoupdate
-            asyncio.create_task(broadcast_autoupdate(doc))
-        except Exception:
-            pass
     web_base = (await get_active_website_url()) or settings.BASE_URL.rstrip('/')
     return {'slug': slug, 'url': f"{web_base.rstrip('/')}/title/{slug}"}
 
@@ -900,6 +917,8 @@ async def edit_page(slug: str, data: PageInput, _: bool = Depends(admin_auth)):
     doc = data.model_dump()
     doc['groups'] = rewrite_page_groups_to_cloudflare(doc.get('groups', []), cf_base)
     doc['category_slugs'] = [x['slug'] for x in cats] if cats else [x for x in data.category_ids if x]
+    doc['backdrop_lang_en'] = True
+    doc['backdrop_lang_en_v2'] = True
     doc['updated_at'] = datetime.now(timezone.utc)
     result = await pages.update_one({'slug': slug}, {'$set': doc})
     if not result.matched_count:

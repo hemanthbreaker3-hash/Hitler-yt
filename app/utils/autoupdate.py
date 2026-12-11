@@ -797,6 +797,13 @@ async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None, new_gr
 
     if not isinstance(page_doc, dict) or (not force and not page_doc.get("published")):
         return 0
+    if not force:
+        has_any_buttons = any(
+            isinstance(g, dict) and bool(g.get("buttons"))
+            for g in (page_doc.get("groups") or [])
+        )
+        if not has_any_buttons:
+            return 0
     cfg = await get_autoupdate_config()
     if not cfg.get("channels") or (not force and not cfg.get("enabled")):
         return 0
