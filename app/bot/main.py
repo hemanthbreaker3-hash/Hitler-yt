@@ -101,6 +101,131 @@ _pending_changeposter: dict[str, dict] = {}
 # Short tokens for callback_data (Telegram limit 64 bytes) -> page slug
 # token is ~8 hex chars so callback stays well under the limit even with long slugs
 _addgroups_slug_tokens: dict[str, str] = {}
+
+_addgroups_pending_files: dict[str, tuple[str, str]] = {}
+
+
+def _is_addgroups_text_document(doc) -> bool:
+    if not doc:
+        return False
+    fname = (getattr(doc, "file_name", None) or "").lower().strip()
+    mime = (getattr(doc, "mime_type", None) or "").lower().strip()
+    fsize = getattr(doc, "file_size", 0) or 0
+    if fsize > 5 * 1024 * 1024:
+        return False
+    if fname.endswith((".txt", ".md", ".csv", ".json", ".list", ".log")):
+        return True
+    if mime.startswith("text/") or mime in ("application/json", "application/csv"):
+        return True
+    return False
+
+
+def _parse_groups_payload(
+    text: str,
+    box: str = "watch",
+    pending_group: dict | None = None,
+    pending_button_name: str | None = None,
+    last_group: dict | None = None,
+) -> tuple[list[dict], int, dict | None, str | None]:
+    stripped = (text or "").strip()
+    if stripped.startswith(("{", "[")):
+        try:
+            import json as _json
+            data = _json.loads(stripped)
+            raw_groups = None
+            if isinstance(data, list):
+                raw_groups = data
+            elif isinstance(data, dict):
+                if isinstance(data.get("groups"), list):
+                    raw_groups = data["groups"]
+                elif box == "download" and isinstance(data.get("download_groups"), list):
+                    raw_groups = data["download_groups"]
+                elif box == "watch" and isinstance(data.get("watch_groups"), list):
+                    raw_groups = data["watch_groups"]
+            if isinstance(raw_groups, list):
+                parsed_groups: list[dict] = []
+                for idx, g in enumerate(raw_groups, 1):
+                    if not isinstance(g, dict):
+                        continue
+                    gname = str(g.get("name") or g.get("title") or f"Group {idx}").strip()
+                    btns = []
+                    for b in (g.get("buttons") or g.get("links") or []):
+                        if not isinstance(b, dict):
+                            continue
+                        bname = str(b.get("name") or b.get("label") or b.get("title") or ("Watch" if box == "watch" else "Download")).strip()
+                        burl = str(b.get("url") or b.get("link") or "").strip()
+                        if burl.startswith(("http://", "https://")):
+                            btns.append({"name": bname or ("Watch" if box == "watch" else "Download"), "url": burl})
+                    if btns:
+                        parsed_groups.append({"box": box, "name": gname, "buttons": btns})
+                if parsed_groups:
+                    return parsed_groups, 0, None, None
+        except Exception:
+            pass
+    return parse_groups_chunk(
+        text,
+        box=box,
+        pending_group=pending_group,
+        pending_button_name=pending_button_name,
+        last_group=last_group,
+    )
+
+
+async def _ingest_addgroups_text(reply_target: Message, user_id: int, raw: str, source_label: str | None = None):
+    state = _awaiting_addgroups.get(user_id) or {}
+    page_slug = state.get("page_slug")
+    box = state.get("box") or "watch"
+    if not page_slug:
+        _awaiting_addgroups.pop(user_id, None)
+        return await reply_target.reply("Session expired. Reply to a page link with /addgroups again.")
+    collected = state.setdefault("groups", [])
+    pending_group = state.get("pending_group")
+    pending_btn = state.get("pending_button_name")
+    last_group = collected[-1] if collected else None
+
+    new_groups, appended_to_last, next_pending_group, next_pending_btn = _parse_groups_payload(
+        raw,
+        box=box,
+        pending_group=pending_group,
+        pending_button_name=pending_btn,
+        last_group=last_group,
+    )
+    state["pending_group"] = next_pending_group
+    state["pending_button_name"] = next_pending_btn
+
+    if not new_groups and appended_to_last == 0 and next_pending_group is None and not next_pending_btn:
+        src_note = f" from `{source_label}`" if source_label else ""
+        return await reply_target.reply(
+            f"❌ Could not parse any groups or buttons{src_note}.\n\n"
+            "Send either:\n"
+            "• `1. Group Name` + `Button Name: https://example.com`\n"
+            "• Or just `Button Name: https://example.com` (attaches to the previous/default group)\n"
+            "• Or upload a `.txt` / `.json` file containing groups and links\n\n"
+            "Send `/done` to save collected groups, or `/cancel` to stop."
+        )
+
+    collected.extend(new_groups)
+    msg_btns = sum(len(g.get("buttons") or []) for g in new_groups) + appended_to_last
+    total_btns = sum(len(g.get("buttons") or []) for g in collected)
+    notes = []
+    if new_groups:
+        notes.append(f"`+{len(new_groups)}` group(s)")
+    if appended_to_last:
+        notes.append(f"`+{appended_to_last}` button(s) added to `{last_group.get('name')}`")
+    elif msg_btns:
+        notes.append(f"`+{msg_btns}` button(s)")
+    if next_pending_group:
+        notes.append(f"pending group `{next_pending_group.get('name')}` (send its buttons next)")
+    if next_pending_btn:
+        notes.append(f"pending button `{next_pending_btn}` (send its URL next)")
+    summary = " · ".join(notes) if notes else "updated"
+    src_tag = f" from `{source_label}`" if source_label else ""
+    return await reply_target.reply(
+        f"📥 **Collected** {summary}{src_tag} for `/{page_slug}` (**{box.upper()}**)\n"
+        f"📦 Total queued: `{len(collected)}` group(s) · `{total_btns}` button(s)\n\n"
+        f"Send more messages or files, or send `/done` to save all to the page."
+    )
+
 # /save restore: set of admin user_ids waiting for a backup ZIP
 _awaiting_restore: set[int] = set()
 
@@ -3215,6 +3340,22 @@ def register_handlers(bot):
         user = message.from_user
         if not user or user.is_bot:
             return
+        # /addgroups file input: extract groups & buttons from uploaded text/json files
+        if message.document and user.id in _awaiting_addgroups and _is_admin_user(user.id) and _is_addgroups_text_document(message.document):
+            try:
+                file_text = await _extract_text_from_proxy_document(client, message)
+            except Exception as exc:
+                return await message.reply(f"❌ **Failed to read file:** `{html.escape(str(exc))}`")
+            if not (file_text or "").strip():
+                file_text = (message.caption or "").strip()
+            await _ingest_addgroups_text(
+                message,
+                user.id,
+                file_text,
+                source_label=(message.document.file_name or "file"),
+            )
+            return
+
         # Block stream/download link generation for .txt files; auto-detect & verify proxies for admins
         if message.document:
             _doc_name = (message.document.file_name or "").lower().strip()
@@ -3555,56 +3696,7 @@ def register_handlers(bot):
 
         # /addgroups text input (collect multiple messages until /done)
         if raw_override is None and user.id in _awaiting_addgroups and _is_admin_user(user.id):
-            state = _awaiting_addgroups.get(user.id) or {}
-            page_slug = state.get("page_slug")
-            box = state.get("box") or "watch"
-            if not page_slug:
-                _awaiting_addgroups.pop(user.id, None)
-                return await message.reply("Session expired. Reply to a page link with /addgroups again.")
-            collected = state.setdefault("groups", [])
-            pending_group = state.get("pending_group")
-            pending_btn = state.get("pending_button_name")
-            last_group = collected[-1] if collected else None
-
-            new_groups, appended_to_last, next_pending_group, next_pending_btn = parse_groups_chunk(
-                raw,
-                box=box,
-                pending_group=pending_group,
-                pending_button_name=pending_btn,
-                last_group=last_group,
-            )
-            state["pending_group"] = next_pending_group
-            state["pending_button_name"] = next_pending_btn
-
-            if not new_groups and appended_to_last == 0 and next_pending_group is None and not next_pending_btn:
-                return await message.reply(
-                    "❌ Could not parse any groups or buttons from this message.\n\n"
-                    "Send either:\n"
-                    "• `1. Group Name` + `Button Name: https://example.com`\n"
-                    "• Or just `Button Name: https://example.com` (attaches to the previous/default group)\n\n"
-                    "Send `/done` to save collected groups, or `/cancel` to stop."
-                )
-
-            collected.extend(new_groups)
-            msg_btns = sum(len(g.get("buttons") or []) for g in new_groups) + appended_to_last
-            total_btns = sum(len(g.get("buttons") or []) for g in collected)
-            notes = []
-            if new_groups:
-                notes.append(f"`+{len(new_groups)}` group(s)")
-            if appended_to_last:
-                notes.append(f"`+{appended_to_last}` button(s) added to `{last_group.get('name')}`")
-            elif msg_btns:
-                notes.append(f"`+{msg_btns}` button(s)")
-            if next_pending_group:
-                notes.append(f"pending group `{next_pending_group.get('name')}` (send its buttons next)")
-            if next_pending_btn:
-                notes.append(f"pending button `{next_pending_btn}` (send its URL next)")
-            summary = " · ".join(notes) if notes else "updated"
-            return await message.reply(
-                f"📥 **Collected** {summary} for `/{page_slug}` (**{box.upper()}**)\n"
-                f"📦 Total queued: `{len(collected)}` group(s) · `{total_btns}` button(s)\n\n"
-                f"Send more messages, or send `/done` to save all to the page."
-            )
+            return await _ingest_addgroups_text(message, user.id, raw)
 
         match = re.search(r"https?://(?:t|telegram)\.(?:me|dog)/(?:c/(\d+)/(?:\d+/)?(\d+)|([A-Za-z0-9_]+)/(?:\d+/)?(\d+))(?:\?.*)?$", raw)
         if not match:
@@ -6068,8 +6160,16 @@ def register_handlers(bot):
             return await message.reply("🚫 Admins only.")
         reply = message.reply_to_message
         source_text = ""
+        replied_file_payload: tuple[str, str] | None = None
         if reply:
             source_text = (getattr(reply, "text", None) or getattr(reply, "caption", None) or "")
+            if getattr(reply, "document", None) and _is_addgroups_text_document(reply.document):
+                try:
+                    _ftext = await _extract_text_from_proxy_document(client, reply)
+                    if (_ftext or "").strip():
+                        replied_file_payload = ((reply.document.file_name or "file.txt"), _ftext)
+                except Exception as exc:
+                    return await message.reply(f"❌ **Failed to read replied file:** `{html.escape(str(exc))}`")
             for ent in (getattr(reply, "entities", None) or getattr(reply, "caption_entities", None) or []):
                 url = getattr(ent, "url", None)
                 if url and "/title/" in url:
@@ -6133,6 +6233,8 @@ def register_handlers(bot):
                     kind = "TV" if str(m.get("media_type") or "").lower() == "tv" else "Movie"
                     tok = secrets.token_hex(4)
                     _addgroups_slug_tokens[tok] = mslug
+                    if replied_file_payload is not None:
+                        _addgroups_pending_files[tok] = replied_file_payload
                     pick_rows.append([build_button(f"📁 {mtitle[:38]} · {kind}", callback_data=f"addg:pick:{tok}", style="primary")])
                 return await message.reply(
                     f"🔎 <b>Found {len(matches)} pages matching</b> <code>{html.escape(q_raw)}</code>:\nSelect one to add groups:",
@@ -6143,6 +6245,8 @@ def register_handlers(bot):
         page_slug = page.get("slug") or page_slug
         token = secrets.token_hex(4)
         _addgroups_slug_tokens[token] = page_slug
+        if replied_file_payload is not None:
+            _addgroups_pending_files[token] = replied_file_payload
         if len(_addgroups_slug_tokens) > 500:
             for k in list(_addgroups_slug_tokens.keys())[:200]:
                 _addgroups_slug_tokens.pop(k, None)
@@ -6202,6 +6306,7 @@ def register_handlers(bot):
             return await callback.answer("Page not found in bot DB", show_alert=True)
         page_slug = page.get("slug") or page_slug
         _awaiting_addgroups[user.id] = {"page_slug": page_slug, "box": box, "groups": [], "pending_group": None, "pending_button_name": None}
+        pending_file = _addgroups_pending_files.pop(token_or_slug, None)
         # Escape for HTML; long names OK across multiple messages until /done
         safe_slug = html.escape(page_slug)
         try:
@@ -6213,15 +6318,18 @@ def register_handlers(bot):
                 f"<code>2. Another Group</code>\n"
                 f"<code>Stream: https://...</code>\n"
                 f"<code>Mirror: https://...</code>\n\n"
-                f"📥 The bot will collect every message you send.\n"
+                f"📥 The bot will collect every message or <b>.txt / .json file</b> you send.\n"
                 f"✅ When finished, send <b>/done</b> to add all collected groups to the page (or /cancel to abort).",
                 parse_mode=ParseMode.HTML,
             )
         except Exception:
             await callback.message.reply(
-                f"✏️ Send groups/buttons for <b>{box}</b> on <code>{safe_slug}</code> using the format above.",
+                f"✏️ Send groups/buttons (messages or <b>.txt/.json</b> file) for <b>{box}</b> on <code>{safe_slug}</code>.",
                 parse_mode=ParseMode.HTML,
             )
+        if pending_file is not None:
+            _fname, _ftext = pending_file
+            await _ingest_addgroups_text(callback.message, user.id, _ftext, source_label=_fname)
         await callback.answer()
 
     @bot.on_message(filters.command("done") & filters.private)
