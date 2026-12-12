@@ -13,6 +13,9 @@ services:
       DATABASE_NAME: ${DATABASE_NAME:-tg_media_bot}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       PORT: ${PORT:-8000}
+      TUNNEL_PROVIDER: ${TUNNEL_PROVIDER:-cloudflare}
+      DNS_PROVIDER: ${DNS_PROVIDER:-${dns:-auto}}
+      dns: ${dns:-}
     depends_on:
       redis:
         condition: service_healthy

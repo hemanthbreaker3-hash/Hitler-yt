@@ -281,8 +281,8 @@ print(f"PROVIDER={shlex.quote((v.get('TUNNEL_PROVIDER') or 'cloudflare').strip()
 PY
 )"
 PORT_VALUE="${PORT_VALUE:-8000}"
-DNS_MODE="${DNS_MODE:-auto}"
-PROVIDER="${PROVIDER:-cloudflare}"
+DNS_MODE="$(printf "%s" "${DNS_PROVIDER:-${dns:-${DNS_MODE:-auto}}}" | tr "[:upper:]" "[:lower:]")"
+PROVIDER="${TUNNEL_PROVIDER:-${PROVIDER:-cloudflare}}"
 
 info "Waiting up to 180 seconds for http://127.0.0.1:${PORT_VALUE}/health ..."
 for _ in $(seq 1 90); do

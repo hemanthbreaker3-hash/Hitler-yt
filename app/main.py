@@ -71,51 +71,65 @@ async def lifespan(app: FastAPI):
         from app.utils.dynu import is_dynu_enabled_for_deployment, start_updater as start_dynu_updater, sync_activate as sync_dynu_activate
         from app.utils.dynv6 import is_dynv6_enabled_for_deployment, start_dynv6_updater, sync_and_activate_dynv6
         start_cloudflare_auto_tunnel()
-        if is_duckdns_enabled_for_deployment():
-            try:
-                await sync_and_activate_duckdns()
-            except Exception as _duck_err:
-                logger.warning('Startup DuckDNS activation skipped: %s', _duck_err)
-            start_duckdns_updater()
-        if is_dynu_enabled_for_deployment():
-            try:
-                await sync_dynu_activate()
-            except Exception as _dynu_err:
-                logger.warning("Startup Dynu activation skipped: %s", _dynu_err)
-            start_dynu_updater()
-        if is_dynv6_enabled_for_deployment():
-            try:
-                await sync_and_activate_dynv6()
-            except Exception as _dynv6_err:
-                logger.warning('Startup Dynv6 activation skipped: %s', _dynv6_err)
-            start_dynv6_updater()
         session_manager.prepare_bot()
         register_handlers(session_manager.bot_client)
-        await session_manager.start()
-        from app.bot.main import setup_bot_commands, start_filestore_client, stop_filestore_client, start_miniapp_client, stop_miniapp_client, refresh_runtime_admin_cache
-        await setup_bot_commands(session_manager.bot_client)
-        try:
-            await refresh_runtime_admin_cache()
-        except Exception as e:
-            logger.warning("Admin cache refresh failed: %s", e)
-        # Restore FileStore secondary bot if a token was previously saved
-        try:
-            runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
-            fs_token = (runtime.get("filestore_bot_token") or "").strip()
-            fs_user = (runtime.get("filestore_bot_username") or "").strip().lstrip("@")
-            if fs_token:
-                info = await start_filestore_client(fs_token, username=fs_user or None)
-                logger.info("FileStore restore: %s", info)
-        except Exception as e:
-            logger.warning("Could not restore FileStore secondary bot: %s", e)
-        try:
-            ma_token = (runtime.get("miniapp_bot_token") or "").strip()
-            ma_user = (runtime.get("miniapp_bot_username") or "").strip().lstrip("@")
-            if ma_token:
-                ma_info = await start_miniapp_client(ma_token, username=ma_user or None)
-                logger.info("Mini App bot restore: %s", ma_info)
-        except Exception as e:
-            logger.warning("Could not restore Mini App bot: %s", e)
+        if getattr(settings, "BASE_URL", None):
+            os.environ["BASE_URL"] = str(settings.BASE_URL).rstrip("/")
+
+        async def _startup_background():
+            if is_duckdns_enabled_for_deployment():
+                try:
+                    await _asyncio.wait_for(sync_and_activate_duckdns(), timeout=15.0)
+                except Exception as _duck_err:
+                    logger.warning("Startup DuckDNS activation skipped: %s", _duck_err)
+                start_duckdns_updater()
+            if is_dynu_enabled_for_deployment():
+                try:
+                    await _asyncio.wait_for(sync_dynu_activate(), timeout=15.0)
+                except Exception as _dynu_err:
+                    logger.warning("Startup Dynu activation skipped: %s", _dynu_err)
+                start_dynu_updater()
+            if is_dynv6_enabled_for_deployment():
+                try:
+                    await _asyncio.wait_for(sync_and_activate_dynv6(), timeout=15.0)
+                except Exception as _dynv6_err:
+                    logger.warning("Startup Dynv6 activation skipped: %s", _dynv6_err)
+                start_dynv6_updater()
+            try:
+                await session_manager.start()
+            except Exception as _sm_err:
+                logger.exception("session_manager.start() failed in background startup: %s", _sm_err)
+            from app.bot.main import setup_bot_commands, start_filestore_client, start_miniapp_client, refresh_runtime_admin_cache
+            try:
+                await _asyncio.wait_for(setup_bot_commands(session_manager.bot_client), timeout=12.0)
+            except Exception as e:
+                logger.warning("setup_bot_commands skipped/timed out: %s", e)
+            try:
+                await _asyncio.wait_for(refresh_runtime_admin_cache(), timeout=8.0)
+            except Exception as e:
+                logger.warning("Admin cache refresh failed: %s", e)
+            try:
+                runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
+            except Exception:
+                runtime = {}
+            try:
+                fs_token = (runtime.get("filestore_bot_token") or "").strip()
+                fs_user = (runtime.get("filestore_bot_username") or "").strip().lstrip("@")
+                if fs_token:
+                    info = await _asyncio.wait_for(start_filestore_client(fs_token, username=fs_user or None), timeout=30.0)
+                    logger.info("FileStore restore: %s", info)
+            except Exception as e:
+                logger.warning("Could not restore FileStore secondary bot: %s", e)
+            try:
+                ma_token = (runtime.get("miniapp_bot_token") or "").strip()
+                ma_user = (runtime.get("miniapp_bot_username") or "").strip().lstrip("@")
+                if ma_token:
+                    ma_info = await _asyncio.wait_for(start_miniapp_client(ma_token, username=ma_user or None), timeout=30.0)
+                    logger.info("Mini App bot restore: %s", ma_info)
+            except Exception as e:
+                logger.warning("Could not restore Mini App bot: %s", e)
+
+        _asyncio.create_task(_startup_background())
         # Background retry if FileStore or Mini App bot hit transient FloodWait/network error on startup
         async def _retry_secondary_bots():
             for _attempt in range(3):

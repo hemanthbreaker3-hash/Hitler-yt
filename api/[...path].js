@@ -1491,9 +1491,7 @@ function renderBaseLayout({ title = 'HITLER YT', headExtra = '', content = '' })
       })
       .catch(() => {});
   } catch (_) {}
-}
-window.__refreshExternalPlayers = initExternalPlayers;
-initExternalPlayers();
+})();
 </script>
 </body>
 </html>`;

@@ -241,12 +241,18 @@ class SessionManager:
         except Exception as exc:
             logger.warning("Could not read saved helper bots from MongoDB: %s", exc)
 
-        for tok in tokens_to_load:
-            try:
-                await self.add_helper_bot(tok, persist=True)
-                started_count += 1
-            except Exception as exc:
-                logger.warning("Saved helper bot token failed to start: %s", exc)
+        sem = asyncio.Semaphore(4)
+        async def _start_one(tok: str) -> int:
+            async with sem:
+                try:
+                    await self.add_helper_bot(tok, persist=True)
+                    return 1
+                except Exception as exc:
+                    logger.warning("Saved helper bot token failed to start: %s", exc)
+                    return 0
+        if tokens_to_load:
+            results = await asyncio.gather(*(_start_one(t) for t in tokens_to_load))
+            started_count = sum(results)
 
         return started_count
 
@@ -286,7 +292,7 @@ class SessionManager:
                 **kwargs,
             )
             try:
-                await candidate.start()
+                await asyncio.wait_for(candidate.start(), timeout=15.0 if proxy_doc else 25.0)
                 client = candidate
                 used_proxy_doc = proxy_doc
                 setattr(client, "_assigned_proxy", proxy_doc)

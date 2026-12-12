@@ -187,22 +187,36 @@ async def _start_cloudflared_quick_tunnel(port: int) -> str | None:
         _cloudflared_proc = None
 
     target = f"http://127.0.0.1:{port}"
-    logger.info("Starting Cloudflare quick tunnel → %s", target)
-    _cloudflared_proc = await asyncio.create_subprocess_exec(
-        binary,
-        "tunnel",
-        "--url",
-        target,
-        "--no-autoupdate",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-    )
+    # Use --protocol http2 first to avoid VPS UDP/7844 QUIC firewall blocks; fallback to default QUIC if needed
+    for proto_args in (["--protocol", "http2"], []):
+        if _cloudflared_proc and _cloudflared_proc.returncode is None:
+            try:
+                _cloudflared_proc.terminate()
+                await asyncio.wait_for(_cloudflared_proc.wait(), timeout=3)
+            except Exception:
+                try:
+                    _cloudflared_proc.kill()
+                except Exception:
+                    pass
+            _cloudflared_proc = None
 
-    url: str | None = None
-    deadline = asyncio.get_event_loop().time() + 45
+        proto_label = proto_args[1] if proto_args else "quic"
+        logger.info("Starting Cloudflare quick tunnel (%s) → %s", proto_label, target)
+        _cloudflared_proc = await asyncio.create_subprocess_exec(
+            binary,
+            "tunnel",
+            "--url",
+            target,
+            "--no-autoupdate",
+            *proto_args,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
 
-    async def _read_lines():
-        nonlocal url
+        url: str | None = None
+        tail_lines: list[str] = []
+        deadline = asyncio.get_event_loop().time() + 25
+
         assert _cloudflared_proc and _cloudflared_proc.stdout
         while url is None and _cloudflared_proc.returncode is None:
             try:
@@ -215,20 +229,27 @@ async def _start_cloudflared_quick_tunnel(port: int) -> str | None:
                 break
             line = line_b.decode("utf-8", errors="replace").strip()
             if line:
+                tail_lines.append(line)
+                if len(tail_lines) > 8:
+                    tail_lines.pop(0)
                 logger.debug("cloudflared: %s", line)
             m = _CF_URL_RE.search(line)
             if m:
                 url = m.group(0).rstrip("/")
                 break
 
-    await _read_lines()
+        if url:
+            logger.info("Cloudflare quick tunnel URL (%s): %s", proto_label, url)
+            return url
 
-    if not url:
-        logger.error(
-            "Could not parse trycloudflare.com URL from cloudflared within timeout. "
-            "Check cloudflared logs / network."
+        logger.warning(
+            "cloudflared (%s) did not yield trycloudflare.com URL; tail=%s",
+            proto_label,
+            " | ".join(tail_lines[-4:]) or "no output",
         )
-        return None
+
+    logger.error("Could not parse trycloudflare.com URL from cloudflared (tried http2 and quic).")
+    return None
 
     logger.info("Cloudflare quick tunnel URL: %s", url)
     return url
@@ -243,6 +264,14 @@ async def _cloudflare_monitor_loop() -> None:
         try:
             url = await _start_cloudflared_quick_tunnel(port)
             if url:
+                try:
+                    from app.database.connection import settings_col as _sc
+                    _adm = await _sc.find_one({"key": "admin_base_url"})
+                    _adm_val = str((_adm or {}).get("value") or "").lower()
+                    if _adm_val and "ngrok" in _adm_val:
+                        await _sc.delete_one({"key": "admin_base_url"})
+                except Exception:
+                    pass
                 await apply_auto_cloudflare_url(url, source="cloudflare-startup")
             else:
                 await asyncio.sleep(15)
