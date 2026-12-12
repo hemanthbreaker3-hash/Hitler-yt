@@ -3111,17 +3111,30 @@ def register_handlers(bot):
         user = message.from_user
         if not user or user.is_bot:
             return
-        # /addproxies: handle bulk .txt/text proxy file uploads when admin clicked [➕ Add Proxies]
-        if user.id in _awaiting_proxy_admins and _is_admin_user(user.id) and message.document:
-            _awaiting_proxy_admins.discard(user.id)
-            status_msg = await message.reply("📥 **Reading proxy file...**")
-            try:
-                file_text = await _extract_text_from_proxy_document(client, message)
-            except Exception as exc:
-                await status_msg.edit_text(f"❌ **Failed to read file:** `{html.escape(str(exc))}`")
+        # Block stream/download link generation for .txt files; auto-detect & verify proxies for admins
+        if message.document:
+            _doc_name = (message.document.file_name or "").lower().strip()
+            _doc_mime = (message.document.mime_type or "").lower().strip()
+            if _doc_name.endswith(".txt") or _doc_mime == "text/plain":
+                _was_awaiting_proxy = user.id in _awaiting_proxy_admins
+                _awaiting_proxy_admins.discard(user.id)
+                if _is_admin_user(user.id):
+                    status_msg = await message.reply("📥 **Checking `.txt` file for proxies...**")
+                    try:
+                        file_text = await _extract_text_from_proxy_document(client, message)
+                    except Exception as exc:
+                        await status_msg.edit_text(f"❌ **Failed to read `.txt` file:** `{html.escape(str(exc))}`")
+                        return
+                    if parse_proxies_bulk(file_text) or _was_awaiting_proxy:
+                        await _process_and_verify_proxies(file_text, user.id, status_msg)
+                        return
+                    await status_msg.edit_text(
+                        "⚠️ **No proxies detected in this `.txt` file.**\n\n"
+                        "> 🚫 Stream and download link generation for `.txt` files is disabled."
+                    )
+                    return
+                await message.reply("🚫 **`.txt` files cannot be used to generate stream or download links.**")
                 return
-            await _process_and_verify_proxies(file_text, user.id, status_msg)
-            return
         # /save → Restore: handle ZIP here so media_handler never swallows the upload
         if user.id in _awaiting_restore and message.document:
             fname = (message.document.file_name or "").lower()
@@ -3651,6 +3664,8 @@ def register_handlers(bot):
             if source_msg.document:
                 file_name = media.file_name or "file"
                 mime_type = media.mime_type or mimetypes.guess_type(file_name)[0] or "application/octet-stream"
+                if file_name.lower().strip().endswith(".txt") or mime_type.lower().strip() == "text/plain":
+                    return await status.edit_text("🚫 **`.txt` files cannot be used to generate stream or download links.**")
             elif source_msg.video:
                 file_name = getattr(media, "file_name", None) or f"video_{media.file_unique_id}.mp4"
                 mime_type = media.mime_type or "video/mp4"
@@ -7086,6 +7101,9 @@ def register_handlers(bot):
                 if not entry or not entry.get("has_media") or not entry.get("file_id"):
                     continue
                 file_name = entry.get("filename") or "file"
+                mime_type = (entry.get("mime_type") or "").lower().strip()
+                if file_name.lower().strip().endswith(".txt") or mime_type == "text/plain":
+                    continue
                 caption = entry.get("caption") or ""
                 if filter_key and filter_key not in f"{file_name}\n{caption}".casefold():
                     continue

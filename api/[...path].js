@@ -385,10 +385,11 @@ async function getSettingsState(db, req = null) {
     access_mode: runtime.access_mode || 'all',
     filestore_bot_username: fsUser,
     miniapp_force: runtime.miniapp_force === true,
+    miniapp_fsub_enabled: Boolean((Array.isArray(runtime.miniapp_fsub) && runtime.miniapp_fsub.length) || (Array.isArray(runtime.runtime_fsub) && runtime.runtime_fsub.length)),
     miniapp_bot_username: String(runtime.miniapp_bot_username || '').trim().replace(/^@+/, ''),
+    update_channel_url: String(map.update_channel_url || process.env.UPDATE_CHANNEL_URL || '').trim(),
     base_url: cloudflareUrl || validPublicUrl(map.base_url) || vercelUrl || '',
     backend_url: cloudflareUrl || validPublicUrl(map.backend_url) || '',
-    ngrok_url: cloudflareUrl,
     ngrok_url: cloudflareUrl,
     cloudflare_url: cloudflareUrl,
     vercel_url: vercelUrl,
@@ -1434,7 +1435,7 @@ function renderBaseLayout({ title = 'HITLER YT', headExtra = '', content = '' })
             body: JSON.stringify({ initData: tg.initData }),
           });
           const data = r.ok ? await r.json() : null;
-          if (data && data.ok === true) return;
+          if (!data || data.ok === true || !Array.isArray(data.missing) || data.missing.length === 0) return;
           const bot = String((data && data.bot) || st.miniapp_bot_username || '').replace(/^@+/, '').trim();
           if (!bot) return;
           const payload = await buildCurrentPayload();
@@ -1450,7 +1451,7 @@ function renderBaseLayout({ title = 'HITLER YT', headExtra = '', content = '' })
       return;
     }
 
-    if (location.pathname.startsWith('/panel') || location.pathname.startsWith('/admin') || new URLSearchParams(location.search).has('ext')) return;
+    if (location.pathname.startsWith('/panel') || location.pathname.startsWith('/admin') || location.pathname.startsWith('/login') || location.pathname.startsWith('/api') || new URLSearchParams(location.search).has('ext')) return;
     fetch('/api/site-settings', { cache: 'no-store' })
       .then(r => r.ok ? r.json() : null)
       .then(async (s) => {
@@ -5251,6 +5252,22 @@ export default async function handler(req, res) {
     if (req.method === 'GET' && pathname === '/api/site-settings') {
       const { _raw_map, ...publicState } = state;
       sendJson(res, 200, publicState);
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/api/miniapp/handoff') {
+      const body = await readBody(req).catch(() => ({}));
+      let p = String((body && body.path) || '/').trim();
+      if (!p.startsWith('/') || p.startsWith('//')) p = '/';
+      const code = crypto.randomBytes(4).toString('hex');
+      try {
+        await db.collection('miniapp_handoffs').insertOne({
+          _id: code,
+          path: p.slice(0, 512),
+          created_at: new Date(),
+        });
+      } catch (_) {}
+      sendJson(res, 200, { code });
       return;
     }
 

@@ -446,6 +446,12 @@ async def _fetch_chunk_resilient(
         except Exception as exc:
             last_exc = exc
             is_flood = "flood" in type(exc).__name__.lower() or "flood_wait" in str(exc).lower()
+            if not is_flood and getattr(client, "_assigned_proxy", None) is not None:
+                try:
+                    from app.streamer.manager import session_manager as _sm
+                    asyncio.create_task(_sm.handle_client_proxy_failure(client))
+                except Exception:
+                    pass
             if is_flood and attempt + 1 < max_attempts:
                 # Immediately try another helper bot on FloodWait without sleeping!
                 logger.warning("Helper bot FloodWait on chunk %s; failing over to next bot", chunk_index)

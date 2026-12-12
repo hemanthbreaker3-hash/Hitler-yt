@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import datetime
 import logging
 import os
@@ -31,6 +32,7 @@ class SessionManager:
         self._index = 0
         self._proxy_index = 0
         self.proxies: list[dict] = []
+        self._proxy_rotate_lock = asyncio.Lock()
         self._started = False
 
     def prepare_bot(self):
@@ -77,6 +79,7 @@ class SessionManager:
         session_strings = list(dict.fromkeys(session_strings))
         for i, session_str in enumerate(session_strings):
             started_client = None
+            used_user_proxy = None
             last_err = None
             for attempt in range(3):
                 proxy_doc = self._next_proxy()
@@ -95,6 +98,7 @@ class SessionManager:
                     )
                     await client.start()
                     started_client = client
+                    used_user_proxy = proxy_doc
                     break
                 except Exception as e:
                     last_err = e
@@ -104,6 +108,7 @@ class SessionManager:
                     else:
                         break
             if started_client is not None:
+                setattr(started_client, '_assigned_proxy', used_user_proxy)
                 self.clients.append(started_client)
                 logger.info("User session %s started (cbgram)", i + 1)
             else:
@@ -113,6 +118,8 @@ class SessionManager:
         await self.load_saved_helper_bots()
 
         self._started = True
+        if self.proxies:
+            asyncio.create_task(self._startup_prune_and_rotate())
         logger.info(
             "Streaming clients ready: %d total (%d helper bots)",
             len(self.clients),
@@ -144,6 +151,42 @@ class SessionManager:
             self.proxies = await list_working_proxies()
         self._proxy_index = 0
         return self.proxies
+
+
+    async def _startup_prune_and_rotate(self) -> None:
+        try:
+            await asyncio.sleep(3)
+            _, deleted = await prune_dead_proxies(timeout=6.0)
+            if deleted:
+                logger.info("Startup proxy check deleted %d dead proxies; rotating helper bots", len(deleted))
+                await self.apply_proxies_to_helper_bots()
+        except Exception as exc:
+            logger.debug("Startup proxy prune skipped: %s", exc)
+
+    async def handle_client_proxy_failure(self, failed_client: Client) -> None:
+        proxy_doc = getattr(failed_client, "_assigned_proxy", None)
+        if not proxy_doc:
+            return
+        async with self._proxy_rotate_lock:
+            # Re-check in case another coroutine already rotated this client
+            cur_proxy = getattr(failed_client, "_assigned_proxy", None)
+            if not cur_proxy:
+                return
+            await self._drop_dead_proxy(cur_proxy)
+            setattr(failed_client, "_assigned_proxy", None)
+
+            # Find if this client is a registered helper bot and restart it on the next working proxy
+            for bot_id, c in list(self.helper_bots.items()):
+                if c is failed_client:
+                    meta = self.helper_bot_meta.get(bot_id) or {}
+                    tok = meta.get("token")
+                    if tok:
+                        try:
+                            await self.add_helper_bot(tok, added_by=meta.get("added_by"), persist=True)
+                            logger.info("Rotated helper bot %s off dead proxy onto next working proxy", bot_id)
+                        except Exception as exc:
+                            logger.warning("Could not rotate helper bot %s: %s", bot_id, exc)
+                    break
 
     async def apply_proxies_to_helper_bots(self) -> dict:
         """Reload working proxies and restart active helper bots so new/pruned proxies take effect immediately."""
@@ -246,6 +289,7 @@ class SessionManager:
                 await candidate.start()
                 client = candidate
                 used_proxy_doc = proxy_doc
+                setattr(client, "_assigned_proxy", proxy_doc)
                 break
             except Exception as exc:
                 last_start_err = exc

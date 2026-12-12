@@ -881,6 +881,19 @@ body.is-watch-view .side-browse { display: none; }
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
+
+    html.in-miniapp body { padding-bottom: env(safe-area-inset-bottom, 12px); }
+    html.in-miniapp .foot { display: none; }
+    html.in-miniapp .topbar { padding-top: max(10px, env(safe-area-inset-top, 10px)); }
+    .card { transition: transform .22s cubic-bezier(.2,.8,.2,1), filter .22s ease; will-change: transform; }
+    @media (hover: hover) {
+      .card:hover { transform: translateY(-4px); }
+      .card:hover .poster { box-shadow: 0 14px 32px rgba(0,0,0,.55), 0 0 0 1px rgba(255,144,0,.38); }
+    }
+    .filter-pill { transition: background .18s ease, color .18s ease, border-color .18s ease, box-shadow .18s ease, transform .15s ease; }
+    .filter-pill.is-active { box-shadow: 0 4px 16px rgba(255,144,0,.28); }
+    .topbar { backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%); }
+
 </style>
   {% block head %}{% endblock %}
 </head>
@@ -1031,11 +1044,29 @@ body.is-watch-view .side-browse { display: none; }
     document.getElementById('legalModalClose')?.addEventListener('click', () => lModal?.classList.remove('is-open'));
     lModal?.addEventListener('click', (e) => { if (e.target === lModal) lModal.classList.remove('is-open'); });
 
-    // Mini App silent FSub check & Updates popup suppression
+    // Mini App silent FSub check, native BackButton & Updates popup suppression
     const tg = window.Telegram && window.Telegram.WebApp;
     const inMiniApp = !!(tg && tg.initData && String(tg.initData).length > 0);
     if (inMiniApp) {
-      try { tg.ready(); tg.expand(); } catch (_) {}
+      document.documentElement.classList.add('in-miniapp');
+      try {
+        tg.ready();
+        tg.expand();
+        if (typeof tg.setHeaderColor === 'function') tg.setHeaderColor('#0b0e17');
+        if (typeof tg.setBackgroundColor === 'function') tg.setBackgroundColor('#080a10');
+        if (tg.BackButton) {
+          const isSubPage = location.pathname !== '/' && location.pathname !== '';
+          if (isSubPage) {
+            tg.BackButton.show();
+            tg.BackButton.onClick(() => {
+              if (history.length > 1) history.back();
+              else location.href = '/';
+            });
+          } else {
+            tg.BackButton.hide();
+          }
+        }
+      } catch (_) {}
       document.getElementById('ucJoinModal')?.remove();
       (async function checkFsubInBackground() {
         try {
@@ -1047,7 +1078,7 @@ body.is-watch-view .side-browse { display: none; }
             body: JSON.stringify({ initData: tg.initData }),
           });
           const data = r.ok ? await r.json() : null;
-          if (data && data.ok === true) return;
+          if (!data || data.ok === true || !Array.isArray(data.missing) || data.missing.length === 0) return;
           const bot = String((data && data.bot) || st.miniapp_bot_username || '').replace(/^@+/, '').trim();
           if (!bot) return;
           const fullPath = (location.pathname || '/') + (location.search || '');
@@ -1055,7 +1086,16 @@ body.is-watch-view .side-browse { display: none; }
           if (fullPath && fullPath !== '/') {
             try {
               const b64 = btoa(unescape(encodeURIComponent(fullPath))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-              payload = b64.length <= 60 ? ('p_' + b64) : 'web';
+              if (('p_' + b64).length <= 64) {
+                payload = 'p_' + b64;
+              } else {
+                const hr = await fetch('/api/miniapp/handoff', {
+                  method: 'POST', headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ path: fullPath })
+                });
+                const hd = hr.ok ? await hr.json() : null;
+                if (hd && hd.code) payload = 'h_' + hd.code;
+              }
             } catch (_) {}
           }
           const botUrl = 'https://t.me/' + encodeURIComponent(bot) + '?start=' + encodeURIComponent(payload);
