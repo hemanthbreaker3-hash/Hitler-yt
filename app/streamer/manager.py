@@ -5,6 +5,7 @@ import datetime
 import logging
 import os
 import re
+import time
 from typing import List, Optional
 
 from cbgram import Client
@@ -33,6 +34,7 @@ class SessionManager:
         self._proxy_index = 0
         self.proxies: list[dict] = []
         self._proxy_rotate_lock = asyncio.Lock()
+        self.proxy_workers: list[Client] = []
         self._started = False
 
     def prepare_bot(self):
@@ -45,8 +47,8 @@ class SessionManager:
             api_hash=settings.API_HASH,
             bot_token=settings.BOT_TOKEN,
             in_memory=True,
-            workers=32,
-            max_concurrent_transmissions=32,
+            workers=64,
+            max_concurrent_transmissions=64,
         )
 
     async def start(self):
@@ -55,6 +57,7 @@ class SessionManager:
         self.clients.clear()
         self.helper_bots.clear()
         self.helper_bot_meta.clear()
+        self.proxy_workers.clear()
         self._index = 0
 
         if self.bot_client is None:
@@ -91,8 +94,8 @@ class SessionManager:
                         api_hash=settings.API_HASH,
                         session_string=session_str,
                         in_memory=True,
-                        workers=32,
-                        max_concurrent_transmissions=32,
+                        workers=64,
+                        max_concurrent_transmissions=64,
                         no_updates=True,
                         **kwargs,
                     )
@@ -116,6 +119,9 @@ class SessionManager:
 
         # 2. Start all saved helper bot tokens from MongoDB (added via /addbots) and optional HELPER_BOT_TOKENS env
         await self.load_saved_helper_bots()
+
+        # 3. Start dedicated parallel proxy worker lanes for faster streaming & downloading
+        await self._rebuild_proxy_workers()
 
         self._started = True
         if self.proxies:
@@ -176,8 +182,10 @@ class SessionManager:
             setattr(failed_client, "_assigned_proxy", None)
 
             # Find if this client is a registered helper bot and restart it on the next working proxy
+            found_helper = False
             for bot_id, c in list(self.helper_bots.items()):
                 if c is failed_client:
+                    found_helper = True
                     meta = self.helper_bot_meta.get(bot_id) or {}
                     tok = meta.get("token")
                     if tok:
@@ -187,6 +195,113 @@ class SessionManager:
                         except Exception as exc:
                             logger.warning("Could not rotate helper bot %s: %s", bot_id, exc)
                     break
+            if not found_helper and failed_client in self.proxy_workers:
+                self.proxy_workers = [w for w in self.proxy_workers if w is not failed_client]
+                self.clients = [c for c in self.clients if c is not failed_client]
+                try:
+                    if getattr(failed_client, "is_connected", False):
+                        await failed_client.stop()
+                except Exception:
+                    pass
+                next_proxy = self._next_proxy()
+                if next_proxy:
+                    try:
+                        w = await self._start_proxy_worker(next_proxy, slot_idx=len(self.proxy_workers))
+                        if w is not None:
+                            self.proxy_workers.append(w)
+                            self.clients.append(w)
+                            logger.info("Rotated proxy worker onto next working proxy %s", mask_proxy_display(next_proxy))
+                    except Exception as exc:
+                        logger.warning("Could not rotate proxy worker: %s", exc)
+                invalidate_media_target_cache()
+
+    async def _start_proxy_worker(self, proxy_doc: dict, slot_idx: int = 0, bot_token: str | None = None) -> Optional[Client]:
+        tok = (bot_token or settings.BOT_TOKEN or "").strip()
+        if not tok or not proxy_doc:
+            return None
+        worker = Client(
+            name=f"proxy_worker_{slot_idx}_{int(time.time() * 1000) % 100000}",
+            api_id=settings.API_ID,
+            api_hash=settings.API_HASH,
+            bot_token=tok,
+            in_memory=True,
+            workers=64,
+            max_concurrent_transmissions=64,
+            no_updates=True,
+            proxy=to_pyrogram_proxy(proxy_doc),
+        )
+        try:
+            await asyncio.wait_for(worker.start(), timeout=15.0)
+            setattr(worker, "_assigned_proxy", proxy_doc)
+            setattr(worker, "_is_proxy_worker", True)
+            return worker
+        except Exception as exc:
+            logger.warning("Proxy worker %s failed via %s (%s); pruning dead proxy", slot_idx, mask_proxy_display(proxy_doc), exc)
+            try:
+                if getattr(worker, "is_connected", False):
+                    await worker.stop()
+            except Exception:
+                pass
+            await self._drop_dead_proxy(proxy_doc)
+            return None
+
+    async def _rebuild_proxy_workers(self, max_workers: int = 12) -> int:
+        """Start up to max_workers parallel no_updates proxy lanes across bot tokens for max dl/stream speed."""
+        for w in list(self.proxy_workers):
+            self.clients = [c for c in self.clients if c is not w]
+            try:
+                if getattr(w, "is_connected", False):
+                    await w.stop()
+            except Exception:
+                pass
+        self.proxy_workers.clear()
+
+        if not self.proxies or not settings.BOT_TOKEN:
+            return 0
+
+        # Pin to low-latency proxies (<350ms) when at least 4 fast ones exist; otherwise use all sorted by latency
+        fast_proxies = [p for p in self.proxies if 0 < int(p.get("latency_ms") or 0) <= 350]
+        pool_src = fast_proxies if len(fast_proxies) >= 4 else self.proxies
+
+        used_ids = {
+            getattr(c, "_assigned_proxy", {}).get("proxy_id")
+            for c in [*self.helper_bots.values(), *self.clients]
+            if getattr(c, "_assigned_proxy", None)
+        }
+        ordered = [p for p in pool_src if p.get("proxy_id") not in used_ids]
+        if len(ordered) < max_workers:
+            for p in pool_src:
+                if p not in ordered:
+                    ordered.append(p)
+        target_count = min(max_workers, max(len(pool_src), 1))
+        targets = ordered[:target_count]
+        if not targets:
+            return 0
+
+        # Spread worker lanes across primary bot + helper bot tokens to multiply Telegram DC rate-limit quotas
+        token_pool = [settings.BOT_TOKEN]
+        for meta in self.helper_bot_meta.values():
+            htok = (meta.get("token") or "").strip()
+            if htok and htok not in token_pool:
+                token_pool.append(htok)
+
+        sem = asyncio.Semaphore(6)
+
+        async def _spawn(idx: int, pdoc: dict):
+            async with sem:
+                tok = token_pool[idx % len(token_pool)]
+                return await self._start_proxy_worker(pdoc, slot_idx=idx, bot_token=tok)
+
+        results = await asyncio.gather(*(_spawn(i, p) for i, p in enumerate(targets)), return_exceptions=True)
+        started = 0
+        for res in results:
+            if res is not None and not isinstance(res, Exception):
+                self.proxy_workers.append(res)
+                self.clients.append(res)
+                started += 1
+        if started:
+            logger.info("Started %d parallel proxy worker lanes for streaming & downloading", started)
+        return started
 
     async def apply_proxies_to_helper_bots(self) -> dict:
         """Reload working proxies and restart active helper bots so new/pruned proxies take effect immediately."""
@@ -197,7 +312,9 @@ class SessionManager:
             if meta.get("token")
         ]
         if not tokens:
-            return {"proxies": len(self.proxies), "restarted": 0}
+            workers_started = await self._rebuild_proxy_workers()
+            invalidate_media_target_cache()
+            return {"proxies": len(self.proxies), "restarted": workers_started}
 
         for bot_id in list(self.helper_bots.keys()):
             client = self.helper_bots.pop(bot_id, None)
@@ -217,8 +334,9 @@ class SessionManager:
                 restarted += 1
             except Exception as exc:
                 logger.warning("Failed restarting helper bot during proxy reload: %s", exc)
+        workers_started = await self._rebuild_proxy_workers()
         invalidate_media_target_cache()
-        return {"proxies": len(self.proxies), "restarted": restarted}
+        return {"proxies": len(self.proxies), "restarted": restarted + workers_started}
 
     async def load_saved_helper_bots(self) -> int:
         """Load and start all helper bot tokens stored in MongoDB db.helper_bots and HELPER_BOT_TOKENS."""
@@ -286,8 +404,8 @@ class SessionManager:
                 api_hash=settings.API_HASH,
                 bot_token=clean_token,
                 in_memory=True,
-                workers=32,
-                max_concurrent_transmissions=32,
+                workers=64,
+                max_concurrent_transmissions=64,
                 no_updates=True,
                 **kwargs,
             )
@@ -417,7 +535,7 @@ class SessionManager:
         return items
 
     async def stop(self):
-        unique = {id(c): c for c in [*self.clients, *self.helper_bots.values(), self.bot_client] if c is not None}
+        unique = {id(c): c for c in [*self.clients, *self.proxy_workers, *self.helper_bots.values(), self.bot_client] if c is not None}
         for client in unique.values():
             try:
                 if client.is_connected:

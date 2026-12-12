@@ -335,9 +335,8 @@ async def verify_proxy(proxy: dict[str, Any], timeout: float = 6.0) -> tuple[boo
     """Verify a proxy can tunnel TCP traffic to Telegram DC2."""
     schemes_to_try = [proxy["scheme"]] if proxy.get("scheme_explicit") else ["socks5", "http"]
     last_err = "connection failed"
-    t0 = time.monotonic()
-
     for cand_scheme in schemes_to_try:
+        t0 = time.monotonic()
         try:
             await _run_single_scheme_check(proxy, cand_scheme, timeout)
             latency_ms = max(1, int((time.monotonic() - t0) * 1000))

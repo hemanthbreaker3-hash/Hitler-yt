@@ -13,6 +13,8 @@ import asyncio
 import hashlib
 import logging
 import re
+import time
+from collections import OrderedDict
 from urllib.parse import quote
 
 from fastapi import HTTPException, Request
@@ -23,8 +25,9 @@ logger = logging.getLogger(__name__)
 
 TG_CHUNK = 1024 * 1024
 DEFAULT_CHUNK = 4 * TG_CHUNK
-MAX_CONCURRENT_PER_CLIENT = 128
+MAX_CONCURRENT_PER_CLIENT = 192
 MAX_PREFETCH_WINDOW = 48
+MAX_DOWNLOAD_PREFETCH_WINDOW = 96
 MEDIA_TARGET_CACHE_TTL = 1800
 
 # Maps (target_chat, target_msg, file_id) -> (list[(Client, msg)], expires_at, live_client_count)
@@ -33,8 +36,94 @@ _chat_usernames_cache: dict[int, str] = {}
 _resolved_media_lock = asyncio.Lock()
 _resolution_locks: dict[tuple, asyncio.Lock] = {}
 
+# Short-lived in-memory LRU+TTL cache for 1 MiB Telegram chunks (accelerates 1DM/IDM overlapping ranges & video seeks)
+_HOT_CHUNK_MAX_ITEMS = 64
+_HOT_CHUNK_TTL = 25.0
+_hot_chunk_cache: OrderedDict[tuple, tuple[bytes, float]] = OrderedDict()
+_hot_chunk_lock = asyncio.Lock()
+_hot_chunk_inflight: dict[tuple, asyncio.Future] = {}
+
+
+def _target_cache_key(target) -> str:
+    if isinstance(target, str):
+        return f"fid:{target[:48]}"
+    cid = getattr(getattr(target, "chat", None), "id", None)
+    mid = getattr(target, "id", None)
+    if cid is not None and mid is not None:
+        return f"msg:{cid}:{mid}"
+    return f"obj:{id(target)}"
+
+
+async def _get_hot_chunk(key: tuple) -> bytes | None:
+    now = time.monotonic()
+    async with _hot_chunk_lock:
+        entry = _hot_chunk_cache.get(key)
+        if not entry:
+            return None
+        data, exp = entry
+        if exp < now:
+            _hot_chunk_cache.pop(key, None)
+            return None
+        _hot_chunk_cache.move_to_end(key)
+        return data
+
+
+async def _put_hot_chunk(key: tuple, data: bytes) -> None:
+    if not data or len(data) > TG_CHUNK + 4096:
+        return
+    now = time.monotonic()
+    async with _hot_chunk_lock:
+        _hot_chunk_cache[key] = (data, now + _HOT_CHUNK_TTL)
+        _hot_chunk_cache.move_to_end(key)
+        while len(_hot_chunk_cache) > _HOT_CHUNK_MAX_ITEMS:
+            _hot_chunk_cache.popitem(last=False)
+
 _work_loads: dict[int, int] = {}
+_client_ewma_ms: dict[int, float] = {}
+_client_slow_strikes: dict[int, int] = {}
 _work_lock = asyncio.Lock()
+
+
+def _record_client_latency(client: Client, elapsed_ms: float, failed: bool = False) -> None:
+    cid = _cid(client)
+    prev = _client_ewma_ms.get(cid, 350.0)
+    if failed:
+        _client_ewma_ms[cid] = min(max(prev * 2.0, 7500.0), 30000.0)
+        return
+    _client_ewma_ms[cid] = 0.65 * prev + 0.35 * max(10.0, elapsed_ms)
+    if elapsed_ms > 6000.0 and getattr(client, '_assigned_proxy', None) is not None:
+        strikes = _client_slow_strikes.get(cid, 0) + 1
+        _client_slow_strikes[cid] = strikes
+        if strikes >= 3:
+            _client_slow_strikes[cid] = 0
+            try:
+                from app.streamer.manager import session_manager as _sm
+                asyncio.create_task(_sm.handle_client_proxy_failure(client))
+            except Exception:
+                pass
+    else:
+        _client_slow_strikes[cid] = 0
+
+
+def _pick_fastest_pair_idx(pairs: list[tuple[Client, object]], offset: int = 0) -> int:
+    if len(pairs) <= 1:
+        return 0
+    best_idx = 0
+    best_score = float('inf')
+    n = len(pairs)
+    for i in range(n):
+        idx = (offset + i) % n
+        c, _ = pairs[idx]
+        if not getattr(c, 'is_connected', True):
+            continue
+        cid = _cid(c)
+        inflight = _work_loads.get(cid, 0)
+        ewma = _client_ewma_ms.get(cid, 350.0)
+        score = (inflight + 1) * ewma
+        if score < best_score:
+            best_score = score
+            best_idx = idx
+    return best_idx
 
 
 def _cid(client: Client) -> int:
@@ -442,13 +531,34 @@ async def _fetch_chunk_resilient(
     """
     num_pairs = len(pairs)
     max_attempts = max(num_pairs + 2, 4)
-    per_chunk_timeout = 12.0 if num_pairs > 1 else 18.0
+    per_chunk_timeout = 10.0 if num_pairs > 2 else (12.0 if num_pairs > 1 else 18.0)
     last_exc: Exception | None = None
+
+    cache_k = (_target_cache_key(pairs[0][1]), int(chunk_index))
+    cached_data = await _get_hot_chunk(cache_k)
+    if cached_data is not None and (not expected_full or len(cached_data) >= TG_CHUNK):
+        return cached_data
+
+    owner = False
+    async with _hot_chunk_lock:
+        fut = _hot_chunk_inflight.get(cache_k)
+        if fut is None:
+            fut = asyncio.get_running_loop().create_future()
+            _hot_chunk_inflight[cache_k] = fut
+            owner = True
+    if not owner:
+        try:
+            shared = await asyncio.wait_for(asyncio.shield(fut), timeout=per_chunk_timeout + 2.0)
+            if shared and (not expected_full or len(shared) >= TG_CHUNK):
+                return shared
+        except Exception:
+            pass
 
     for attempt in range(max_attempts):
         client, target = pairs[(preferred_idx + attempt) % num_pairs]
         if not getattr(client, "is_connected", True):
             continue
+        _t0 = time.monotonic()
         try:
             data = await asyncio.wait_for(
                 _fetch_single_tg_chunk(client, target, chunk_index),
@@ -458,10 +568,22 @@ async def _fetch_chunk_resilient(
                 raise IOError(f"Empty chunk {chunk_index}")
             if expected_full and len(data) < TG_CHUNK:
                 raise IOError(f"Truncated chunk {chunk_index}: {len(data)}/{TG_CHUNK}")
+            _record_client_latency(client, (time.monotonic() - _t0) * 1000.0, failed=False)
+            await _put_hot_chunk(cache_k, data)
+            if owner and not fut.done():
+                fut.set_result(data)
+                async with _hot_chunk_lock:
+                    _hot_chunk_inflight.pop(cache_k, None)
             return data
         except asyncio.CancelledError:
+            if owner:
+                if not fut.done():
+                    fut.cancel()
+                async with _hot_chunk_lock:
+                    _hot_chunk_inflight.pop(cache_k, None)
             raise
         except Exception as exc:
+            _record_client_latency(client, (time.monotonic() - _t0) * 1000.0, failed=True)
             last_exc = exc
             is_flood = "flood" in type(exc).__name__.lower() or "flood_wait" in str(exc).lower()
             if not is_flood and getattr(client, "_assigned_proxy", None) is not None:
@@ -477,7 +599,13 @@ async def _fetch_chunk_resilient(
             if attempt + 1 < max_attempts:
                 await asyncio.sleep(min(0.25 * (attempt + 1), 2.0))
 
-    raise IOError(f"Failed to fetch chunk {chunk_index} across {num_pairs} clients: {last_exc}")
+    err = IOError(f"Failed to fetch chunk {chunk_index} across {num_pairs} clients: {last_exc}")
+    if owner:
+        if not fut.done():
+            fut.set_exception(err)
+        async with _hot_chunk_lock:
+            _hot_chunk_inflight.pop(cache_k, None)
+    raise err
 
 
 async def _download_byte_range(client: Client, media_target, start: int, end: int, retry_limit: int = 6):
@@ -538,6 +666,7 @@ async def media_streamer(
     end: int,
     pairs: list[tuple[Client, object]] | None = None,
     cache_key: tuple | None = None,
+    is_download: bool = False,
 ):
     """
     High-speed Telegram streaming with parallel sliding-window prefetching across helper bots (/addbots).
@@ -606,7 +735,10 @@ async def media_streamer(
     last_chunk = end // TG_CHUNK
     total_chunks = last_chunk - first_chunk + 1
     def _target_window() -> int:
-        return min(total_chunks, max(len(_current_pairs()) * 8, 8), MAX_PREFETCH_WINDOW)
+        n_pairs = len(_current_pairs())
+        if is_download:
+            return min(total_chunks, max(n_pairs * 12, 24), MAX_DOWNLOAD_PREFETCH_WINDOW)
+        return min(total_chunks, max(n_pairs * 8, 12), MAX_PREFETCH_WINDOW)
 
     in_flight: dict[int, asyncio.Task] = {}
     next_to_schedule = first_chunk
@@ -614,11 +746,12 @@ async def media_streamer(
     def _schedule(c_idx: int) -> None:
         stripe_num = c_idx - first_chunk
         cur_pairs = _current_pairs()
+        best_idx = _pick_fastest_pair_idx(cur_pairs, offset=stripe_num)
         in_flight[c_idx] = asyncio.create_task(
             _fetch_chunk_resilient(
                 cur_pairs,
                 c_idx,
-                stripe_num,
+                best_idx,
                 expected_full=(c_idx < last_chunk),
             )
         )
@@ -635,7 +768,40 @@ async def media_streamer(
                 _schedule(next_to_schedule)
                 next_to_schedule += 1
 
-            data = await task
+            cur_pairs_now = _current_pairs()
+            if len(cur_pairs_now) > 1 and not task.done():
+                try:
+                    data = await asyncio.wait_for(asyncio.shield(task), timeout=3.0)
+                except asyncio.TimeoutError:
+                    hedge_idx = _pick_fastest_pair_idx(cur_pairs_now, offset=(c_idx - first_chunk + 1))
+                    hedge_task = asyncio.create_task(
+                        _fetch_chunk_resilient(
+                            cur_pairs_now,
+                            c_idx,
+                            hedge_idx,
+                            expected_full=(c_idx < last_chunk),
+                        )
+                    )
+                    done_set, pending_set = await asyncio.wait(
+                        {task, hedge_task},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    winner = next(iter(done_set))
+                    try:
+                        data = winner.result()
+                        for pt in pending_set:
+                            if not pt.done():
+                                pt.cancel()
+                        if pending_set:
+                            await asyncio.gather(*pending_set, return_exceptions=True)
+                    except Exception:
+                        if pending_set:
+                            other = next(iter(pending_set))
+                            data = await other
+                        else:
+                            raise
+            else:
+                data = await task
             s_off = (start - c_idx * TG_CHUNK) if c_idx == first_chunk else 0
             e_off = (end - c_idx * TG_CHUNK + 1) if c_idx == last_chunk else len(data)
             piece = data[s_off:e_off]
@@ -764,6 +930,7 @@ async def get_streaming_response(
             end=end,
             pairs=pairs,
             cache_key=_cache_key,
+            is_download=(is_download or not partial),
         ),
         status_code=status_code,
         headers=headers,
