@@ -1367,7 +1367,7 @@ function renderBaseLayout({ title = 'HITLER YT', headExtra = '', content = '' })
 (function initTelegramMiniApp(){
   try {
     const tg = window.Telegram && window.Telegram.WebApp;
-    const inTelegram = !!(tg && tg.initData && String(tg.initData).length > 0);
+    const inTelegram = !!(tg && ((tg.initData && String(tg.initData).length > 0) || (tg.platform && tg.platform !== 'unknown')));
     if (inTelegram) {
       tg.ready();
       tg.expand();
@@ -1384,6 +1384,7 @@ function renderBaseLayout({ title = 'HITLER YT', headExtra = '', content = '' })
           tg.BackButton.hide();
         }
       }
+      document.documentElement.classList.add('in-miniapp');
       document.addEventListener('click', (e) => {
         const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
         if (!a) return;
@@ -1428,7 +1429,7 @@ function renderBaseLayout({ title = 'HITLER YT', headExtra = '', content = '' })
         try {
           const sr = await fetch('/api/site-settings', { cache: 'no-store' });
           const st = sr.ok ? await sr.json() : null;
-          if (!st || !st.miniapp_fsub_enabled) return;
+          if (!st || !st.miniapp_fsub_enabled || !tg.initData) return;
           const r = await fetch('/api/miniapp/check-fsub', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },

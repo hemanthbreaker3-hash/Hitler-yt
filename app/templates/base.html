@@ -1046,7 +1046,7 @@ body.is-watch-view .side-browse { display: none; }
 
     // Mini App silent FSub check, native BackButton & Updates popup suppression
     const tg = window.Telegram && window.Telegram.WebApp;
-    const inMiniApp = !!(tg && tg.initData && String(tg.initData).length > 0);
+    const inMiniApp = !!(tg && ((tg.initData && String(tg.initData).length > 0) || (tg.platform && tg.platform !== 'unknown')));
     if (inMiniApp) {
       document.documentElement.classList.add('in-miniapp');
       try {
@@ -1072,7 +1072,7 @@ body.is-watch-view .side-browse { display: none; }
         try {
           const sr = await fetch('/api/site-settings', { cache: 'no-store' });
           const st = sr.ok ? await sr.json() : null;
-          if (!st || !st.miniapp_fsub_enabled) return;
+          if (!st || !st.miniapp_fsub_enabled || !tg.initData) return;
           const r = await fetch('/api/miniapp/check-fsub', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ initData: tg.initData }),

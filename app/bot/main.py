@@ -1547,7 +1547,7 @@ async def start_miniapp_client(token: str, username: str | None = None) -> dict:
             import time as _t
             runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
             fsub_list = runtime.get("miniapp_fsub") or runtime.get("runtime_fsub") or []
-            cb_data = f"miniapp:fsub:check:{payload}" if payload else "miniapp:fsub:check"
+            cb_data = "miniapp:fsub:check"
             if fsub_list:
                 from app.utils.fsub import check_custom_fsub_status
                 ok, invite_rows, body = await check_custom_fsub_status(
@@ -1584,14 +1584,16 @@ async def start_miniapp_client(token: str, username: str | None = None) -> dict:
             except Exception as exc:
                 logger.warning("miniapp_private_handler error: %s", exc)
 
-        @client.on_callback_query(filters.regex(r"^miniapp:fsub:check(?::(.+))?$"))
+        @client.on_callback_query(filters.regex(r"^miniapp:fsub:check(?::(.*))?$"))
         async def miniapp_fsub_check_cb(c, callback: CallbackQuery):
             try:
                 user = callback.from_user
                 if not user or user.is_bot:
                     return
-                payload = (callback.matches[0].group(1) or "").strip() if getattr(callback, "matches", None) else ""
-                cb_data = f"miniapp:fsub:check:{payload}" if payload else "miniapp:fsub:check"
+                raw_match = (callback.matches[0].group(1) or "").strip() if getattr(callback, "matches", None) else ""
+                pending_info = _miniapp_pending_fsub.get(user.id) or {}
+                payload = raw_match or str(pending_info.get("payload") or "").strip()
+                cb_data = "miniapp:fsub:check"
                 runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
                 fsub_list = runtime.get("miniapp_fsub") or runtime.get("runtime_fsub") or []
                 if fsub_list:
@@ -3370,14 +3372,13 @@ def register_handlers(bot):
         # admin text-input state here, in order, before falling through to t.me link
         # parsing. Two handlers registered on the same (overlapping) filter would mean
         # only the first ever fires — see _maybe_handle_bot_token_input's docstring.
+        # Check /miniapp pending setup BEFORE _maybe_handle_bot_token_input so Mini App bot tokens aren't stolen by /addbots
+        if raw_override is None and user.id in _awaiting_miniapp and _is_admin_user(user.id):
+            await _handle_miniapp_text_input(client, message, user)
+            return
         if raw_override is None and await _maybe_handle_bot_token_input(client, message, user):
             return
         if raw_override is None and await _maybe_handle_proxy_input(client, message, user):
-            return
-        # FSpanel admin text inputs (add/remove fsub, admins, autodel) — must run here
-        # because a separate handler on the same filter is swallowed by this one.
-        if raw_override is None and user.id in _awaiting_miniapp and _is_admin_user(user.id):
-            await _handle_miniapp_text_input(client, message, user)
             return
         if raw_override is None and user.id in _awaiting_fspanel and _is_admin_user(user.id):
             await _handle_fspanel_text_input(client, message, user)
@@ -4774,7 +4775,7 @@ def register_handlers(bot):
             rows.append([build_button("🗑 Clear Force Sub", callback_data="miniapp_adm:clear_fsub")])
         if has_token:
             rows.append([build_button("🛑 Stop & Disable Bot", callback_data="miniapp_adm:off")])
-        rows.append([build_button("❌ Close", callback_data="miniapp_adm:close")])
+        rows.append([build_button("🔄 Refresh", callback_data="miniapp_adm:refresh"), build_button("❌ Close", callback_data="miniapp_adm:close")])
         return txt, _kb(rows)
 
     async def _activate_miniapp_token(token: str, reply_target):
@@ -4905,12 +4906,18 @@ def register_handlers(bot):
             except Exception:
                 pass
             return await callback.answer()
+        if action in ("refresh", "cancel"):
+            _awaiting_miniapp.pop(user.id, None)
+            await callback.answer("Refreshed" if action == "refresh" else "Cancelled")
+            txt, kb = await _miniapp_panel_text_and_kb()
+            return await callback.message.edit_text(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
         if action == "token":
             _awaiting_miniapp[user.id] = "token"
             await callback.answer()
             return await callback.message.reply(
                 "🤖 Send the <b>Bot Token</b> from @BotFather now (or /cancel):",
                 parse_mode=ParseMode.HTML,
+                reply_markup=_kb([[build_button("❌ Cancel", callback_data="miniapp_adm:cancel")]]),
             )
         if action == "add_fsub":
             _awaiting_miniapp[user.id] = "fsub"
@@ -4918,6 +4925,7 @@ def register_handlers(bot):
             return await callback.message.reply(
                 "📢 Send the channel/group <code>@username</code>, <code>https://t.me/...</code> link, or <code>-100...</code> ID to add to Force Subscribe (make sure the bot is admin in that channel/group):",
                 parse_mode=ParseMode.HTML,
+                reply_markup=_kb([[build_button("❌ Cancel", callback_data="miniapp_adm:cancel")]]),
             )
         if action == "toggle_force":
             runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
