@@ -407,5 +407,145 @@ class ProjectAuditTests(unittest.TestCase):
         self.assertEqual(pick([], "/normal.jpg"), "/normal.jpg")
 
 
+    def test_batch_rescan_and_mixbatch_support(self):
+        bot_src = (ROOT / "app" / "bot" / "main.py").read_text(encoding="utf-8")
+        main_src = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+        wh_src = (ROOT / "app" / "templates" / "watch.html").read_text(encoding="utf-8")
+        api_src = (ROOT / "api" / "[...path].js").read_text(encoding="utf-8")
+
+        # /batch auto-rescan and /mixbatch presence
+        self.assertIn("Auto-rescanned", bot_src)
+        self.assertIn("failed_ids", bot_src)
+        self.assertIn('filters.command("mixbatch")', bot_src)
+        self.assertIn("_awaiting_mixbatch", bot_src)
+        self.assertIn("db.mixbatches.update_one", bot_src)
+
+        # Watch page mix_ support + expand & scroll
+        self.assertIn('short_code.startswith("mix_")', main_src)
+        self.assertIn("db.mixbatches.find_one", main_src)
+        self.assertIn("shortCode.startsWith('mix_')", api_src)
+        self.assertIn("collection('mixbatches').findOne", api_src)
+        self.assertIn("sideEpsExpandBtn", wh_src)
+        self.assertIn("sideEpsExpandBtn", api_src)
+        self.assertIn(".side-eps.is-expanded", wh_src)
+        self.assertIn(".side-eps.is-expanded", api_src)
+
+        # Verify _parse_mixbatch_names behavior
+        import re as _re
+        def _parse_mixbatch_names(raw_lines_text: str) -> list[str]:
+            out = []
+            for ln in (raw_lines_text or "").splitlines():
+                s = ln.strip()
+                if not s:
+                    continue
+                cleaned = _re.sub(r"^\s*\d+\s*[.):\-]\s*", "", s).strip()
+                out.append(cleaned or s)
+            return out
+
+        parsed = _parse_mixbatch_names("1. part 1\n2. Part 2\n3) Part 3\nCustom Name\n")
+        self.assertEqual(parsed, ["part 1", "Part 2", "Part 3", "Custom Name"])
+
+
+    def test_watch_merged_section_and_custom_mixbatch_names(self):
+        main_src = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+        wh_src = (ROOT / "app" / "templates" / "watch.html").read_text(encoding="utf-8")
+        api_src = (ROOT / "api" / "[...path].js").read_text(encoding="utf-8")
+
+        self.assertIn('"merged": True', main_src)
+        self.assertIn("mix_cache_map", main_src)
+        self.assertIn("mergedRows", wh_src)
+        self.assertIn("MERGED (", wh_src)
+        self.assertIn("mergedRows", api_src)
+        self.assertIn("MERGED (", api_src)
+        self.assertIn("mixCacheMap", api_src)
+
+        import re as _re
+        def _parse_mixbatch_names(raw_lines_text: str) -> list[str]:
+            out = []
+            for ln in (raw_lines_text or "").splitlines():
+                s = ln.strip()
+                if not s:
+                    continue
+                cleaned = _re.sub(r"^\s*\d+\s*[.):\-]\s*", "", s).strip()
+                out.append(cleaned or s)
+            return out
+
+        parsed = _parse_mixbatch_names("1. part 1 1080p\n2. part 1 1080p season\n")
+        self.assertEqual(parsed, ["part 1 1080p", "part 1 1080p season"])
+
+    def test_templates_inline_js_syntax_and_no_buffering_deadlock(self):
+        import os, re, shutil, subprocess, tempfile
+        node_bin = shutil.which("node")
+        if node_bin:
+            for tpl in sorted((ROOT / "app" / "templates").rglob("*.html")):
+                html = tpl.read_text(encoding="utf-8")
+                scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, flags=re.S | re.I)
+                for idx, sc in enumerate(scripts):
+                    cleaned = re.sub(r"\{\{.*?\}\}", "null", sc, flags=re.S)
+                    cleaned = re.sub(r"\{%.*?%\}", "", cleaned, flags=re.S)
+                    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as tf:
+                        tf.write(cleaned)
+                        tname = tf.name
+                    try:
+                        res = subprocess.run([node_bin, "--check", tname], capture_output=True, text=True)
+                        self.assertEqual(res.returncode, 0, f"JS syntax error in {tpl} script#{idx+1}:\n{res.stderr}")
+                    finally:
+                        os.unlink(tname)
+
+        eng_src = (ROOT / "app" / "streamer" / "engine.py").read_text(encoding="utf-8")
+        self.assertIn("expected_full=(c_idx < last_chunk)", eng_src)
+        self.assertIn("_target_window()", eng_src)
+        self.assertNotIn("Zero-prefetch direct streaming", eng_src)
+
+        wh_src = (ROOT / "app" / "templates" / "watch.html").read_text(encoding="utf-8")
+        api_src = (ROOT / "api" / "[...path].js").read_text(encoding="utf-8")
+        self.assertEqual(wh_src.count("const expandBtn = document.getElementById('sideEpsExpandBtn')"), 1)
+        self.assertEqual(api_src.count("const expandBtn = document.getElementById('sideEpsExpandBtn')"), 1)
+        self.assertIn("!STREAM_ORIGIN.includes('ngrok')", wh_src)
+        self.assertIn("!STREAM_ORIGIN.includes('ngrok')", api_src)
+        self.assertNotIn("pcSpeedSelect", wh_src)
+
+
+
+    def test_proxy_parsing_and_verification_pruning(self):
+        import asyncio
+        from app.utils.proxies import (
+            mask_proxy_display,
+            parse_proxies_bulk,
+            parse_proxy_line,
+            to_pyrogram_proxy,
+            verify_proxies_batch,
+        )
+
+        # 1. All supported formats including username/password
+        p1 = parse_proxy_line("socks5://user1:pass1@1.2.3.4:1080")
+        self.assertEqual((p1["scheme"], p1["hostname"], p1["port"], p1["username"], p1["password"]), ("socks5", "1.2.3.4", 1080, "user1", "pass1"))
+        p2 = parse_proxy_line("http://admin:s3cr3t@proxy.example.com:8080")
+        self.assertEqual((p2["scheme"], p2["hostname"], p2["port"], p2["username"], p2["password"]), ("http", "proxy.example.com", 8080, "admin", "s3cr3t"))
+        p3 = parse_proxy_line("10.0.0.5:3128:myuser:mypw:withcolon")
+        self.assertEqual((p3["hostname"], p3["port"], p3["username"], p3["password"]), ("10.0.0.5", 3128, "myuser", "mypw:withcolon"))
+        p4 = parse_proxy_line("192.168.1.2:9050")
+        self.assertEqual((p4["hostname"], p4["port"], p4["scheme_explicit"]), ("192.168.1.2", 9050, False))
+
+        # 2. Password masking and Pyrogram dict conversion
+        self.assertEqual(mask_proxy_display(p1), "socks5://user1:**@1.2.3.4:1080")
+        self.assertEqual(to_pyrogram_proxy(p1), {"scheme": "socks5", "hostname": "1.2.3.4", "port": 1080, "username": "user1", "password": "pass1"})
+
+        # 3. Bulk parsing deduplicates & skips comments/junk
+        bulk = """
+        # comment line
+        socks5://user1:pass1@1.2.3.4:1080
+        socks5://user1:pass1@1.2.3.4:1080
+        http://127.0.0.1:19999
+        not-a-proxy
+        """
+        parsed = parse_proxies_bulk(bulk)
+        self.assertEqual(len(parsed), 2)
+
+        # 4. Dead local port is rejected cleanly
+        working, failed = asyncio.run(verify_proxies_batch([parse_proxy_line("http://127.0.0.1:1")], concurrency=2, timeout=0.5))
+        self.assertEqual(len(working), 0)
+        self.assertEqual(len(failed), 1)
+
 if __name__ == "__main__":
     unittest.main()

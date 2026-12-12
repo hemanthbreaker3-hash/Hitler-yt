@@ -3279,6 +3279,11 @@ function renderWatchHtml(file, settings, streamBaseUrl, extra = {}) {
   .side-season-bar button.active{background:linear-gradient(125deg,#3b82f6,#8b5cf6);color:#fff;border-color:transparent}
   .side-ep-tools{display:flex;flex-direction:column;gap:8px}
   .side-ep-tools select,.side-ep-tools input{width:100%;min-height:38px;border:1px solid rgba(255,255,255,.14);border-radius:10px;background:#0b0e16;color:#fff;padding:8px 10px;font-size:12px;outline:none}
+  .side-eps-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .side-eps-expand-btn{padding:4px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.07);color:#e2e8f0;font-size:11px;font-weight:700;cursor:pointer}
+  .side-eps-expand-btn:hover{border-color:#ff7a00;color:#fff}
+  .side-eps.is-expanded{max-height:none!important}
+  .side-eps.is-expanded .side-ep-list{max-height:none!important;overflow-y:visible!important}
   .side-ep-list{display:flex;flex-direction:column;gap:6px;overflow-y:auto;max-height:320px;padding-right:2px}
   .side-ep-btn{display:flex;align-items:center;gap:8px;padding:9px 11px;border-radius:10px;background:#141a28;border:1px solid rgba(255,255,255,.08);color:#e2e8f0;text-decoration:none;font-size:12px;font-weight:700}
   .side-ep-btn:hover{border-color:rgba(139,92,246,.5);background:#192133}
@@ -3444,7 +3449,7 @@ function renderWatchHtml(file, settings, streamBaseUrl, extra = {}) {
       </div>
       <button type="button" class="p4u-ep-pill" id="nextGroupBtn" disabled>Next Episode →</button>
     </div>
-    ${watchGroups.length >= 1 ? `<div class="watch-side-card side-eps" id="sideEpsCard" style="margin-top:14px"><h3>Episodes / Seasons</h3><div class="side-season-bar" id="sideSeasonBar"></div><div class="side-ep-tools"><select id="seasonFilter" aria-label="Select season"><option value="all">All Seasons</option></select><input id="episodeSearch" type="search" placeholder="Search EP…"></div><div class="side-ep-list" id="sideEpList"></div><div class="side-ep-count" id="episodeCount"></div></div>` : ''}
+    ${watchGroups.length >= 1 ? `<div class="watch-side-card side-eps" id="sideEpsCard" style="margin-top:14px"><div class="side-eps-head"><h3>Episodes / Playlist</h3><button type="button" class="side-eps-expand-btn" id="sideEpsExpandBtn">⤢ Expand</button></div><div class="side-season-bar" id="sideSeasonBar"></div><div class="side-ep-tools"><select id="seasonFilter" aria-label="Select season"><option value="all">All Seasons</option></select><input id="episodeSearch" type="search" placeholder="Search EP…"></div><div class="side-ep-list" id="sideEpList"></div><div class="side-ep-count" id="episodeCount"></div></div>` : ''}
     <div class="watch-info-card">
       <h1>${escapeHtml(file.filename || 'Media')}</h1>
       <div class="watch-meta-pills">
@@ -3478,7 +3483,7 @@ let STREAM_ORIGIN = (${safeJsonForScript(cfOrigin)} || window.location.origin).r
 const PLAY_ORIGIN = window.location.origin;
 let PROXY_STREAM_URL = PLAY_ORIGIN + '/stream/' + SHORT_CODE;
 let DIRECT_STREAM_URL = STREAM_ORIGIN + '/stream/' + SHORT_CODE;
-const HAS_DIRECT_TUNNEL = /^https:\\/\\//i.test(STREAM_ORIGIN) && !STREAM_ORIGIN.includes('vercel.app') && !STREAM_ORIGIN.includes('pages.dev');
+const HAS_DIRECT_TUNNEL = /^https:\\/\\//i.test(STREAM_ORIGIN) && !STREAM_ORIGIN.includes('vercel.app') && !STREAM_ORIGIN.includes('pages.dev') && !STREAM_ORIGIN.includes('ngrok');
 const IS_SAME_VPS_HOST = !PLAY_ORIGIN.includes('vercel.app') && !PLAY_ORIGIN.includes('pages.dev');
 let STREAM_URL = IS_SAME_VPS_HOST ? PROXY_STREAM_URL : (HAS_DIRECT_TUNNEL ? DIRECT_STREAM_URL : PROXY_STREAM_URL);
 const FILE_NAME = ${safeJsonForScript(file.filename || 'video.mkv')};
@@ -4205,9 +4210,12 @@ document.addEventListener('click', (e) => {
     if (m) return { s: 1, e: Number(m[1]) };
     return null;
   }
-  const parsedRows = [];
-  const extraRows = [];
+  const parsedRows = [], extraRows = [], mergedRows = [];
   WATCH_GROUPS.forEach((g, idx) => {
+    if (g && g.merged) {
+      mergedRows.push({ g, idx, p: null });
+      return;
+    }
     const p = parseEp(g && g.name);
     if (p && Number.isFinite(p.s) && p.s > 0 && Number.isFinite(p.e) && p.e > 0) parsedRows.push({ g, idx, p });
     else extraRows.push({ g, idx, p: null });
@@ -4216,26 +4224,34 @@ document.addEventListener('click', (e) => {
   const seasons = [...new Set(parsedRows.map(r => r.p.s))].sort((a, b) => a - b);
   const useSeasons = seasons.length > 0;
   const curRow = parsedRows.find(r => r.idx === GROUP_INDEX);
-  let selected = useSeasons ? ((extraRows.length > 0 && !curRow) ? 'all' : (curRow ? String(curRow.p.s) : String(seasons[0]))) : 'extra';
+  const curMergedRow = mergedRows.find(r => r.idx === GROUP_INDEX);
+  let selected = curMergedRow
+    ? 'merged'
+    : (useSeasons
+      ? ((extraRows.length > 0 && !curRow) ? 'all' : (curRow ? String(curRow.p.s) : String(seasons[0])))
+      : (mergedRows.length > 0 && extraRows.length === 0 ? 'merged' : (mergedRows.length > 0 && extraRows.length > 0 ? 'all' : 'extra')));
 
   if (seasonSelect) {
     seasonSelect.innerHTML = '';
+    if (useSeasons || (extraRows.length > 0 && mergedRows.length > 0)) {
+      const allOpt = document.createElement('option'); allOpt.value = 'all'; allOpt.textContent = useSeasons ? 'All Seasons' : 'All'; seasonSelect.appendChild(allOpt);
+    }
     if (useSeasons) {
-      const allOpt = document.createElement('option');
-      allOpt.value = 'all'; allOpt.textContent = 'All Seasons';
-      seasonSelect.appendChild(allOpt);
       seasons.forEach(s => {
-        const o = document.createElement('option');
-        o.value = String(s);
+        const o = document.createElement('option'); o.value = String(s);
         const n = parsedRows.filter(r => r.p.s === s).length;
         o.textContent = 'Season ' + s + ' (' + n + ' eps)';
         seasonSelect.appendChild(o);
       });
     }
     if (extraRows.length) {
-      const o = document.createElement('option');
-      o.value = 'extra';
+      const o = document.createElement('option'); o.value = 'extra';
       o.textContent = useSeasons ? ('EXTRA (' + extraRows.length + ' groups)') : ('All Groups (' + extraRows.length + ')');
+      seasonSelect.appendChild(o);
+    }
+    if (mergedRows.length) {
+      const o = document.createElement('option'); o.value = 'merged';
+      o.textContent = 'MERGED (' + mergedRows.length + ')';
       seasonSelect.appendChild(o);
     }
   }
@@ -4248,9 +4264,9 @@ document.addEventListener('click', (e) => {
 
   if (seasonBar) {
     seasonBar.innerHTML = '';
-    if (useSeasons && (seasons.length > 1 || extraRows.length > 0)) {
+    if ((useSeasons && (seasons.length > 1 || extraRows.length > 0 || mergedRows.length > 0)) || (extraRows.length > 0 && mergedRows.length > 0)) {
       const ab = document.createElement('button'); ab.type = 'button'; ab.dataset.season = 'all';
-      ab.textContent = 'All (' + (parsedRows.length + extraRows.length) + ')';
+      ab.textContent = 'All (' + (parsedRows.length + extraRows.length + mergedRows.length) + ')';
       ab.onclick = () => { setSeasonUI('all'); render(); };
       seasonBar.appendChild(ab);
     }
@@ -4269,12 +4285,18 @@ document.addEventListener('click', (e) => {
       b.onclick = () => { setSeasonUI('extra'); render(); };
       seasonBar.appendChild(b);
     }
+    if (mergedRows.length) {
+      const b = document.createElement('button'); b.type = 'button'; b.dataset.season = 'merged';
+      b.textContent = 'MERGED (' + mergedRows.length + ')';
+      b.onclick = () => { setSeasonUI('merged'); render(); };
+      seasonBar.appendChild(b);
+    }
   }
   setSeasonUI(selected);
 
   function render() {
     const q = (search?.value || '').trim().toLowerCase();
-    let rows = selected === 'extra' ? extraRows : (selected === 'all' ? parsedRows.concat(extraRows) : parsedRows.filter(r => String(r.p.s) === selected));
+    let rows = selected === 'merged' ? mergedRows : (selected === 'extra' ? extraRows : (selected === 'all' ? parsedRows.concat(extraRows, mergedRows) : parsedRows.filter(r => String(r.p.s) === selected)));
     if (q) rows = rows.filter(r => String(r.g.name || '').toLowerCase().includes(q));
     list.innerHTML = '';
     rows.forEach(r => {
@@ -4288,13 +4310,20 @@ document.addEventListener('click', (e) => {
         goToGroupButton(r.idx, preferredButtonForGroup(r.idx));
       };
       const tag = document.createElement('span'); tag.className = 'ep-tag';
-      tag.textContent = r.p ? ('S' + String(r.p.s).padStart(2,'0') + ' · EP ' + String(r.p.e).padStart(2,'0')) : 'EXTRA';
+      tag.textContent = r.p ? ('S' + String(r.p.s).padStart(2,'0') + ' · EP ' + String(r.p.e).padStart(2,'0')) : (r.g && r.g.tag ? ('#' + r.g.tag) : 'EXTRA');
       const nm = document.createElement('span'); nm.className = 'ep-name';
       nm.textContent = r.g.name || ('Group ' + (r.idx + 1));
       a.append(tag, nm);
       list.appendChild(a);
     });
-    if (count) count.textContent = rows.length + ' ' + (selected === 'extra' ? 'group' : 'episode') + (rows.length === 1 ? '' : 's');
+    if (count) count.textContent = rows.length + ' ' + (selected === 'merged' ? 'merged part' : (selected === 'extra' ? 'group' : 'episode')) + (rows.length === 1 ? '' : 's');
+  }
+  const expandBtn = document.getElementById('sideEpsExpandBtn');
+  if (expandBtn && card) {
+    expandBtn.onclick = () => {
+      const exp = card.classList.toggle('is-expanded');
+      expandBtn.textContent = exp ? '⤡ Collapse' : '⤢ Expand';
+    };
   }
   search?.addEventListener('input', render);
   if (seasonSelect) seasonSelect.onchange = () => { setSeasonUI(seasonSelect.value || 'all'); render(); };
@@ -4513,11 +4542,17 @@ function scheduleStallRecovery() {
   if (!el || el.ended || recoveryInFlight || (el.paused === true && !isBuffering)) return;
   const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
   const eff = String((conn && conn.effectiveType) || '').toLowerCase();
-  const waitMs = (conn && conn.saveData) || eff === '2g' || eff === 'slow-2g' ? 9500 : 5000;
+  const waitMs = (conn && conn.saveData) || eff === '2g' || eff === 'slow-2g' ? 11000 : 6000;
   stallTimer = setTimeout(() => {
     const curEl = activeEl();
     if (!curEl || curEl.ended || (curEl.paused === true && !isBuffering)) return;
     if (Date.now() - lastProgressAt < waitMs) { scheduleStallRecovery(); return; }
+    if (stallRetries === 0) {
+      stallRetries = 1;
+      try { if (typeof curEl.play === 'function') curEl.play()?.catch?.(() => {}); } catch (_) {}
+      scheduleStallRecovery();
+      return;
+    }
 
     if (stallRetries >= 2) {
       if (!usedBackendFallback && BACKEND_STREAM_URL !== STREAM_URL) {
@@ -5907,7 +5942,22 @@ export default async function handler(req, res) {
         sendJson(res, 404, { detail: 'Link not found' });
         return;
       }
-      const fileData = await db.collection('files').findOne({ short_code: shortCode });
+      let mixDoc = null;
+      let fileData = null;
+      if (shortCode.startsWith('mix_')) {
+        mixDoc = await db.collection('mixbatches').findOne({ _id: shortCode });
+        const mixItems = (mixDoc && Array.isArray(mixDoc.items)) ? mixDoc.items : [];
+        if (!mixDoc || !mixItems.length) {
+          sendJson(res, 404, { detail: 'MixBatch not found' });
+          return;
+        }
+        const rawG = parseInt(searchParams.get('g') || '0', 10);
+        const gIdx = Number.isFinite(rawG) ? Math.max(0, Math.min(rawG, mixItems.length - 1)) : 0;
+        const activeCode = String((mixItems[gIdx] && mixItems[gIdx].short_code) || '');
+        fileData = activeCode ? await db.collection('files').findOne({ short_code: activeCode }) : null;
+      } else {
+        fileData = await db.collection('files').findOne({ short_code: shortCode });
+      }
       if (!fileData) {
         sendJson(res, 404, { detail: 'Link not found' });
         return;
@@ -5975,6 +6025,24 @@ export default async function handler(req, res) {
           if (!titleSlug && page.slug) titleSlug = String(page.slug);
           posterUrl = pagePosterPath(page.poster_path || '');
           const allGroups = Array.isArray(page.groups) ? page.groups : [];
+          const mixCodesNeeded = [];
+          for (const g of allGroups) {
+            const box = String((g && g.box) || 'watch').trim().toLowerCase();
+            if (box && box !== 'watch') continue;
+            for (const btn of (g && g.buttons) || []) {
+              if (!btn || typeof btn !== 'object') continue;
+              const u = String(btn.url || btn.link || '').trim();
+              const mm = u.match(/\/watch\/(mix_[A-Za-z0-9_-]+)/);
+              if (mm && !mixCodesNeeded.includes(mm[1])) mixCodesNeeded.push(mm[1]);
+            }
+          }
+          const mixCacheMap = {};
+          if (mixCodesNeeded.length) {
+            const mdocs = await db.collection('mixbatches').find({ _id: { $in: mixCodesNeeded } }).toArray();
+            for (const md of mdocs) mixCacheMap[String(md._id)] = md;
+          }
+          const mergedToAppend = [];
+          let mergedPartNum = 0;
           for (const g of allGroups) {
             const box = String((g && g.box) || 'watch').trim().toLowerCase();
             // Treat missing/empty box as watch (same as title page)
@@ -5984,7 +6052,27 @@ export default async function handler(req, res) {
               if (!btn || typeof btn !== 'object') continue;
               const u = String(btn.url || btn.link || '').trim();
               const name = String(btn.name || btn.text || 'Watch').trim() || 'Watch';
-              if (u) buttons.push({ name, url: u });
+              const mm = u.match(/\/watch\/(mix_[A-Za-z0-9_-]+)/);
+              if (mm && mixCacheMap[mm[1]]) {
+                const md = mixCacheMap[mm[1]];
+                const itemsArr = Array.isArray(md.items) ? md.items : [];
+                itemsArr.forEach((it, idxM) => {
+                  mergedPartNum += 1;
+                  const pName = String((it && it.name) || ('Part ' + (idxM + 1))).trim();
+                  const scM = String((it && it.short_code) || '').trim();
+                  if (scM) {
+                    mergedToAppend.push({
+                      name: pName,
+                      tag: String(mergedPartNum),
+                      merged: true,
+                      mix_code: mm[1],
+                      buttons: [{ name: pName, url: '/watch/' + scM }],
+                    });
+                  }
+                });
+              } else if (u) {
+                buttons.push({ name, url: u });
+              }
             }
             if (buttons.length) {
               watchGroups.push({
@@ -5993,6 +6081,14 @@ export default async function handler(req, res) {
               });
             }
           }
+          if (mergedToAppend.length) {
+            if (shortCode.startsWith('mix_')) {
+              const matchIdx = Math.max(0, mergedToAppend.findIndex(mg => mg.mix_code === shortCode));
+              groupIndex = watchGroups.length + matchIdx + (groupIndex < mergedToAppend.length ? groupIndex : 0);
+              buttonIndex = 0;
+            }
+            watchGroups.push(...mergedToAppend);
+          }
           if (groupIndex >= watchGroups.length) groupIndex = 0;
           if (watchGroups[groupIndex] && buttonIndex >= (watchGroups[groupIndex].buttons || []).length) {
             buttonIndex = 0;
@@ -6000,6 +6096,24 @@ export default async function handler(req, res) {
         }
       } catch (e) {
         console.warn('watch title context failed', e);
+      }
+      if (!watchGroups.length && mixDoc && Array.isArray(mixDoc.items)) {
+        const mixItems = mixDoc.items;
+        if (groupIndex >= mixItems.length) groupIndex = 0;
+        buttonIndex = 0;
+        mixItems.forEach((it, idxM) => {
+          const nm = String((it && it.name) || ('Part ' + (idxM + 1))).trim();
+          const scM = String((it && it.short_code) || '').trim();
+          if (scM) {
+            watchGroups.push({
+              name: nm,
+              tag: String(idxM + 1),
+              merged: true,
+              mix_code: shortCode,
+              buttons: [{ name: nm, url: '/watch/' + scM }],
+            });
+          }
+        });
       }
 
       const fsUser = String(state.filestore_bot_username || '').replace(/^@+/, '');

@@ -18,3 +18,5 @@ markupsafe>=2.1,<4
 psutil>=6,<7
 httptools>=0.6,<1
 pyngrok>=7.2,<8
+PySocks>=1.7.1,<2
+python-socks[asyncio]>=2.4,<3

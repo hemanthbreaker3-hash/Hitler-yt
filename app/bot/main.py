@@ -57,6 +57,16 @@ from app.utils.helpers import (
 )
 from app.utils.fsub import is_user_fsubbed, get_fsub_invite_buttons, fsub_restriction_text, check_fsub_status
 from app.utils.rate_limit import check_rate_limit
+from app.utils.proxies import (
+    clear_all_proxies,
+    delete_proxies,
+    list_working_proxies,
+    mask_proxy_display,
+    parse_proxies_bulk,
+    prune_dead_proxies,
+    save_working_proxies,
+    verify_proxies_batch,
+)
 from app.utils.media_tools import (
     cleanup_dir,
     download_message_media,
@@ -76,6 +86,7 @@ logger = logging.getLogger(__name__)
 
 # Tracks admin user IDs currently waiting to send bot token(s) after clicking [➕ Add Bot Token] in /addbots
 _awaiting_bot_token_admins: set[int] = set()
+_awaiting_proxy_admins: set[int] = set()
 _BOT_TOKEN_PATTERN = re.compile(r"\d{6,16}:[A-Za-z0-9_-]{30,60}")
 _awaiting_shortener: dict[int, str] = {}
 _shortener_draft: dict[int, dict] = {}
@@ -83,6 +94,7 @@ _awaiting_link_admins: set[int] = set()
 
 # /addgroups state: user_id -> {"page_slug": str, "box": "watch"|"download"}
 _awaiting_addgroups: dict[int, dict] = {}
+_awaiting_mixbatch: dict[int, dict] = {}
 _pending_changeposter: dict[str, dict] = {}
 
 # Short tokens for callback_data (Telegram limit 64 bytes) -> page slug
@@ -2258,6 +2270,7 @@ async def setup_bot_commands(bot):
         commands = [
             BotCommand("start", "Start / help"),
             BotCommand("addbots", "Add unlimited bot tokens to boost download speed (admin)"),
+            BotCommand("addproxies", "Add & verify bulk/manual streaming proxies (admin)"),
             BotCommand("shorteners", "Manage link shorteners and key expiry (admin)"),
             BotCommand("link", "Generate download and watch links for media (admin)"),
             BotCommand("panel", "Open control panel (admin)"),
@@ -2296,6 +2309,7 @@ async def setup_bot_commands(bot):
             BotCommand("del", "Delete a website page by link, title, or slug (admin)"),
             BotCommand("save", "Backup or restore full project data (admin)"),
             BotCommand("batch", "Generate links for a message ID range (admin)"),
+            BotCommand("mixbatch", "One watch link for range with custom part names (admin)"),
             BotCommand("ss", "Generate screenshots"),
             BotCommand("sv", "Generate sample video"),
             BotCommand("mi", "MediaInfo for a file"),
@@ -2362,6 +2376,130 @@ async def _process_and_save_bot_tokens(raw_text: str, user_id: int) -> tuple[lis
             masked = tok.split(":", 1)[0] + ": ***"
             errors.append(f"`{masked}` → {html.escape(str(exc))}")
     return added, errors
+
+async def _build_addproxies_summary_and_kb() -> tuple[str, InlineKeyboardMarkup]:
+    proxies = await list_working_proxies()
+    helper_list = session_manager.list_helper_bots()
+    proxied_bots = sum(1 for b in helper_list if b.get("proxy"))
+    if proxies:
+        preview_lines = []
+        for idx, p in enumerate(proxies[:10], start=1):
+            lat = f" · `{p['latency_ms']} ms`" if p.get("latency_ms") else ""
+            preview_lines.append(f"{idx}. 🟢 `{html.escape(mask_proxy_display(p))}`{lat}")
+        if len(proxies) > 10:
+            preview_lines.append(f"…and `{len(proxies) - 10}` more working proxies.")
+        proxies_text = "\n".join(preview_lines)
+    else:
+        proxies_text = "_No working proxies stored yet (streaming uses direct VPS IP)._"
+
+    text = (
+        "🌐 **Streaming Proxies Manager (`/addproxies`)**\n\n"
+        f"> 🟢 **Working Proxies Stored:** `{len(proxies)}` *(Unlimited supported)*\n"
+        f"> 🤖 **Helper Bots Using Proxies:** `{proxied_bots}/{len(helper_list)}`\n\n"
+        f"**Active Working Proxies:**\n{proxies_text}\n\n"
+        "**How to Add Proxies:**\n"
+        "• Reply `/addproxies` to a `.txt` bulk proxy file or message\n"
+        "• Or send `/addproxies socks5://user:pass@ip:port`\n"
+        "• Formats: `socks5://`, `socks4://`, `http://`, `ip:port:user:pass`, `ip:port`\n"
+        "• *Dead/non-working proxies are automatically rejected & deleted.*"
+    )
+    rows = [
+        [build_button("➕ Add Proxies", callback_data="addproxies:add")],
+    ]
+    if proxies:
+        rows.append([
+            build_button("🔍 Check & Delete Dead", callback_data="addproxies:check"),
+            build_button("📋 View All", callback_data="addproxies:list"),
+        ])
+        rows.append([
+            build_button("🗑️ Clear All", callback_data="addproxies:clear"),
+            build_button("🔄 Refresh", callback_data="addproxies:refresh"),
+        ])
+    else:
+        rows.append([build_button("🔄 Refresh", callback_data="addproxies:refresh")])
+    return text, _kb(rows)
+
+
+async def _extract_text_from_proxy_document(client, message: Message) -> str:
+    doc = message.document
+    if not doc:
+        return ""
+    if getattr(doc, "file_size", 0) and doc.file_size > 10 * 1024 * 1024:
+        raise ValueError("Proxy file is too large (max 10 MB).")
+    bio = await client.download_media(message, in_memory=True)
+    if bio is None:
+        raise ValueError("Could not download the proxy file from Telegram.")
+    if hasattr(bio, "getvalue"):
+        raw_bytes = bio.getvalue()
+    elif isinstance(bio, (bytes, bytearray)):
+        raw_bytes = bytes(bio)
+    elif isinstance(bio, str) and os.path.isfile(bio):
+        with open(bio, "rb") as fp:
+            raw_bytes = fp.read()
+        try:
+            os.remove(bio)
+        except Exception:
+            pass
+    else:
+        raw_bytes = b""
+    try:
+        return raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw_bytes.decode("latin-1", errors="ignore")
+
+
+async def _process_and_verify_proxies(raw_text: str, user_id: int, status_msg: Message) -> None:
+    parsed = parse_proxies_bulk(raw_text)
+    if not parsed:
+        await status_msg.edit_text(
+            "❌ **No valid proxy entries found.**\n\n"
+            "Supported formats:\n"
+            "• `socks5://user:pass@1.2.3.4:1080`\n"
+            "• `http://user:pass@1.2.3.4:8080`\n"
+            "• `1.2.3.4:1080:user:pass`\n"
+            "• `1.2.3.4:1080`",
+            reply_markup=_kb([
+                [build_button("➕ Try Again", callback_data="addproxies:add")],
+                [build_button("📋 Proxy Panel", callback_data="addproxies:refresh")],
+            ]),
+        )
+        return
+
+    await status_msg.edit_text(
+        f"🔍 **Testing `{len(parsed)}` {'proxy' if len(parsed) == 1 else 'proxies'} against Telegram DC...**\n"
+        "> *Only working proxies will be kept; non-working proxies will be deleted automatically.*"
+    )
+    working, failed = await verify_proxies_batch(parsed, concurrency=40, timeout=6.0)
+    added_new, updated_existing = await save_working_proxies(working, added_by=user_id)
+    deleted_existing = await delete_proxies([item for item, _ in failed])
+    reload_info = await session_manager.apply_proxies_to_helper_bots()
+    total_working = len(await list_working_proxies())
+
+    lines = [
+        "🌐 **Proxy Verification Complete**\n",
+        f"• 📥 **Parsed:** `{len(parsed)}`",
+        f"• 🟢 **Working Kept:** `{len(working)}` (`{added_new}` new, `{updated_existing}` updated)",
+        f"• 🗑️ **Dead Rejected/Deleted:** `{len(failed)}` (`{deleted_existing}` removed from DB)",
+        f"• 📦 **Total Working Proxies Stored:** `{total_working}`",
+        f"• 🤖 **Helper Bots Reloaded:** `{reload_info.get('restarted', 0)}`",
+    ]
+    if working:
+        lines.append("\n**Fastest Working Proxies:**")
+        for p in working[:5]:
+            lines.append(f"• 🟢 `{html.escape(mask_proxy_display(p))}` (`{p['latency_ms']} ms`)")
+    if failed:
+        lines.append("\n**Sample Rejected/Deleted:**")
+        for p, reason in failed[:3]:
+            lines.append(f"• 🔴 `{html.escape(mask_proxy_display(p))}` — {html.escape(str(reason)[:60])}")
+
+    await status_msg.edit_text(
+        "\n".join(lines),
+        reply_markup=_kb([
+            [build_button("➕ Add More Proxies", callback_data="addproxies:add")],
+            [build_button("📋 View Proxy Panel", callback_data="addproxies:refresh")],
+        ]),
+    )
+
 
 
 def register_handlers(bot):
@@ -2800,6 +2938,162 @@ def register_handlers(bot):
         )
         return True
 
+    @bot.on_message(filters.command("addproxies") & filters.private)
+    async def addproxies_command_handler(client, message: Message):
+        user = message.from_user
+        if not user or user.is_bot or not _is_admin_user(user.id):
+            return await message.reply("🚫 **Unauthorized Access** — Only bot admins can manage streaming proxies.")
+
+        raw = (message.text or "").strip()
+        parts = raw.split(maxsplit=1)
+        arg = parts[1].strip() if len(parts) > 1 else ""
+        replied = message.reply_to_message
+
+        # Case A: Replying to a bulk proxy document/file
+        if replied and replied.document:
+            status_msg = await message.reply("📥 **Reading proxy file...**")
+            try:
+                file_text = await _extract_text_from_proxy_document(client, replied)
+            except Exception as exc:
+                return await status_msg.edit_text(f"❌ **Failed to read file:** `{html.escape(str(exc))}`")
+            return await _process_and_verify_proxies(file_text, user.id, status_msg)
+
+        # Case B: Replying to a message containing proxy list
+        if replied and (replied.text or replied.caption) and not arg:
+            status_msg = await message.reply("📥 **Parsing proxies from replied message...**")
+            return await _process_and_verify_proxies(replied.text or replied.caption or "", user.id, status_msg)
+
+        # Case C: Subcommands (check / list / clear) or manual inline proxies
+        if arg:
+            low = arg.lower()
+            if low in ("check", "prune", "verify"):
+                status_msg = await message.reply("🔍 **Re-checking all stored proxies and deleting dead ones...**")
+                kept, deleted = await prune_dead_proxies(timeout=6.0)
+                reload_info = await session_manager.apply_proxies_to_helper_bots()
+                return await status_msg.edit_text(
+                    "🔍 **Proxy Health Check Complete**\n\n"
+                    f"• 🟢 **Working Kept:** `{len(kept)}`\n"
+                    f"• 🗑️ **Dead Deleted:** `{len(deleted)}`\n"
+                    f"• 🤖 **Helper Bots Reloaded:** `{reload_info.get('restarted', 0)}`",
+                    reply_markup=_kb([[build_button("📋 Proxy Panel", callback_data="addproxies:refresh")]]),
+                )
+            if low == "clear":
+                removed = await clear_all_proxies()
+                await session_manager.apply_proxies_to_helper_bots()
+                return await message.reply(
+                    f"🗑️ **Cleared `{removed}` stored proxies.** Helper bots switched back to direct connection.",
+                    reply_markup=_kb([[build_button("➕ Add Proxies", callback_data="addproxies:add")]]),
+                )
+            if low == "list":
+                proxies = await list_working_proxies()
+                if not proxies:
+                    return await message.reply("📋 **No working proxies stored.** Use `/addproxies` to add some.")
+                lines = [f"📋 **Working Proxies (`{len(proxies)}`)**\n"]
+                for idx, p in enumerate(proxies[:50], start=1):
+                    lat = f" (`{p['latency_ms']} ms`)" if p.get("latency_ms") else ""
+                    lines.append(f"{idx}. `{html.escape(mask_proxy_display(p))}`{lat}")
+                if len(proxies) > 50:
+                    lines.append(f"\n…and `{len(proxies) - 50}` more.")
+                return await message.reply("\n".join(lines))
+
+            # Manual inline proxies (single or multi-line, with or without username/password)
+            status_msg = await message.reply("📥 **Parsing manual proxies...**")
+            return await _process_and_verify_proxies(arg, user.id, status_msg)
+
+        text, kb = await _build_addproxies_summary_and_kb()
+        await message.reply(text, reply_markup=kb)
+
+    @bot.on_callback_query(filters.regex(r"^addproxies:"))
+    async def addproxies_callback_handler(client, callback: CallbackQuery):
+        user = callback.from_user
+        if not user or not _is_admin_user(user.id):
+            return await callback.answer("🚫 Admins only", show_alert=True)
+
+        action = (callback.data or "").split(":", 1)[1]
+
+        if action == "add":
+            _awaiting_proxy_admins.add(user.id)
+            await callback.answer("Send proxies text or file now")
+            return await callback.message.edit_text(
+                "🌐 **Add Streaming Proxies (Unlimited)**\n\n"
+                "Send **one or more proxies** as a text message OR upload a **`.txt` bulk proxy file**.\n\n"
+                "**Supported Formats (with or without password):**\n"
+                "• `socks5://user:pass@1.2.3.4:1080`\n"
+                "• `http://user:pass@1.2.3.4:8080`\n"
+                "• `socks4://1.2.3.4:1080`\n"
+                "• `1.2.3.4:1080:user:pass`\n"
+                "• `1.2.3.4:1080`\n\n"
+                "> *All proxies are tested live against Telegram; only working ones are saved and dead ones are automatically deleted.*",
+                reply_markup=_kb([[build_button("❌ Cancel", callback_data="addproxies:cancel")]]),
+            )
+
+        if action == "cancel":
+            _awaiting_proxy_admins.discard(user.id)
+            await callback.answer("Cancelled")
+            text, kb = await _build_addproxies_summary_and_kb()
+            return await callback.message.edit_text(text, reply_markup=kb)
+
+        if action == "refresh":
+            _awaiting_proxy_admins.discard(user.id)
+            await session_manager.refresh_proxies(prune=False)
+            await callback.answer("Refreshed")
+            text, kb = await _build_addproxies_summary_and_kb()
+            return await callback.message.edit_text(text, reply_markup=kb)
+
+        if action == "check":
+            await callback.answer("Checking stored proxies...")
+            await callback.message.edit_text("🔍 **Re-checking all stored proxies and deleting dead ones...**")
+            kept, deleted = await prune_dead_proxies(timeout=6.0)
+            reload_info = await session_manager.apply_proxies_to_helper_bots()
+            return await callback.message.edit_text(
+                "🔍 **Proxy Health Check Complete**\n\n"
+                f"• 🟢 **Working Kept:** `{len(kept)}`\n"
+                f"• 🗑️ **Dead Deleted:** `{len(deleted)}`\n"
+                f"• 🤖 **Helper Bots Reloaded:** `{reload_info.get('restarted', 0)}`",
+                reply_markup=_kb([
+                    [build_button("➕ Add More Proxies", callback_data="addproxies:add")],
+                    [build_button("⬅️ Back", callback_data="addproxies:refresh")],
+                ]),
+            )
+
+        if action == "list":
+            proxies = await list_working_proxies()
+            if not proxies:
+                await callback.answer("No proxies stored", show_alert=True)
+                text, kb = await _build_addproxies_summary_and_kb()
+                return await callback.message.edit_text(text, reply_markup=kb)
+            lines = [f"📋 **Working Proxies (`{len(proxies)}` total)**\n"]
+            for idx, p in enumerate(proxies[:35], start=1):
+                lat = f" (`{p['latency_ms']} ms`)" if p.get("latency_ms") else ""
+                lines.append(f"{idx}. `{html.escape(mask_proxy_display(p))}`{lat}")
+            if len(proxies) > 35:
+                lines.append(f"\n…and `{len(proxies) - 35}` more.")
+            await callback.answer()
+            return await callback.message.edit_text(
+                "\n".join(lines),
+                reply_markup=_kb([
+                    [build_button("🔍 Check & Delete Dead", callback_data="addproxies:check")],
+                    [build_button("⬅️ Back", callback_data="addproxies:refresh")],
+                ]),
+            )
+
+        if action == "clear":
+            removed = await clear_all_proxies()
+            await session_manager.apply_proxies_to_helper_bots()
+            await callback.answer(f"Cleared {removed} proxies")
+            text, kb = await _build_addproxies_summary_and_kb()
+            return await callback.message.edit_text(text, reply_markup=kb)
+
+    async def _maybe_handle_proxy_input(client, message: Message, user) -> bool:
+        if not user or user.is_bot or not _is_admin_user(user.id):
+            return False
+        if user.id not in _awaiting_proxy_admins:
+            return False
+        _awaiting_proxy_admins.discard(user.id)
+        status_msg = await message.reply("📥 **Parsing & verifying proxies...**")
+        await _process_and_verify_proxies(message.text or message.caption or "", user.id, status_msg)
+        return True
+
     @bot.on_message(filters.command("link") & filters.private)
     async def link_command(client, message: Message):
         user = message.from_user
@@ -2816,6 +3110,17 @@ def register_handlers(bot):
     async def media_handler(client, message: Message):
         user = message.from_user
         if not user or user.is_bot:
+            return
+        # /addproxies: handle bulk .txt/text proxy file uploads when admin clicked [➕ Add Proxies]
+        if user.id in _awaiting_proxy_admins and _is_admin_user(user.id) and message.document:
+            _awaiting_proxy_admins.discard(user.id)
+            status_msg = await message.reply("📥 **Reading proxy file...**")
+            try:
+                file_text = await _extract_text_from_proxy_document(client, message)
+            except Exception as exc:
+                await status_msg.edit_text(f"❌ **Failed to read file:** `{html.escape(str(exc))}`")
+                return
+            await _process_and_verify_proxies(file_text, user.id, status_msg)
             return
         # /save → Restore: handle ZIP here so media_handler never swallows the upload
         if user.id in _awaiting_restore and message.document:
@@ -3054,6 +3359,8 @@ def register_handlers(bot):
         # only the first ever fires — see _maybe_handle_bot_token_input's docstring.
         if raw_override is None and await _maybe_handle_bot_token_input(client, message, user):
             return
+        if raw_override is None and await _maybe_handle_proxy_input(client, message, user):
+            return
         # FSpanel admin text inputs (add/remove fsub, admins, autodel) — must run here
         # because a separate handler on the same filter is swallowed by this one.
         if raw_override is None and user.id in _awaiting_miniapp and _is_admin_user(user.id):
@@ -3108,6 +3415,27 @@ def register_handlers(bot):
                 await db.site_settings.update_one({"_id":"shortener_config"},{"$set":{"expiry_seconds":seconds}},upsert=True)
                 _awaiting_shortener.pop(user.id, None)
                 return await _show_shortener_settings(message)
+
+        # /mixbatch custom part names input (collect multiple messages until /done)
+        if raw_override is None and user.id in _awaiting_mixbatch and _is_admin_user(user.id):
+            if raw.lower() in ("/cancel", "cancel"):
+                _awaiting_mixbatch.pop(user.id, None)
+                return await message.reply("❌ MixBatch session cancelled.")
+            st = _awaiting_mixbatch.get(user.id) or {}
+            lines = _parse_mixbatch_names(raw)
+            if not lines:
+                return await message.reply(
+                    "⚠️ Send at least one part name (e.g. `1. Part 1`, `2. Part 2`), "
+                    "`/done` to finish, `/skip` to use default names, or `/cancel` to abort."
+                )
+            st.setdefault("names", []).extend(lines)
+            total_files = len(st.get("prepared") or [])
+            cur_cnt = len(st["names"])
+            return await message.reply(
+                f"✅ Added <b>{len(lines)}</b> name(s) — total <code>{cur_cnt}/{total_files}</code>.\n"
+                "Send more names or send <b>/done</b> to generate the MixBatch watch link.",
+                parse_mode=ParseMode.HTML,
+            )
 
         # /addgroups text input (collect multiple messages until /done)
         if raw_override is None and user.id in _awaiting_addgroups and _is_admin_user(user.id):
@@ -5775,9 +6103,22 @@ def register_handlers(bot):
         user = message.from_user
         if not user or not _is_admin_user(user.id):
             return await message.reply("🚫 Admins only.")
+        if user.id in _awaiting_mixbatch:
+            mst = _awaiting_mixbatch.pop(user.id)
+            return await _finalize_mixbatch(
+                client,
+                message,
+                user.id,
+                mst["prepared"],
+                mst.get("names") or [],
+                mst["title_label"],
+                mst["base_url"],
+                mst.get("fs_username") or "",
+                mst.get("cache_summary") or "",
+            )
         state = _awaiting_addgroups.get(user.id)
         if not state:
-            return await message.reply("ℹ️ No active `/addgroups` session. Start one with `/addgroups <slug or link>`.")
+            return await message.reply("ℹ️ No active `/addgroups` or `/mixbatch` session.")
         page_slug = state.get("page_slug")
         box = state.get("box") or "watch"
         new_groups = list(state.get("groups") or [])
@@ -5846,6 +6187,26 @@ def register_handlers(bot):
             f"> Duplicate groups skipped: `{len(new_groups) - len(added_groups)}`\n"
             f"> DB: `{target_db_name}`\n\n"
             f"They are now live on the page Watch/Download section."
+        )
+
+    @bot.on_message(filters.command("skip") & filters.private)
+    async def mixbatch_skip_command(client, message: Message):
+        user = message.from_user
+        if not user or not _is_admin_user(user.id):
+            return await message.reply("🚫 Admins only.")
+        if user.id not in _awaiting_mixbatch:
+            return await message.reply("ℹ️ No active `/mixbatch` session.")
+        mst = _awaiting_mixbatch.pop(user.id)
+        return await _finalize_mixbatch(
+            client,
+            message,
+            user.id,
+            mst["prepared"],
+            mst.get("names") or [],
+            mst["title_label"],
+            mst["base_url"],
+            mst.get("fs_username") or "",
+            mst.get("cache_summary") or "",
         )
 
     @bot.on_message(filters.command("changeposter") & filters.private)
@@ -6288,322 +6649,447 @@ def register_handlers(bot):
             return
         await _handle_restore_zip(client, message)
 
-    @bot.on_message(filters.command("batch") & filters.private)
-    async def batch_command(client, message: Message):
-        """Ultra-fast batch link generator with persistent MongoDB message-ID cache,
-        -new flag to force fresh scan, and .txt export when output exceeds 3 split messages.
-        """
-        global _batch_cache_index_ready
-        user = message.from_user
-        if not user or not _is_admin_user(user.id):
-            return await message.reply("🚫 Admins only.")
+    def _parse_mixbatch_names(raw_lines_text: str) -> list[str]:
+        """Parse custom part names from lines (unlimited), stripping optional numbering like '1. '."""
+        out: list[str] = []
+        for ln in (raw_lines_text or "").splitlines():
+            s = ln.strip()
+            if not s:
+                continue
+            cleaned = re.sub(r"^\s*\d+\s*[.):\-]\s*", "", s).strip()
+            out.append(cleaned or s)
+        return out
 
-        status = await message.reply("⏳ Parsing batch range…")
-        raw_text = (message.text or message.caption or "").strip()
+    async def _finalize_mixbatch(
+        client,
+        message: Message,
+        user_id: int,
+        prepared: list[dict],
+        names: list[str],
+        title_label: str,
+        base_url: str,
+        fs_username: str,
+        cache_summary: str,
+    ):
+        tok = generate_short_code(10)
+        mix_code = f"mix_{tok}"
+        items: list[dict] = []
+        bundle_groups: list[dict] = []
+        codes: list[str] = []
+        for i, item in enumerate(prepared, start=1):
+            custom_name = (names[i - 1].strip() if i - 1 < len(names) and names[i - 1].strip() else f"Part {i}")
+            sc = item["short_code"]
+            items.append({
+                "index": i,
+                "name": custom_name,
+                "short_code": sc,
+                "filename": item["filename"],
+                "file_size": item["file_size"],
+            })
+            codes.append(sc)
+            bundle_groups.append({
+                "name": custom_name,
+                "buttons": [{"name": custom_name, "code": sc}],
+            })
 
-        try:
-            force_new = bool(re.search(r"(?:^|\s)-new(?=\s|$)", raw_text, re.I))
-            text = re.sub(r"(?:^|\s)-new(?=\s|$)", " ", raw_text, flags=re.I).strip()
+        now_dt = datetime.datetime.utcnow()
+        await db.mixbatches.update_one(
+            {"_id": mix_code},
+            {"$set": {
+                "token": tok,
+                "title": title_label,
+                "items": items,
+                "codes": codes,
+                "created_by": user_id,
+                "created_at": now_dt,
+            }},
+            upsert=True,
+        )
+        await db.filestore_bundles.update_one(
+            {"_id": f"grp:{tok}"},
+            {"$set": {
+                "codes": codes,
+                "groups": bundle_groups,
+                "slug": "",
+                "title": title_label,
+                "created_at": now_dt,
+            }},
+            upsert=True,
+        )
 
-            link_re = re.compile(
-                r"https?://t\.me/(?:c/(\d+)/(\d+)|([A-Za-z0-9_]+)/(\d+))(?:\?[^\s]*)?",
-                re.I,
+        watch_url = f"{base_url}/watch/{mix_code}"
+        lines = [
+            f"✅ <b>MixBatch Generated</b> (<code>{len(items)}</code> parts · {html.escape(cache_summary)})",
+            f"🎬 <b>Title:</b> {html.escape(title_label)}",
+            f"▶️ <b>Watch / Stream (All Parts):</b> <code>{html.escape(watch_url)}</code>",
+        ]
+        if fs_username:
+            fs_url = f"https://t.me/{fs_username}?start=grp_{tok}"
+            lines.append(f"📥 <b>Get All Files in Bot:</b> <code>{html.escape(fs_url)}</code>")
+        lines.append("")
+        preview_limit = 25
+        for it in items[:preview_limit]:
+            lines.append(f"{it['index']}. <b>{html.escape(it['name'])}</b>")
+        if len(items) > preview_limit:
+            lines.append(f"<i>…and {len(items) - preview_limit} more part(s)</i>")
+
+        text_out = "\n".join(lines)
+        if len(text_out) > 3800:
+            import io as _io
+            txt_body = (
+                f"MixBatch Generated ({len(items)} parts | {cache_summary})\n"
+                f"Title: {title_label}\n"
+                f"Watch URL: {watch_url}\n"
+                + (f"Bot URL: https://t.me/{fs_username}?start=grp_{tok}\n" if fs_username else "")
+                + "=" * 48 + "\n\n"
+                + "\n".join(f"{it['index']}. {it['name']} -> {base_url}/watch/{it['short_code']}" for it in items)
             )
-            range_re = re.compile(
-                r"https?://t\.me/(?:c/(\d+)/(\d+)|([A-Za-z0-9_]+)/(\d+))(?:\?[^\s\-]*)?"
-                r"\s*[-–]\s*"
-                r"(?:https?://t\.me/(?:c/(\d+)/(\d+)|([A-Za-z0-9_]+)/(\d+))(?:\?[^\s]*)?|(\d+))",
-                re.I,
-            )
-
-            chat_ref = None
-            start_id = end_id = None
-
-            range_m = range_re.search(text)
-            if range_m:
-                if range_m.group(1):
-                    chat_ref = int("-100" + range_m.group(1))
-                    start_id = int(range_m.group(2))
-                else:
-                    chat_ref = "@" + range_m.group(3)
-                    start_id = int(range_m.group(4))
-                if range_m.group(5):
-                    end_chat = int("-100" + range_m.group(5))
-                    end_id = int(range_m.group(6))
-                    if end_chat != chat_ref:
-                        return await status.edit_text("❌ Start and end must be in the same channel.")
-                elif range_m.group(7):
-                    end_chat_name = range_m.group(7)
-                    end_id = int(range_m.group(8))
-                    if ("@" + end_chat_name) != chat_ref and end_chat_name != str(chat_ref).lstrip("@"):
-                        return await status.edit_text("❌ Start and end must be in the same channel.")
-                else:
-                    end_id = int(range_m.group(9))
-            else:
-                matches = list(link_re.finditer(text))
-                if len(matches) >= 2:
-                    def _parse_link(m):
-                        if m.group(1):
-                            return int("-100" + m.group(1)), int(m.group(2))
-                        return "@" + m.group(3), int(m.group(4))
-
-                    chat1, id1 = _parse_link(matches[0])
-                    chat2, id2 = _parse_link(matches[-1])
-                    if chat1 != chat2:
-                        return await status.edit_text("❌ Start and end must be in the same channel.")
-                    chat_ref, start_id, end_id = chat1, id1, id2
-                elif len(matches) == 1:
-                    m = matches[0]
-                    if m.group(1):
-                        chat_ref = int("-100" + m.group(1))
-                        start_id = int(m.group(2))
-                    else:
-                        chat_ref = "@" + m.group(3)
-                        start_id = int(m.group(4))
-                    bare = re.search(r"(\d+)\s*[-–]\s*(\d+)", text)
-                    if bare:
-                        a, b = int(bare.group(1)), int(bare.group(2))
-                        start_id, end_id = min(a, b), max(a, b)
-
-            if chat_ref is None or start_id is None or end_id is None:
-                return await status.edit_text(
-                    "📌 <b>Usage</b>\n\n"
-                    "<code>/batch https://t.me/username/14816-https://t.me/username/14851</code>\n\n"
-                    "Or with filename filter &amp; <code>-new</code> flag:\n"
-                    "<code>/batch -new https://t.me/c/1234567890/2081-2083 The Ramparts of Ice</code>\n\n"
-                    "• <b>Persistent Cache:</b> Reuses previously scanned message IDs automatically\n"
-                    "• <b><code>-new</code> flag:</b> Bypasses cache and forces a fresh scan\n"
-                    "• <b>Large Output:</b> &gt;3 split messages are exported cleanly as a <code>.txt</code> file",
-                    parse_mode=ParseMode.HTML,
-                )
-
-            if end_id < start_id:
-                start_id, end_id = end_id, start_id
-
-            try:
-                chat_obj = await client.get_chat(chat_ref)
-                resolved_chat_id = chat_obj.id
-                chat_title = getattr(chat_obj, "title", None) or getattr(chat_obj, "username", None) or str(resolved_chat_id)
-            except Exception as e:
-                return await status.edit_text(
-                    f"❌ Cannot access chat <code>{html.escape(str(chat_ref))}</code>\n\n"
-                    f"<code>{html.escape(type(e).__name__)}: {html.escape(str(e)[:200])}</code>\n\n"
-                    "Add the bot as a member (or admin) of that channel/group and try again.",
-                    parse_mode=ParseMode.HTML,
-                )
-
-            filter_text = re.sub(r"^\s*/batch\b", "", text, flags=re.I)
-            filter_text = re.sub(r"https?://t\.me/(?:c/\d+|[A-Za-z0-9_]+)/\d+(?:\?[^\s]*)?", " ", filter_text, flags=re.I)
-            filter_text = re.sub(r"(?<!\w)[-–]\s*\d+\b", " ", filter_text, count=1)
-            filter_text = re.sub(r"\b\d+\s*[-–]\s*\d+\b", " ", filter_text, count=1)
-            filter_text = re.sub(r"\s+", " ", filter_text).strip(" \t\r\n-–|:")
-            filter_key = filter_text.casefold()
-
-            base_url = (
-                (await _resolve_preferred_base_url())
-                or (await get_watch_page_base_url())
-                or (await get_active_cloudflare_url())
-                or (await get_active_website_url())
-                or settings.BASE_URL
-                or settings.WEBSITE_URL
-            )
-            base_url = str(base_url or "").rstrip("/")
-            if not base_url:
-                return await status.edit_text("❌ No public website URL configured. Set /baseurl and try again.")
-
-            runtime_cfg = await db.site_settings.find_one({"_id": "runtime"}) or {}
-            downloads_enabled = runtime_cfg.get("downloads_enabled", True)
-            streaming_enabled = runtime_cfg.get("streaming_enabled", True)
-            fs_username = (runtime_cfg.get("filestore_bot_username") or "").strip().lstrip("@")
-
-            if not _batch_cache_index_ready:
-                try:
-                    await db.batch_msg_cache.create_index([("chat_id", 1), ("msg_id", 1)], unique=True)
-                except Exception:
-                    pass
-                _batch_cache_index_ready = True
-
-            total = end_id - start_id + 1
-            cached_map: dict[int, dict] = {}
-            if not force_new:
-                async for cdoc in db.batch_msg_cache.find(
-                    {"chat_id": resolved_chat_id, "msg_id": {"$gte": start_id, "$lte": end_id}},
-                    {"_id": 0},
-                ):
-                    mid_val = cdoc.get("msg_id")
-                    if mid_val is not None:
-                        cached_map[int(mid_val)] = cdoc
-
-            missing_ids = [mid for mid in range(start_id, end_id + 1) if mid not in cached_map]
-            cache_hits = len(cached_map)
-
-            if force_new:
-                scan_note = f"🔄 <b>Fresh scan (<code>-new</code>)</b>: scanning all <code>{total}</code> messages (cache bypassed)…"
-            elif cache_hits > 0 and missing_ids:
-                scan_note = (
-                    f"⚡ <b>Using cached data</b> for <code>{cache_hits}/{total}</code> messages — "
-                    f"scanning only <code>{len(missing_ids)}</code> missing message IDs…"
-                )
-            elif cache_hits > 0 and not missing_ids:
-                scan_note = f"⚡ <b>100% Cache Hit</b> (<code>{cache_hits}/{total}</code> messages) — building links instantly…"
-            else:
-                scan_note = f"⚡ Scanning <code>{total}</code> messages at max speed…"
-
-            await status.edit_text(
-                f"🔄 Batch processing <b>{html.escape(str(chat_title))}</b>\n"
-                f"Range: <code>{start_id}</code>–<code>{end_id}</code>\n"
-                + (f"Filter: <b>{html.escape(filter_text)}</b>\n" if filter_text else "")
-                + scan_note,
+            buf = _io.BytesIO(txt_body.encode("utf-8"))
+            buf.name = f"mixbatch_{tok}.txt"
+            return await message.reply_document(
+                document=buf,
+                caption=f"✅ <b>MixBatch Generated ({len(items)} parts)</b>\n▶️ <code>{html.escape(watch_url)}</code>",
                 parse_mode=ParseMode.HTML,
             )
+        return await message.reply(text_out, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
-            import time as _time
-            errors: list[str] = []
-            newly_scanned: dict[int, dict] = {}
+    async def _scan_batch_range(client, status: Message, header_text: str, user_id: int, cmd_name: str = "batch"):
+        """Shared range parser + persistent cache + auto-rescan if unavailable."""
+        global _batch_cache_index_ready
+        force_new = bool(re.search(r"(?:^|\s)-new(?=\s|$)", header_text, re.I))
+        text = re.sub(r"(?:^|\s)-new(?=\s|$)", " ", header_text, flags=re.I).strip()
 
-            if missing_ids:
-                chunks_to_fetch = [missing_ids[i : i + 200] for i in range(0, len(missing_ids), 200)]
-                done_missing = 0
-                total_missing = len(missing_ids)
-                last_ui_at = _time.monotonic()
-                fetch_sem = asyncio.Semaphore(8)
+        link_re = re.compile(
+            r"https?://t\.me/(?:c/(\d+)/(\d+)|([A-Za-z0-9_]+)/(\d+))(?:\?[^\s]*)?",
+            re.I,
+        )
+        range_re = re.compile(
+            r"https?://t\.me/(?:c/(\d+)/(\d+)|([A-Za-z0-9_]+)/(\d+))(?:\?[^\s\-]*)?"
+            r"\s*[-–]\s*"
+            r"(?:https?://t\.me/(?:c/(\d+)/(\d+)|([A-Za-z0-9_]+)/(\d+))(?:\?[^\s]*)?|(\d+))",
+            re.I,
+        )
 
-                async def _push_scan_progress(force: bool = False):
-                    nonlocal last_ui_at
-                    now_ts = _time.monotonic()
-                    if not force and (now_ts - last_ui_at) < 1.2:
-                        return
-                    last_ui_at = now_ts
-                    pct = min(100, int((done_missing / max(1, total_missing)) * 100))
-                    filled = int(round((pct / 100) * 16))
-                    bar = "█" * filled + "░" * (16 - filled)
-                    try:
-                        await status.edit_text(
-                            f"{scan_note}\n<code>[{bar}]</code> <b>{pct}%</b> ({done_missing}/{total_missing} missing)",
-                            parse_mode=ParseMode.HTML,
-                        )
-                    except Exception:
-                        pass
+        chat_ref = None
+        start_id = end_id = None
+        matched_span: tuple[int, int] | None = None
 
-                def _extract_cache_entry(mid: int, source_msg) -> dict:
-                    if not source_msg or getattr(source_msg, "empty", False) or not _is_media_message(source_msg):
-                        return {"chat_id": resolved_chat_id, "msg_id": mid, "has_media": False}
-                    media = (
-                        source_msg.document or source_msg.video or source_msg.audio
-                        or source_msg.animation or source_msg.photo or source_msg.voice
-                        or source_msg.video_note
+        range_m = range_re.search(text)
+        if range_m:
+            matched_span = range_m.span()
+            if range_m.group(1):
+                chat_ref = int("-100" + range_m.group(1))
+                start_id = int(range_m.group(2))
+            else:
+                chat_ref = "@" + range_m.group(3)
+                start_id = int(range_m.group(4))
+            if range_m.group(5):
+                end_chat = int("-100" + range_m.group(5))
+                end_id = int(range_m.group(6))
+                if end_chat != chat_ref:
+                    await status.edit_text("❌ Start and end must be in the same channel.")
+                    return None
+            elif range_m.group(7):
+                end_chat_name = range_m.group(7)
+                end_id = int(range_m.group(8))
+                if ("@" + end_chat_name).lower() != str(chat_ref).lower():
+                    await status.edit_text("❌ Start and end must be in the same channel.")
+                    return None
+            else:
+                end_id = int(range_m.group(9))
+        else:
+            matches = list(link_re.finditer(text))
+            if len(matches) >= 2:
+                def _parse_link(m):
+                    if m.group(1):
+                        return int("-100" + m.group(1)), int(m.group(2))
+                    return "@" + m.group(3), int(m.group(4))
+
+                chat1, id1 = _parse_link(matches[0])
+                chat2, id2 = _parse_link(matches[-1])
+                if str(chat1).lower() != str(chat2).lower():
+                    await status.edit_text("❌ Start and end must be in the same channel.")
+                    return None
+                chat_ref, start_id, end_id = chat1, id1, id2
+                matched_span = (matches[0].start(), matches[-1].end())
+            elif len(matches) == 1:
+                m = matches[0]
+                if m.group(1):
+                    chat_ref = int("-100" + m.group(1))
+                    start_id = int(m.group(2))
+                else:
+                    chat_ref = "@" + m.group(3)
+                    start_id = int(m.group(4))
+                bare = re.search(r"(\d+)\s*[-–]\s*(\d+)", text)
+                if bare:
+                    a, b = int(bare.group(1)), int(bare.group(2))
+                    start_id, end_id = min(a, b), max(a, b)
+                    matched_span = (min(m.start(), bare.start()), max(m.end(), bare.end()))
+
+        if chat_ref is None or start_id is None or end_id is None:
+            usage_example = (
+                "<code>/mixbatch https://t.me/c/1234567890/2081-2083 -new {Title}</code>\n"
+                "<code>1. Part 1</code>\n<code>2. Part 2</code>\n<code>3. Part 3</code>"
+                if cmd_name == "mixbatch"
+                else "<code>/batch -new https://t.me/c/1234567890/2081-2083 The Ramparts of Ice</code>"
+            )
+            await status.edit_text(
+                f"📌 <b>Usage (/{cmd_name})</b>\n\n"
+                f"{usage_example}\n\n"
+                "• <b>Persistent Cache:</b> Reuses previously scanned message IDs automatically (auto-rescans if unavailable)\n"
+                "• <b><code>-new</code> flag:</b> Bypasses cache and forces a fresh scan\n"
+                "• <b>Filter:</b> Optional filename/caption filter (with or without <code>{...}</code>)",
+                parse_mode=ParseMode.HTML,
+            )
+            return None
+
+        if end_id < start_id:
+            start_id, end_id = end_id, start_id
+
+        try:
+            chat_obj = await client.get_chat(chat_ref)
+            resolved_chat_id = chat_obj.id
+            chat_title = getattr(chat_obj, "title", None) or getattr(chat_obj, "username", None) or str(resolved_chat_id)
+        except Exception as e:
+            await status.edit_text(
+                f"❌ Cannot access chat <code>{html.escape(str(chat_ref))}</code>\n\n"
+                f"<code>{html.escape(type(e).__name__)}: {html.escape(str(e)[:200])}</code>\n\n"
+                "Add the bot as a member (or admin) of that channel/group and try again.",
+                parse_mode=ParseMode.HTML,
+            )
+            return None
+
+        # Extract filter safely without corrupting numbers inside the filter itself
+        if matched_span is not None:
+            filter_src = text[:matched_span[0]] + " " + text[matched_span[1]:]
+        else:
+            filter_src = text
+        filter_src = re.sub(rf"^\s*/{cmd_name}(?:@\w+)?\b", "", filter_src, flags=re.I)
+        filter_src = re.sub(r"https?://t\.me/(?:c/\d+|[A-Za-z0-9_]+)/\d+(?:\?[^\s]*)?", " ", filter_src, flags=re.I)
+        filter_text = re.sub(r"\s+", " ", filter_src).strip(" \t\r\n-–|:")
+        if len(filter_text) >= 2 and filter_text.startswith("{") and filter_text.endswith("}"):
+            filter_text = filter_text[1:-1].strip()
+        filter_key = filter_text.casefold()
+
+        base_url = (
+            (await _resolve_preferred_base_url())
+            or (await get_watch_page_base_url())
+            or (await get_active_cloudflare_url())
+            or (await get_active_website_url())
+            or settings.BASE_URL
+            or settings.WEBSITE_URL
+        )
+        base_url = str(base_url or "").rstrip("/")
+        if not base_url:
+            await status.edit_text("❌ No public website URL configured. Set /baseurl and try again.")
+            return None
+
+        runtime_cfg = await db.site_settings.find_one({"_id": "runtime"}) or {}
+        downloads_enabled = runtime_cfg.get("downloads_enabled", True)
+        streaming_enabled = runtime_cfg.get("streaming_enabled", True)
+        fs_username = (runtime_cfg.get("filestore_bot_username") or "").strip().lstrip("@")
+
+        if not _batch_cache_index_ready:
+            try:
+                await db.batch_msg_cache.create_index([("chat_id", 1), ("msg_id", 1)], unique=True)
+            except Exception:
+                pass
+            _batch_cache_index_ready = True
+
+        total = end_id - start_id + 1
+        cached_map: dict[int, dict] = {}
+        if not force_new:
+            async for cdoc in db.batch_msg_cache.find(
+                {"chat_id": resolved_chat_id, "msg_id": {"$gte": start_id, "$lte": end_id}},
+                {"_id": 0},
+            ):
+                mid_val = cdoc.get("msg_id")
+                if mid_val is not None:
+                    # Treat corrupt cache entries (has_media=True without file_id) as missing
+                    if cdoc.get("has_media") and not cdoc.get("file_id"):
+                        continue
+                    cached_map[int(mid_val)] = cdoc
+
+        missing_ids = [mid for mid in range(start_id, end_id + 1) if mid not in cached_map]
+        cache_hits = len(cached_map)
+
+        if force_new:
+            scan_note = f"🔄 <b>Fresh scan (<code>-new</code>)</b>: scanning all <code>{total}</code> messages (cache bypassed)…"
+        elif cache_hits > 0 and missing_ids:
+            scan_note = (
+                f"⚡ <b>Using cached data</b> for <code>{cache_hits}/{total}</code> messages — "
+                f"scanning <code>{len(missing_ids)}</code> missing message IDs…"
+            )
+        elif cache_hits > 0 and not missing_ids:
+            scan_note = f"⚡ <b>100% Cache Hit</b> (<code>{cache_hits}/{total}</code> messages) — checking links…"
+        else:
+            scan_note = f"⚡ Scanning <code>{total}</code> messages at max speed…"
+
+        await status.edit_text(
+            f"🔄 Processing <b>{html.escape(str(chat_title))}</b>\n"
+            f"Range: <code>{start_id}</code>–<code>{end_id}</code>\n"
+            + (f"Filter: <b>{html.escape(filter_text)}</b>\n" if filter_text else "")
+            + scan_note,
+            parse_mode=ParseMode.HTML,
+        )
+
+        import time as _time
+        errors: list[str] = []
+        newly_scanned: dict[int, dict] = {}
+
+        def _extract_cache_entry(mid: int, source_msg) -> dict:
+            if not source_msg or getattr(source_msg, "empty", False) or not _is_media_message(source_msg):
+                return {"chat_id": resolved_chat_id, "msg_id": mid, "has_media": False}
+            media = (
+                source_msg.document or source_msg.video or source_msg.audio
+                or source_msg.animation or source_msg.photo or source_msg.voice
+                or source_msg.video_note
+            )
+            if source_msg.document:
+                file_name = media.file_name or "file"
+                mime_type = media.mime_type or mimetypes.guess_type(file_name)[0] or "application/octet-stream"
+                file_size = getattr(media, "file_size", None) or 0
+            elif source_msg.video:
+                file_name = getattr(media, "file_name", None) or f"video_{media.file_unique_id}.mp4"
+                mime_type = media.mime_type or "video/mp4"
+                file_size = getattr(media, "file_size", None) or 0
+            elif source_msg.audio:
+                file_name = media.file_name or f"audio_{media.file_unique_id}.mp3"
+                mime_type = media.mime_type or "audio/mpeg"
+                file_size = getattr(media, "file_size", None) or 0
+            elif source_msg.animation:
+                file_name = getattr(media, "file_name", None) or f"animation_{media.file_unique_id}.mp4"
+                mime_type = media.mime_type or "video/mp4"
+                file_size = getattr(media, "file_size", None) or 0
+            elif source_msg.photo:
+                media = source_msg.photo[-1] if isinstance(source_msg.photo, (list, tuple)) else source_msg.photo
+                file_name, mime_type = f"photo_{media.file_unique_id}.jpg", "image/jpeg"
+                file_size = getattr(media, "file_size", None) or 0
+            elif source_msg.voice:
+                file_name, mime_type = f"voice_{media.file_unique_id}.ogg", media.mime_type or "audio/ogg"
+                file_size = getattr(media, "file_size", None) or 0
+            else:
+                file_name, mime_type = f"video_note_{media.file_unique_id}.mp4", "video/mp4"
+                file_size = getattr(media, "file_size", None) or 0
+
+            caption = getattr(source_msg, "caption", None) or getattr(source_msg, "text", None) or ""
+            file_name = extract_filename_from_caption(caption, file_name)
+            file_id = getattr(media, "file_id", None)
+            if not file_id:
+                return {"chat_id": resolved_chat_id, "msg_id": mid, "has_media": False}
+            src_chat_id = source_msg.chat.id if source_msg.chat else resolved_chat_id
+            return {
+                "chat_id": resolved_chat_id,
+                "src_chat_id": src_chat_id,
+                "msg_id": mid,
+                "has_media": True,
+                "file_id": file_id,
+                "file_unique_id": str(getattr(media, "file_unique_id", mid)),
+                "filename": file_name,
+                "mime_type": mime_type,
+                "file_size": int(file_size or 0),
+                "caption": caption[:1000],
+            }
+
+        async def _scan_ids(target_ids: list[int], label: str) -> dict[int, dict]:
+            scanned_out: dict[int, dict] = {}
+            failed_ids: set[int] = set()
+            if not target_ids:
+                return scanned_out
+            chunks_to_fetch = [target_ids[i : i + 200] for i in range(0, len(target_ids), 200)]
+            done_cnt = 0
+            total_cnt = len(target_ids)
+            last_ui_at = _time.monotonic()
+            fetch_sem = asyncio.Semaphore(8)
+
+            async def _push_scan_progress(force_ui: bool = False):
+                nonlocal last_ui_at
+                now_ts = _time.monotonic()
+                if not force_ui and (now_ts - last_ui_at) < 1.2:
+                    return
+                last_ui_at = now_ts
+                pct = min(100, int((done_cnt / max(1, total_cnt)) * 100))
+                filled = int(round((pct / 100) * 16))
+                bar = "█" * filled + "░" * (16 - filled)
+                try:
+                    await status.edit_text(
+                        f"{label}\n<code>[{bar}]</code> <b>{pct}%</b> ({done_cnt}/{total_cnt})",
+                        parse_mode=ParseMode.HTML,
                     )
-                    if source_msg.document:
-                        file_name = media.file_name or "file"
-                        mime_type = media.mime_type or mimetypes.guess_type(file_name)[0] or "application/octet-stream"
-                        file_size = getattr(media, "file_size", None) or 0
-                    elif source_msg.video:
-                        file_name = getattr(media, "file_name", None) or f"video_{media.file_unique_id}.mp4"
-                        mime_type = media.mime_type or "video/mp4"
-                        file_size = getattr(media, "file_size", None) or 0
-                    elif source_msg.audio:
-                        file_name = media.file_name or f"audio_{media.file_unique_id}.mp3"
-                        mime_type = media.mime_type or "audio/mpeg"
-                        file_size = getattr(media, "file_size", None) or 0
-                    elif source_msg.animation:
-                        file_name = getattr(media, "file_name", None) or f"animation_{media.file_unique_id}.mp4"
-                        mime_type = media.mime_type or "video/mp4"
-                        file_size = getattr(media, "file_size", None) or 0
-                    elif source_msg.photo:
-                        media = source_msg.photo[-1] if isinstance(source_msg.photo, (list, tuple)) else source_msg.photo
-                        file_name, mime_type = f"photo_{media.file_unique_id}.jpg", "image/jpeg"
-                        file_size = getattr(media, "file_size", None) or 0
-                    elif source_msg.voice:
-                        file_name, mime_type = f"voice_{media.file_unique_id}.ogg", media.mime_type or "audio/ogg"
-                        file_size = getattr(media, "file_size", None) or 0
-                    else:
-                        file_name, mime_type = f"video_note_{media.file_unique_id}.mp4", "video/mp4"
-                        file_size = getattr(media, "file_size", None) or 0
+                except Exception:
+                    pass
 
-                    caption = getattr(source_msg, "caption", None) or getattr(source_msg, "text", None) or ""
-                    file_name = extract_filename_from_caption(caption, file_name)
-                    file_id = getattr(media, "file_id", None)
-                    if not file_id:
-                        return {"chat_id": resolved_chat_id, "msg_id": mid, "has_media": False}
-                    src_chat_id = source_msg.chat.id if source_msg.chat else resolved_chat_id
-                    return {
-                        "chat_id": resolved_chat_id,
-                        "src_chat_id": src_chat_id,
-                        "msg_id": mid,
-                        "has_media": True,
-                        "file_id": file_id,
-                        "file_unique_id": str(getattr(media, "file_unique_id", mid)),
-                        "filename": file_name,
-                        "mime_type": mime_type,
-                        "file_size": int(file_size or 0),
-                        "caption": caption[:1000],
-                    }
+            async def _fetch_chunk(chunk_ids: list[int]):
+                nonlocal done_cnt
+                async with fetch_sem:
+                    by_id = {}
+                    for attempt in range(2):
+                        try:
+                            fetched = await client.get_messages(resolved_chat_id, chunk_ids)
+                            if not isinstance(fetched, list):
+                                fetched = [fetched]
+                            by_id = {getattr(item, "id", None): item for item in fetched if item is not None}
+                            break
+                        except Exception as batch_error:
+                            wait_sec = getattr(batch_error, "value", None)
+                            if wait_sec and attempt == 0:
+                                await asyncio.sleep(min(int(wait_sec) + 1, 30))
+                                continue
+                            logger.warning("batch chunk %s-%s fallback: %s", chunk_ids[0], chunk_ids[-1], batch_error)
+                            for mid in chunk_ids:
+                                try:
+                                    item = await client.get_messages(resolved_chat_id, mid)
+                                    if isinstance(item, list):
+                                        item = item[0] if item else None
+                                    if item is not None:
+                                        by_id[mid] = item
+                                except Exception as item_err:
+                                    failed_ids.add(mid)
+                                    if len(errors) < 6:
+                                        errors.append(f"• msg {mid}: {html.escape(str(item_err)[:120])}")
+                            break
+                    for mid in chunk_ids:
+                        if mid in failed_ids:
+                            continue
+                        scanned_out[mid] = _extract_cache_entry(mid, by_id.get(mid))
+                    done_cnt += len(chunk_ids)
+                    await _push_scan_progress()
 
-                async def _fetch_chunk(chunk_ids: list[int]):
-                    nonlocal done_missing
-                    async with fetch_sem:
-                        by_id = {}
-                        for attempt in range(2):
-                            try:
-                                fetched = await client.get_messages(resolved_chat_id, chunk_ids)
-                                if not isinstance(fetched, list):
-                                    fetched = [fetched]
-                                by_id = {getattr(item, "id", None): item for item in fetched if item is not None}
-                                break
-                            except Exception as batch_error:
-                                wait_sec = getattr(batch_error, "value", None)
-                                if wait_sec and attempt == 0:
-                                    await asyncio.sleep(min(int(wait_sec) + 1, 30))
-                                    continue
-                                logger.warning("batch chunk %s-%s fallback: %s", chunk_ids[0], chunk_ids[-1], batch_error)
-                                for mid in chunk_ids:
-                                    try:
-                                        item = await client.get_messages(resolved_chat_id, mid)
-                                        if isinstance(item, list):
-                                            item = item[0] if item else None
-                                        if item is not None:
-                                            by_id[mid] = item
-                                    except Exception as item_err:
-                                        if len(errors) < 6:
-                                            errors.append(f"• msg {mid}: {html.escape(str(item_err)[:120])}")
-                                break
-                        for mid in chunk_ids:
-                            newly_scanned[mid] = _extract_cache_entry(mid, by_id.get(mid))
-                        done_missing += len(chunk_ids)
-                        await _push_scan_progress()
+            await asyncio.gather(*(_fetch_chunk(ch) for ch in chunks_to_fetch))
+            await _push_scan_progress(force_ui=True)
 
-                await asyncio.gather(*(_fetch_chunk(ch) for ch in chunks_to_fetch))
-                await _push_scan_progress(force=True)
+            if scanned_out:
+                try:
+                    from pymongo import UpdateOne
+                    now_dt = datetime.datetime.utcnow()
+                    ops = [
+                        UpdateOne(
+                            {"chat_id": resolved_chat_id, "msg_id": mid},
+                            {"$set": {**entry, "updated_at": now_dt}},
+                            upsert=True,
+                        )
+                        for mid, entry in scanned_out.items()
+                    ]
+                    for i in range(0, len(ops), 500):
+                        await db.batch_msg_cache.bulk_write(ops[i : i + 500], ordered=False)
+                except Exception as cache_err:
+                    logger.warning("batch_msg_cache write failed: %s", cache_err)
+            return scanned_out
 
-                # Persist newly scanned entries in MongoDB cache (single bulk_write)
-                if newly_scanned:
-                    try:
-                        from pymongo import UpdateOne
-                        now_dt = datetime.datetime.utcnow()
-                        ops = [
-                            UpdateOne(
-                                {"chat_id": resolved_chat_id, "msg_id": mid},
-                                {"$set": {**entry, "updated_at": now_dt}},
-                                upsert=True,
-                            )
-                            for mid, entry in newly_scanned.items()
-                        ]
-                        for i in range(0, len(ops), 500):
-                            await db.batch_msg_cache.bulk_write(ops[i : i + 500], ordered=False)
-                    except Exception as cache_err:
-                        logger.warning("batch_msg_cache write failed: %s", cache_err)
+        if missing_ids:
+            newly_scanned = await _scan_ids(missing_ids, scan_note)
 
-            # Merge cached + newly scanned in exact message ID order
-            prepared: list[dict] = []
+        def _build_prepared(use_fresh_only: bool = False) -> list[dict]:
+            out: list[dict] = []
             for mid in range(start_id, end_id + 1):
-                entry = newly_scanned.get(mid) if force_new else (cached_map.get(mid) or newly_scanned.get(mid))
-                if not entry or not entry.get("has_media"):
+                entry = newly_scanned.get(mid) if use_fresh_only else (newly_scanned.get(mid) or cached_map.get(mid))
+                if not entry or not entry.get("has_media") or not entry.get("file_id"):
                     continue
                 file_name = entry.get("filename") or "file"
                 caption = entry.get("caption") or ""
                 if filter_key and filter_key not in f"{file_name}\n{caption}".casefold():
                     continue
-                prepared.append({
+                out.append({
                     "msg_id": mid,
                     "chat_id": entry.get("src_chat_id") or resolved_chat_id,
                     "file_id": entry.get("file_id") or "",
@@ -6612,97 +7098,156 @@ def register_handlers(bot):
                     "mime_type": entry.get("mime_type") or "application/octet-stream",
                     "file_size": int(entry.get("file_size") or 0),
                 })
+            return out
+
+        prepared = _build_prepared(use_fresh_only=force_new)
+
+        # Auto-rescan if cached entries yielded no available media
+        rescanned = False
+        if not prepared and not force_new and cache_hits > 0:
+            rescan_ids = [mid for mid in range(start_id, end_id + 1) if mid in cached_map]
+            if rescan_ids:
+                rescanned = True
+                rescan_note = f"🔄 <b>Unavailable in cache</b> — rescanning <code>{len(rescan_ids)}</code> messages…"
+                extra_scanned = await _scan_ids(rescan_ids, rescan_note)
+                newly_scanned.update(extra_scanned)
+                prepared = _build_prepared(use_fresh_only=True)
+
+        if not prepared:
+            err_block = ("\n\n" + "\n".join(errors)) if errors else ""
+            await status.edit_text(
+                f"❌ No matching media found in messages <code>{start_id}</code>–<code>{end_id}</code> "
+                f"of <b>{html.escape(str(chat_title))}</b>."
+                + (f"\nFilename filter: <b>{html.escape(filter_text)}</b>" if filter_text else "")
+                + f"{err_block}\n\n"
+                "Checklist:\n"
+                "• Bot is a member/admin of the channel\n"
+                "• Message IDs are correct and contain media\n"
+                "• Filename filter matches the file caption/name",
+                parse_mode=ParseMode.HTML,
+            )
+            return None
+
+        by_chat: dict[int, list[int]] = {}
+        for item in prepared:
+            by_chat.setdefault(item["chat_id"], []).append(item["msg_id"])
+        existing_map: dict[tuple[int, int], dict] = {}
+        for cid, mids in by_chat.items():
+            async for doc in files_col.find(
+                {"chat_id": cid, "message_id": {"$in": mids}},
+                {"chat_id": 1, "message_id": 1, "short_code": 1, "filename": 1},
+            ):
+                if doc.get("short_code"):
+                    existing_map[(doc["chat_id"], doc["message_id"])] = doc
+
+        new_docs = []
+        for item in prepared:
+            key = (item["chat_id"], item["msg_id"])
+            ex = existing_map.get(key)
+            if ex:
+                item["short_code"] = ex["short_code"]
+                if ex.get("filename") != item["filename"]:
+                    await files_col.update_one({"_id": ex["_id"]}, {"$set": {"filename": item["filename"]}})
+            else:
+                sc = generate_short_code()
+                item["short_code"] = sc
+                _fm = FileMetadata(
+                    file_id=item["file_id"],
+                    file_unique_id=item["file_unique_id"],
+                    filename=item["filename"],
+                    mime_type=item["mime_type"],
+                    file_size=item["file_size"],
+                    uploader_id=user_id,
+                    short_code=sc,
+                    chat_id=item["chat_id"],
+                    message_id=item["msg_id"],
+                    expiry_time=None,
+                )
+                new_docs.append(_fm.model_dump() if hasattr(_fm, "model_dump") else _fm.dict())
+        if new_docs:
+            try:
+                await files_col.insert_many(new_docs, ordered=False)
+            except Exception as ins_err:
+                logger.warning("files_col insert_many partial error: %s", ins_err)
+
+        if force_new:
+            cache_summary = f"Fresh scan (-new): {total}"
+        elif rescanned:
+            cache_summary = f"Auto-rescanned: {total}"
+        else:
+            cache_summary = f"Cached: {cache_hits} · Scanned: {len(missing_ids)}"
+
+        return {
+            "prepared": prepared,
+            "chat_title": chat_title,
+            "start_id": start_id,
+            "end_id": end_id,
+            "filter_text": filter_text,
+            "base_url": base_url,
+            "downloads_enabled": downloads_enabled,
+            "streaming_enabled": streaming_enabled,
+            "fs_username": fs_username,
+            "cache_summary": cache_summary,
+        }
+
+    @bot.on_message(filters.command("batch") & filters.private)
+    async def batch_command(client, message: Message):
+        """Ultra-fast batch link generator with persistent MongoDB message-ID cache,
+        auto-rescan when unavailable, -new flag to force fresh scan, and .txt export.
+        """
+        user = message.from_user
+        if not user or not _is_admin_user(user.id):
+            return await message.reply("🚫 Admins only.")
+
+        status = await message.reply("⏳ Parsing batch range…")
+        raw_text = (message.text or message.caption or "").strip()
+
+        try:
+            scan = await _scan_batch_range(client, status, raw_text, user.id, cmd_name="batch")
+            if not scan:
+                return
+
+            prepared = scan["prepared"]
+            base_url = scan["base_url"]
+            downloads_enabled = scan["downloads_enabled"]
+            streaming_enabled = scan["streaming_enabled"]
+            fs_username = scan["fs_username"]
+            cache_summary = scan["cache_summary"]
+            chat_title = scan["chat_title"]
+            start_id = scan["start_id"]
+            end_id = scan["end_id"]
+            filter_text = scan["filter_text"]
 
             results: list[str] = []
             plain_results: list[str] = []
             idx = 0
-
-            if prepared:
-                by_chat: dict[int, list[int]] = {}
-                for item in prepared:
-                    by_chat.setdefault(item["chat_id"], []).append(item["msg_id"])
-                existing_map: dict[tuple[int, int], dict] = {}
-                for cid, mids in by_chat.items():
-                    async for doc in files_col.find(
-                        {"chat_id": cid, "message_id": {"$in": mids}},
-                        {"chat_id": 1, "message_id": 1, "short_code": 1, "filename": 1},
-                    ):
-                        if doc.get("short_code"):
-                            existing_map[(doc["chat_id"], doc["message_id"])] = doc
-
-                new_docs = []
-                for item in prepared:
-                    key = (item["chat_id"], item["msg_id"])
-                    ex = existing_map.get(key)
-                    if ex:
-                        item["short_code"] = ex["short_code"]
-                        if ex.get("filename") != item["filename"]:
-                            await files_col.update_one({"_id": ex["_id"]}, {"$set": {"filename": item["filename"]}})
-                    else:
-                        sc = generate_short_code()
-                        item["short_code"] = sc
-                        _fm = FileMetadata(
-                                file_id=item["file_id"],
-                                file_unique_id=item["file_unique_id"],
-                                filename=item["filename"],
-                                mime_type=item["mime_type"],
-                                file_size=item["file_size"],
-                                uploader_id=user.id,
-                                short_code=sc,
-                                chat_id=item["chat_id"],
-                                message_id=item["msg_id"],
-                                expiry_time=None,
-                            )
-                        new_docs.append(_fm.model_dump() if hasattr(_fm, 'model_dump') else _fm.dict())
-                if new_docs:
-                    await files_col.insert_many(new_docs, ordered=False)
-
-                for item in prepared:
-                    idx += 1
-                    short_code = item["short_code"]
-                    file_name = item["filename"]
-                    file_size = item["file_size"]
-                    size_str = format_bytes(file_size) if file_size else "—"
-                    block = (
-                        f"{idx}. 📁 File: {html.escape(file_name)}\n\n"
-                        f"📦 Size: {size_str}\n\n"
-                        f"🔗 Generated Links\n\n"
-                    )
-                    pblock = f"{idx}. File: {file_name}\nSize: {size_str}\n"
-                    if downloads_enabled and base_url:
-                        dl = f"{base_url}/dl/{short_code}"
-                        block += f"⬇️ Direct Download: <code>{html.escape(dl)}</code>\n\n"
-                        pblock += f"Download: {dl}\n"
-                    elif fs_username:
-                        dl = f"https://t.me/{fs_username}?start=file_{short_code}"
-                        block += f"📥 Get File in Bot: <code>{html.escape(dl)}</code>\n\n"
-                        pblock += f"Get File in Bot: {dl}\n"
-                    if streaming_enabled and base_url:
-                        watch = f"{base_url}/watch/{short_code}"
-                        block += f"▶️ Watch / Stream: <code>{html.escape(watch)}</code>\n"
-                        pblock += f"Watch: {watch}\n"
-                    results.append(block)
-                    plain_results.append(pblock)
-
-            if not results:
-                err_block = ("\n\n" + "\n".join(errors)) if errors else ""
-                return await status.edit_text(
-                    f"❌ No matching media found in messages <code>{start_id}</code>–<code>{end_id}</code> "
-                    f"of <b>{html.escape(str(chat_title))}</b>."
-                    + (f"\nFilename filter: <b>{html.escape(filter_text)}</b>" if filter_text else "")
-                    + f"{err_block}\n\n"
-                    "Checklist:\n"
-                    "• Bot is a member/admin of the channel\n"
-                    "• Message IDs are correct and contain media\n"
-                    "• Filename filter matches the file caption/name",
-                    parse_mode=ParseMode.HTML,
+            for item in prepared:
+                idx += 1
+                short_code = item["short_code"]
+                file_name = item["filename"]
+                file_size = item["file_size"]
+                size_str = format_bytes(file_size) if file_size else "—"
+                block = (
+                    f"{idx}. 📁 File: {html.escape(file_name)}\n\n"
+                    f"📦 Size: {size_str}\n\n"
+                    f"🔗 Generated Links\n\n"
                 )
+                pblock = f"{idx}. File: {file_name}\nSize: {size_str}\n"
+                if downloads_enabled and base_url:
+                    dl = f"{base_url}/dl/{short_code}"
+                    block += f"⬇️ Direct Download: <code>{html.escape(dl)}</code>\n\n"
+                    pblock += f"Download: {dl}\n"
+                elif fs_username:
+                    dl = f"https://t.me/{fs_username}?start=file_{short_code}"
+                    block += f"📥 Get File in Bot: <code>{html.escape(dl)}</code>\n\n"
+                    pblock += f"Get File in Bot: {dl}\n"
+                if streaming_enabled and base_url:
+                    watch = f"{base_url}/watch/{short_code}"
+                    block += f"▶️ Watch / Stream: <code>{html.escape(watch)}</code>\n"
+                    pblock += f"Watch: {watch}\n"
+                results.append(block)
+                plain_results.append(pblock)
 
-            cache_summary = (
-                f"Fresh scan (-new): {total}"
-                if force_new
-                else f"Cached: {cache_hits} · Scanned: {len(missing_ids)}"
-            )
             header = f"✅ <b>Batch Generated</b> ({idx} file{'s' if idx != 1 else ''} · {cache_summary})\n\n"
             chunks: list[str] = []
             current = header
@@ -6748,28 +7293,78 @@ def register_handlers(bot):
         except Exception as e:
             import traceback as _tb_mod
             logger.exception("batch_command failed: %s", e)
-            _frames = _tb_mod.extract_tb(e.__traceback__) if e.__traceback__ else []
-            _loc = f" ({html.escape(Path(_frames[-1].filename).name)}:{_frames[-1].lineno})" if _frames else ""
-            err = f"❌ <b>Batch failed</b>\n\n<code>{html.escape(type(e).__name__)}: {html.escape(str(e)[:300])}{_loc}</code>"
             try:
-                if status:
-                    await status.edit_text(err, parse_mode=ParseMode.HTML)
-                else:
-                    await message.reply(err, parse_mode=ParseMode.HTML)
+                await status.edit_text(f"❌ Batch failed: <code>{html.escape(type(e).__name__)}: {html.escape(str(e)[:200])}</code>", parse_mode=ParseMode.HTML)
             except Exception:
+                pass
+
+    @bot.on_message(filters.command("mixbatch") & filters.private)
+    async def mixbatch_command(client, message: Message):
+        """Combine all files in a Telegram range into ONE watch link with custom part names."""
+        user = message.from_user
+        if not user or not _is_admin_user(user.id):
+            return await message.reply("🚫 Admins only.")
+
+        raw_text = (message.text or message.caption or "").strip()
+        lines = raw_text.splitlines()
+        header_line = lines[0].strip() if lines else ""
+        inline_names = _parse_mixbatch_names("\n".join(lines[1:])) if len(lines) > 1 else []
+
+        status = await message.reply("⏳ Parsing MixBatch range…")
+        try:
+            scan = await _scan_batch_range(client, status, header_line, user.id, cmd_name="mixbatch")
+            if not scan:
+                return
+
+            prepared = scan["prepared"]
+            title_label = scan["filter_text"] or str(scan["chat_title"]) or "MixBatch Playlist"
+
+            if inline_names:
                 try:
-                    await message.reply(f"Batch failed: {type(e).__name__}: {e}{_loc}")
+                    await status.delete()
                 except Exception:
                     pass
+                return await _finalize_mixbatch(
+                    client,
+                    message,
+                    user.id,
+                    prepared,
+                    inline_names,
+                    title_label,
+                    scan["base_url"],
+                    scan["fs_username"],
+                    scan["cache_summary"],
+                )
 
-
-    def _is_media_message(msg: Message) -> bool:
-        if not msg:
-            return False
-        return bool(
-            msg.document or msg.video or msg.animation or msg.audio
-            or msg.voice or msg.video_note or msg.photo
-        )
+            _awaiting_mixbatch[user.id] = {
+                "prepared": prepared,
+                "names": [],
+                "title_label": title_label,
+                "base_url": scan["base_url"],
+                "fs_username": scan["fs_username"],
+                "cache_summary": scan["cache_summary"],
+            }
+            sample_list = "\n".join(
+                f"{i}. <code>{html.escape(it['filename'][:48])}</code>"
+                for i, it in enumerate(prepared[:8], start=1)
+            )
+            more_txt = f"\n<i>…and {len(prepared) - 8} more</i>" if len(prepared) > 8 else ""
+            await status.edit_text(
+                f"✅ Found <b>{len(prepared)}</b> files in range (<i>{html.escape(scan['cache_summary'])}</i>)\n\n"
+                f"{sample_list}{more_txt}\n\n"
+                "📝 <b>Now send custom names for each file</b> (one per line, unlimited — e.g.):\n"
+                "<code>1. Part 1 1080p</code>\n"
+                "<code>2. Part 1 1080p Season</code>\n"
+                "<code>3. Part 2 1080p</code>\n\n"
+                "Send <b>/done</b> when finished, <b>/skip</b> for default names, or <b>/cancel</b> to abort.",
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception as e:
+            logger.exception("mixbatch_command failed: %s", e)
+            try:
+                await status.edit_text(f"❌ MixBatch failed: <code>{html.escape(type(e).__name__)}: {html.escape(str(e)[:200])}</code>", parse_mode=ParseMode.HTML)
+            except Exception:
+                pass
 
     @bot.on_message(filters.command("ss"))
     async def ss_command(client, message: Message):

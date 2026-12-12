@@ -363,6 +363,7 @@ async def watch_page_query(request: Request):
 
 @app.api_route("/watch/{short_code}", methods=["GET", "HEAD"])
 async def watch_page(request: Request, short_code: str):
+    mix_doc = None
     if short_code == "ext":
         ext_url = (request.query_params.get("url") or "").strip()
         if not ext_url or not ext_url.startswith(("http://", "https://")):
@@ -401,7 +402,21 @@ async def watch_page(request: Request, short_code: str):
             except Exception:
                 pass
         short_code = ext_code
+    elif short_code.startswith("mix_"):
+        mix_doc = await db.mixbatches.find_one({"_id": short_code})
+        mix_items = (mix_doc or {}).get("items") or []
+        if not mix_doc or not mix_items:
+            raise HTTPException(status_code=404, detail="MixBatch not found")
+        try:
+            g_req = max(0, min(int(request.query_params.get("g") or 0), len(mix_items) - 1))
+        except (TypeError, ValueError):
+            g_req = 0
+        active_code = str(mix_items[g_req].get("short_code") or "")
+        file_data = await files_col.find_one({"short_code": active_code})
+        if not file_data:
+            raise HTTPException(status_code=404, detail="Link not found")
     else:
+        mix_doc = None
         file_data = await files_col.find_one({"short_code": short_code})
     if not file_data:
         raise HTTPException(status_code=404, detail="Link not found")
@@ -423,14 +438,13 @@ async def watch_page(request: Request, short_code: str):
     watch_groups = []
     title_page = None
     try:
+        import re as _re
         raw_page = None
         if title_slug:
             raw_page = await db.catalog_pages.find_one(
                 {"slug": title_slug, "published": True}, {"_id": 0}
             )
         if not raw_page and short_code:
-            # Resolve title page by matching this short code in any watch button URL
-            import re as _re
             code_re = _re.escape(short_code)
             raw_page = await db.catalog_pages.find_one(
                 {"published": True, "groups.buttons.url": {"$regex": code_re, "$options": "i"}},
@@ -454,23 +468,63 @@ async def watch_page(request: Request, short_code: str):
             if not title_slug:
                 title_slug = str(title_page.get("slug") or "")
             all_groups = title_page.get("groups") or []
+            mix_codes_needed: list[str] = []
             for g in all_groups:
                 box = str((g or {}).get("box") or "watch").strip().lower()
                 if box not in ("watch", ""):
                     continue
+                for btn in (g.get("buttons") or []):
+                    if not isinstance(btn, dict):
+                        continue
+                    u = (btn.get("url") or btn.get("link") or "").strip()
+                    mm = _re.search(r"/watch/(mix_[A-Za-z0-9_-]+)", u)
+                    if mm and mm.group(1) not in mix_codes_needed:
+                        mix_codes_needed.append(mm.group(1))
+            mix_cache_map: dict[str, dict] = {}
+            if mix_codes_needed:
+                async for md in db.mixbatches.find({"_id": {"$in": mix_codes_needed}}):
+                    mix_cache_map[str(md["_id"])] = md
+            merged_groups_to_append: list[dict] = []
+            merged_part_num = 0
+            for g in all_groups:
+                box = str((g or {}).get("box") or "watch").strip().lower()
+                if box not in ("watch", ""):
+                    continue
+                g_name = (g.get("name") or "Watch Group").strip() or "Watch Group"
                 buttons = []
                 for btn in (g.get("buttons") or []):
                     if not isinstance(btn, dict):
                         continue
                     url = (btn.get("url") or btn.get("link") or "").strip()
                     name = (btn.get("name") or btn.get("text") or "Watch").strip() or "Watch"
-                    if url:
+                    mm = _re.search(r"/watch/(mix_[A-Za-z0-9_-]+)", url)
+                    if mm and mm.group(1) in mix_cache_map:
+                        md = mix_cache_map[mm.group(1)]
+                        for idx_m, it in enumerate(md.get("items") or [], start=1):
+                            merged_part_num += 1
+                            p_name = str(it.get("name") or f"Part {idx_m}").strip()
+                            sc_m = str(it.get("short_code") or "").strip()
+                            if sc_m:
+                                merged_groups_to_append.append({
+                                    "name": p_name,
+                                    "tag": str(merged_part_num),
+                                    "merged": True,
+                                    "mix_code": mm.group(1),
+                                    "buttons": [{"name": p_name, "url": f"/watch/{sc_m}"}],
+                                })
+                    elif url:
                         buttons.append({"name": name, "url": url})
                 if buttons:
                     watch_groups.append({
-                        "name": (g.get("name") or "Watch Group").strip() or "Watch Group",
+                        "name": g_name,
                         "buttons": buttons,
                     })
+            if merged_groups_to_append:
+                if short_code.startswith("mix_"):
+                    match_idx = next((i for i, mg in enumerate(merged_groups_to_append) if mg.get("mix_code") == short_code), 0)
+                    group_index = len(watch_groups) + match_idx + (group_index if group_index < len(merged_groups_to_append) else 0)
+                    button_index = 0
+                watch_groups.extend(merged_groups_to_append)
             if group_index >= len(watch_groups):
                 group_index = 0
             if watch_groups:
@@ -479,6 +533,29 @@ async def watch_page(request: Request, short_code: str):
                     button_index = 0
     except Exception as exc:
         logger.warning("watch title context load failed: %s", exc)
+
+    if not watch_groups and short_code.startswith("mix_") and mix_doc:
+        mix_items = mix_doc.get("items") or []
+        if group_index >= len(mix_items):
+            group_index = 0
+        button_index = 0
+        title_page = {
+            "title": str(mix_doc.get("title") or file_data.get("filename") or "Playlist"),
+            "slug": "",
+            "poster_path": "",
+            "backdrop_path": "",
+        }
+        for idx_m, it in enumerate(mix_items, start=1):
+            nm = str(it.get("name") or f"Part {idx_m}").strip()
+            sc_m = str(it.get("short_code") or "").strip()
+            if sc_m:
+                watch_groups.append({
+                    "name": nm,
+                    "tag": str(idx_m),
+                    "merged": True,
+                    "mix_code": short_code,
+                    "buttons": [{"name": nm, "url": f"/watch/{sc_m}"}],
+                })
 
     fs_user = (player_settings.get("filestore_bot_username") or "").strip().lstrip("@")
 

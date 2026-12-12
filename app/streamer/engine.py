@@ -416,6 +416,7 @@ async def _fetch_chunk_resilient(
     pairs: list[tuple[Client, object]],
     chunk_index: int,
     preferred_idx: int,
+    expected_full: bool = False,
 ) -> bytes:
     """
     Fetch 1 MiB chunk `chunk_index`, starting with `pairs[preferred_idx % len(pairs)]`
@@ -423,6 +424,7 @@ async def _fetch_chunk_resilient(
     """
     num_pairs = len(pairs)
     max_attempts = max(num_pairs + 2, 4)
+    per_chunk_timeout = 12.0 if num_pairs > 1 else 18.0
     last_exc: Exception | None = None
 
     for attempt in range(max_attempts):
@@ -432,11 +434,13 @@ async def _fetch_chunk_resilient(
         try:
             data = await asyncio.wait_for(
                 _fetch_single_tg_chunk(client, target, chunk_index),
-                timeout=25.0,
+                timeout=per_chunk_timeout,
             )
-            if data:
-                return data
-            raise IOError(f"Empty chunk {chunk_index}")
+            if not data:
+                raise IOError(f"Empty chunk {chunk_index}")
+            if expected_full and len(data) < TG_CHUNK:
+                raise IOError(f"Truncated chunk {chunk_index}: {len(data)}/{TG_CHUNK}")
+            return data
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -509,78 +513,66 @@ async def media_streamer(
     start: int,
     end: int,
     pairs: list[tuple[Client, object]] | None = None,
+    cache_key: tuple | None = None,
 ):
     """
-    Zero-prefetch direct streaming from least-loaded helper bots (/addbots).
-    - Zero startup prefetch overhead: streams first byte immediately (<100ms).
-    - Multi-connection downloaders (Chrome parallel, 1DM, IDM, ADM) distribute each
-      Range connection across least-loaded helper bots for 100+ Mbps throughput.
-    - Seamless mid-stream auto-resume across helper bots on FloodWait or disconnect.
+    High-speed Telegram streaming with parallel sliding-window prefetching across helper bots (/addbots).
+    - Tiny <=1 MiB ranges (metadata/moov probes) stream directly with zero overhead and instant failover.
+    - Larger ranges (>1 MiB) prefetch up to MAX_PREFETCH_WINDOW 1 MiB chunks in parallel across all bots,
+      dynamically adopting newly probed helper bots as background probes complete.
     """
     if end < start:
         await _release_client(primary_client)
         return
 
-    active_pairs = [
-        (c, t) for c, t in (pairs or [(primary_client, primary_target)])
-        if getattr(c, "is_connected", True)
-    ]
-    if not active_pairs:
-        active_pairs = [(primary_client, primary_target)]
-
-    # Start with the acquired least-loaded pair, then rotate across remaining helper bots on error/FloodWait
-    ordered_pairs = [(primary_client, primary_target)] + [
-        (c, t) for c, t in active_pairs if id(c) != id(primary_client)
-    ]
-
-    cur_pos = start
-    pair_idx = 0
-    max_switches = max(len(ordered_pairs) * 3, 6)
-    switches = 0
-
-    try:
-        while cur_pos <= end:
-            cur_client, cur_target = ordered_pairs[pair_idx % len(ordered_pairs)]
-            try:
-                async for chunk in _download_byte_range(cur_client, cur_target, cur_pos, end, retry_limit=(1 if len(ordered_pairs) > 1 else 3)):
-                    if not chunk:
-                        continue
-                    cur_pos += len(chunk)
-                    yield chunk
-                break
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                switches += 1
-                if cur_pos > end:
-                    break
-                if switches > max_switches:
-                    logger.error("media_streamer exhausted %d helper-bot retries at byte %d: %s", max_switches, cur_pos, exc)
-                    raise
-                logger.warning(
-                    "Helper bot switch #%d at byte %d/%d (%s): %s",
-                    switches, cur_pos, end, type(exc).__name__, exc
-                )
-                pair_idx += 1
-                if len(ordered_pairs) == 1:
-                    await asyncio.sleep(0.5)
-    finally:
-        await _release_client(primary_client)
-        return
+    def _current_pairs() -> list[tuple[Client, object]]:
+        pool_src = None
+        if cache_key is not None:
+            cached = _resolved_media_pools.get(cache_key)
+            if cached and cached[0]:
+                pool_src = cached[0]
+        raw_pairs = pool_src or pairs or [(primary_client, primary_target)]
+        live = [(c, t) for c, t in raw_pairs if getattr(c, "is_connected", True)]
+        if not live:
+            return [(primary_client, primary_target)]
+        # Keep primary_client first so initial stripe starts on the least-loaded client
+        if all(id(c) != id(primary_client) for c, _ in live):
+            live.insert(0, (primary_client, primary_target))
+        return live
 
     total = end - start + 1
-    active_pairs = [
-        (c, t) for c, t in (pairs or [(primary_client, primary_target)])
-        if getattr(c, "is_connected", True)
-    ]
-    if not active_pairs:
-        active_pairs = [(primary_client, primary_target)]
+    active_pairs = _current_pairs()
 
-    # Single-bot or tiny <=1 MiB range: stream directly with zero overhead
+    # Tiny <=1 MiB range (e.g. moov/header probe): stream directly with fast multi-bot failover
     if total <= TG_CHUNK:
+        cur_pos = start
+        pair_idx = 0
+        max_switches = max(len(active_pairs) * 2, 4)
+        switches = 0
         try:
-            async for chunk in _download_byte_range(primary_client, primary_target, start, end):
-                yield chunk
+            while cur_pos <= end:
+                cur_pairs = _current_pairs()
+                cur_client, cur_target = cur_pairs[pair_idx % len(cur_pairs)]
+                try:
+                    async for chunk in _download_byte_range(
+                        cur_client, cur_target, cur_pos, end,
+                        retry_limit=(1 if len(cur_pairs) > 1 else 3),
+                    ):
+                        if not chunk:
+                            continue
+                        cur_pos += len(chunk)
+                        yield chunk
+                    break
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    switches += 1
+                    if cur_pos > end or switches > max_switches:
+                        raise
+                    logger.warning("Fast-range failover #%d at byte %d (%s): %s", switches, cur_pos, type(exc).__name__, exc)
+                    pair_idx += 1
+                    if len(cur_pairs) == 1:
+                        await asyncio.sleep(0.3)
         finally:
             await _release_client(primary_client)
         return
@@ -589,26 +581,33 @@ async def media_streamer(
     first_chunk = start // TG_CHUNK
     last_chunk = end // TG_CHUNK
     total_chunks = last_chunk - first_chunk + 1
-    window = min(total_chunks, max(len(active_pairs) * 8, 8), MAX_PREFETCH_WINDOW)
+    def _target_window() -> int:
+        return min(total_chunks, max(len(_current_pairs()) * 8, 8), MAX_PREFETCH_WINDOW)
 
     in_flight: dict[int, asyncio.Task] = {}
     next_to_schedule = first_chunk
 
     def _schedule(c_idx: int) -> None:
         stripe_num = c_idx - first_chunk
+        cur_pairs = _current_pairs()
         in_flight[c_idx] = asyncio.create_task(
-            _fetch_chunk_resilient(active_pairs, c_idx, stripe_num)
+            _fetch_chunk_resilient(
+                cur_pairs,
+                c_idx,
+                stripe_num,
+                expected_full=(c_idx < last_chunk),
+            )
         )
 
     try:
-        while next_to_schedule <= last_chunk and len(in_flight) < window:
+        while next_to_schedule <= last_chunk and len(in_flight) < _target_window():
             _schedule(next_to_schedule)
             next_to_schedule += 1
 
         for c_idx in range(first_chunk, last_chunk + 1):
             task = in_flight.pop(c_idx)
             # Keep the parallel pipeline saturated before awaiting
-            while next_to_schedule <= last_chunk and len(in_flight) < window:
+            while next_to_schedule <= last_chunk and len(in_flight) < _target_window():
                 _schedule(next_to_schedule)
                 next_to_schedule += 1
 
@@ -730,6 +729,9 @@ async def get_streaming_response(
         await _release_client(client)
         return Response(status_code=status_code, headers=headers, media_type=content_type)
 
+    _t_chat = storage_chat_id or chat_id
+    _t_msg = storage_message_id if storage_chat_id else message_id
+    _cache_key = (int(_t_chat or 0), int(_t_msg or 0), str(file_id or ""))
     return StreamingResponse(
         media_streamer(
             primary_client=client,
@@ -737,6 +739,7 @@ async def get_streaming_response(
             start=start,
             end=end,
             pairs=pairs,
+            cache_key=_cache_key,
         ),
         status_code=status_code,
         headers=headers,

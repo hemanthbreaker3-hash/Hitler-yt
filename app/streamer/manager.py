@@ -11,6 +11,13 @@ from cbgram.types import BotCommand
 
 from app.database.connection import db, settings
 from app.streamer.engine import invalidate_media_target_cache
+from app.utils.proxies import (
+    delete_proxies,
+    list_working_proxies,
+    mask_proxy_display,
+    prune_dead_proxies,
+    to_pyrogram_proxy,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +29,8 @@ class SessionManager:
         self.helper_bots: dict[int, Client] = {}
         self.helper_bot_meta: dict[int, dict] = {}
         self._index = 0
+        self._proxy_index = 0
+        self.proxies: list[dict] = []
         self._started = False
 
     def prepare_bot(self):
@@ -55,6 +64,9 @@ class SessionManager:
         # Always include primary bot client in the streaming pool
         self.clients.append(self.bot_client)
 
+        # Load working streaming proxies (helper bots & user sessions use them; primary bot stays direct)
+        await self.refresh_proxies(prune=False)
+
         # 1. Start any exported user string sessions from SESSIONS
         raw_sessions = str(settings.SESSIONS or "").strip()
         session_strings = [
@@ -64,22 +76,38 @@ class SessionManager:
         ]
         session_strings = list(dict.fromkeys(session_strings))
         for i, session_str in enumerate(session_strings):
-            try:
-                client = Client(
-                    name=f"HITLER YT_user_{i}",
-                    api_id=settings.API_ID,
-                    api_hash=settings.API_HASH,
-                    session_string=session_str,
-                    in_memory=True,
-                    workers=32,
-                    max_concurrent_transmissions=32,
-                    no_updates=True,
-                )
-                await client.start()
-                self.clients.append(client)
+            started_client = None
+            last_err = None
+            for attempt in range(3):
+                proxy_doc = self._next_proxy()
+                kwargs = {"proxy": to_pyrogram_proxy(proxy_doc)} if proxy_doc else {}
+                try:
+                    client = Client(
+                        name=f"HITLER YT_user_{i}",
+                        api_id=settings.API_ID,
+                        api_hash=settings.API_HASH,
+                        session_string=session_str,
+                        in_memory=True,
+                        workers=32,
+                        max_concurrent_transmissions=32,
+                        no_updates=True,
+                        **kwargs,
+                    )
+                    await client.start()
+                    started_client = client
+                    break
+                except Exception as e:
+                    last_err = e
+                    if proxy_doc:
+                        logger.warning("User session %s failed via proxy %s (%s); pruning dead proxy", i + 1, mask_proxy_display(proxy_doc), e)
+                        await self._drop_dead_proxy(proxy_doc)
+                    else:
+                        break
+            if started_client is not None:
+                self.clients.append(started_client)
                 logger.info("User session %s started (cbgram)", i + 1)
-            except Exception as e:
-                logger.error("Session %s failed: %s", i + 1, e)
+            else:
+                logger.error("Session %s failed: %s", i + 1, last_err)
 
         # 2. Start all saved helper bot tokens from MongoDB (added via /addbots) and optional HELPER_BOT_TOKENS env
         await self.load_saved_helper_bots()
@@ -90,6 +118,64 @@ class SessionManager:
             len(self.clients),
             len(self.helper_bots),
         )
+
+
+    def _next_proxy(self) -> Optional[dict]:
+        if not self.proxies:
+            return None
+        item = self.proxies[self._proxy_index % len(self.proxies)]
+        self._proxy_index = (self._proxy_index + 1) % len(self.proxies)
+        return item
+
+    async def _drop_dead_proxy(self, proxy_doc: dict) -> None:
+        pid = proxy_doc.get("proxy_id")
+        if pid:
+            self.proxies = [p for p in self.proxies if p.get("proxy_id") != pid]
+            try:
+                await delete_proxies([proxy_doc])
+            except Exception as exc:
+                logger.warning("Failed deleting dead proxy from MongoDB: %s", exc)
+
+    async def refresh_proxies(self, prune: bool = False) -> list[dict]:
+        if prune:
+            working, _ = await prune_dead_proxies()
+            self.proxies = working
+        else:
+            self.proxies = await list_working_proxies()
+        self._proxy_index = 0
+        return self.proxies
+
+    async def apply_proxies_to_helper_bots(self) -> dict:
+        """Reload working proxies and restart active helper bots so new/pruned proxies take effect immediately."""
+        await self.refresh_proxies(prune=False)
+        tokens = [
+            (meta.get("token"), meta.get("added_by"))
+            for meta in list(self.helper_bot_meta.values())
+            if meta.get("token")
+        ]
+        if not tokens:
+            return {"proxies": len(self.proxies), "restarted": 0}
+
+        for bot_id in list(self.helper_bots.keys()):
+            client = self.helper_bots.pop(bot_id, None)
+            if client is not None:
+                self.clients = [c for c in self.clients if c is not client]
+                try:
+                    if getattr(client, "is_connected", False):
+                        await client.stop()
+                except Exception:
+                    pass
+        self.helper_bot_meta.clear()
+
+        restarted = 0
+        for tok, added_by in tokens:
+            try:
+                await self.add_helper_bot(tok, added_by=added_by, persist=True)
+                restarted += 1
+            except Exception as exc:
+                logger.warning("Failed restarting helper bot during proxy reload: %s", exc)
+        invalidate_media_target_cache()
+        return {"proxies": len(self.proxies), "restarted": restarted}
 
     async def load_saved_helper_bots(self) -> int:
         """Load and start all helper bot tokens stored in MongoDB db.helper_bots and HELPER_BOT_TOKENS."""
@@ -138,17 +224,43 @@ class SessionManager:
                 return meta
 
         bot_prefix = clean_token.split(":", 1)[0]
-        client = Client(
-            name=f"HITLER YT_helper_{bot_prefix}_{len(self.helper_bots) + 1}",
-            api_id=settings.API_ID,
-            api_hash=settings.API_HASH,
-            bot_token=clean_token,
-            in_memory=True,
-            workers=32,
-            max_concurrent_transmissions=32,
-            no_updates=True,
-        )
-        await client.start()
+        client = None
+        used_proxy_doc = None
+        last_start_err = None
+        max_attempts = max(2, min(len(self.proxies) + 1, 4))
+        for _ in range(max_attempts):
+            proxy_doc = self._next_proxy()
+            kwargs = {"proxy": to_pyrogram_proxy(proxy_doc)} if proxy_doc else {}
+            candidate = Client(
+                name=f"HITLER YT_helper_{bot_prefix}_{len(self.helper_bots) + 1}",
+                api_id=settings.API_ID,
+                api_hash=settings.API_HASH,
+                bot_token=clean_token,
+                in_memory=True,
+                workers=32,
+                max_concurrent_transmissions=32,
+                no_updates=True,
+                **kwargs,
+            )
+            try:
+                await candidate.start()
+                client = candidate
+                used_proxy_doc = proxy_doc
+                break
+            except Exception as exc:
+                last_start_err = exc
+                try:
+                    if getattr(candidate, "is_connected", False):
+                        await candidate.stop()
+                except Exception:
+                    pass
+                if proxy_doc:
+                    logger.warning("Helper bot %s failed via proxy %s (%s); pruning dead proxy", bot_prefix, mask_proxy_display(proxy_doc), exc)
+                    await self._drop_dead_proxy(proxy_doc)
+                else:
+                    raise
+        if client is None:
+            raise last_start_err or RuntimeError("Failed to start helper bot")
         try:
             me = await client.get_me()
         except Exception:
@@ -205,6 +317,7 @@ class SessionManager:
             "token": clean_token,
             "added_by": added_by,
             "channel_ok": channel_ok,
+            "proxy": mask_proxy_display(used_proxy_doc) if used_proxy_doc else "",
             "updated_at": now,
         }
         self.helper_bot_meta[bot_id] = meta
@@ -249,6 +362,7 @@ class SessionManager:
                 "first_name": meta.get("first_name", ""),
                 "connected": bool(client and getattr(client, "is_connected", False)),
                 "channel_ok": meta.get("channel_ok"),
+                "proxy": meta.get("proxy", ""),
             })
         return items
 
@@ -273,6 +387,7 @@ class SessionManager:
         commands = [
             BotCommand("start", "Start / welcome & how to use"),
             BotCommand("addbots", "Add unlimited helper bot tokens for speed boost (admin)"),
+            BotCommand("addproxies", "Add & verify bulk/manual streaming proxies (admin)"),
             BotCommand("panel", "Open control panel (admin)"),
             BotCommand("manage", "Edit website pages and bot settings (admin)"),
             BotCommand("baseurl", "Set public base / ngrok URL (admin)"),
