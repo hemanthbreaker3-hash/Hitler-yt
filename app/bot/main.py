@@ -1348,20 +1348,39 @@ async def _get_miniapp_website_url() -> str:
     for u in (runtime.get("website_urls") or []):
         if u:
             candidates.append(str(u))
-    if runtime.get("cloudflare_url"):
-        candidates.append(str(runtime["cloudflare_url"]))
+    if getattr(settings, "WEBSITE_URL", None):
+        candidates.append(str(settings.WEBSITE_URL))
     if getattr(settings, "BASE_URL", None):
         candidates.append(str(settings.BASE_URL))
-    for c in candidates:
-        c = c.strip().rstrip("/")
-        if c.startswith("https://"):
-            return c
-    for c in candidates:
-        c = c.strip().rstrip("/")
-        if c.startswith("http://"):
-            return c
-    return ""
+    if runtime.get("cloudflare_url"):
+        candidates.append(str(runtime["cloudflare_url"]))
 
+    def _is_ngrok(u: str) -> bool:
+        low = u.lower()
+        return "ngrok" in low
+
+    https_clean = []
+    https_ngrok = []
+    http_fallback = []
+    for raw in candidates:
+        c = (raw or "").strip().rstrip("/")
+        if not c:
+            continue
+        if c.startswith("https://"):
+            if _is_ngrok(c):
+                https_ngrok.append(c)
+            else:
+                https_clean.append(c)
+        elif c.startswith("http://"):
+            http_fallback.append(c)
+
+    if https_clean:
+        return https_clean[0]
+    if https_ngrok:
+        return https_ngrok[0]
+    if http_fallback:
+        return http_fallback[0]
+    return ""
 
 async def _set_miniapp_menu_button(token: str, site_url: str) -> None:
     if not token or not site_url or not site_url.startswith("https://"):

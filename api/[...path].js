@@ -16,6 +16,11 @@ const API_SUBPATHS = new Set([
   'admin',
   'tracks',
   'views', // Playback view registration endpoint on the Python backend.
+  'miniapp',
+  'filestore',
+  'updates',
+  'tmdb-backdrop',
+  'm3u',
 ]);
 
 let mongoClientPromise = null;
