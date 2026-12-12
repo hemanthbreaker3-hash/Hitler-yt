@@ -176,18 +176,36 @@ async def _resolve_message(client: Client, chat_id: int | None, message_id: int 
                 detail="Telegram temporarily rate-limited this session. Retry after the indicated delay.",
                 headers={"Retry-After": str(wait)},
             ) from exc
-        # Fresh in_memory helper bots may not have the public channel in their peer cache yet.
-        # Resolving by public @username once populates the peer access_hash without needing admin!
-        if chat_username and chat_id and chat_id < 0:
+        # Fresh in_memory sessions may not have the channel in their peer cache yet.
+        # Warm up via @username or channels.GetChannels(access_hash=0) for private -100... channels.
+        if chat_id and chat_id < 0:
             try:
-                await client.get_chat(chat_username)
+                if chat_username:
+                    await client.get_chat(chat_username)
+                else:
+                    try:
+                        await client.get_chat(chat_id)
+                    except Exception:
+                        if int(chat_id) < -1000000000000:
+                            raw_cid = int(str(int(chat_id))[4:])
+                            from cbgram.raw.functions.channels import GetChannels
+                            from cbgram.raw.types import InputChannel
+                            res = await client.invoke(GetChannels(id=[InputChannel(channel_id=raw_cid, access_hash=0)]))
+                            for ch in (getattr(res, "chats", None) or []):
+                                ah = getattr(ch, "access_hash", None)
+                                if ah is not None and hasattr(client, "storage") and hasattr(client.storage, "update_peers"):
+                                    try:
+                                        await client.storage.update_peers([(int(chat_id), ah, "channel", None, None)])
+                                    except Exception:
+                                        pass
+                            await client.get_chat(chat_id)
                 msg = await client.get_messages(chat_id, message_id)
                 if isinstance(msg, list):
                     msg = msg[0] if msg else None
                 if msg and (_extract_media_from_msg(msg) is not None or getattr(msg, "media", None)):
                     return msg
             except Exception as exc2:
-                logger.debug("Public username peer warm-up failed for %s/%s (@%s): %s", chat_id, message_id, chat_username, exc2)
+                logger.debug("Peer warm-up failed for %s/%s (%s): %s", chat_id, message_id, chat_username or "private", exc2)
         logger.debug("Could not resolve Telegram message %s/%s: %s", chat_id, message_id, exc)
         return None
 

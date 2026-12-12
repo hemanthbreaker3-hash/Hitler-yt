@@ -1,5 +1,6 @@
 from __future__ import annotations
 import os, re, secrets
+from typing import Optional
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 import httpx

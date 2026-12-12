@@ -136,7 +136,7 @@ async def lifespan(app: FastAPI):
                 await _asyncio.sleep(20)
                 try:
                     rt = await db.site_settings.find_one({"_id": "runtime"}) or {}
-                    from app.bot.main import _filestore_client, _miniapp_client
+                    from app.bot.main import _filestore_client, _miniapp_client, start_filestore_client, start_miniapp_client
                     fs_t = (rt.get("filestore_bot_token") or "").strip()
                     fs_u = (rt.get("filestore_bot_username") or "").strip().lstrip("@")
                     if fs_t and _filestore_client is None:

@@ -53,6 +53,7 @@ from app.utils.helpers import (
     is_vercel_url,
     normalize_public_base_url,
     extract_short_code_from_media_url,
+    extract_any_playable_short_code,
     filestore_deep_link,
 )
 from app.utils.fsub import is_user_fsubbed, get_fsub_invite_buttons, fsub_restriction_text, check_fsub_status
@@ -155,6 +156,88 @@ def _extract_page_slug_from_ref(ref: str) -> str:
     if s.startswith("http"):
         return s.rstrip("/").split("/")[-1].split("?")[0].strip()
     return s.strip("/").split("?")[0].strip()
+
+
+def _is_media_message(msg) -> bool:
+    """Return True if a Telegram message contains any supported media attachment."""
+    if not msg or getattr(msg, "empty", False):
+        return False
+    return bool(
+        getattr(msg, "document", None)
+        or getattr(msg, "video", None)
+        or getattr(msg, "audio", None)
+        or getattr(msg, "animation", None)
+        or getattr(msg, "photo", None)
+        or getattr(msg, "voice", None)
+        or getattr(msg, "video_note", None)
+    )
+
+
+async def _warm_chat_peer(client, chat_ref):
+    """Ensure chat_ref (private -100... or @username) is in cbgram/Pyrogram's peer cache."""
+    try:
+        return await client.get_chat(chat_ref)
+    except Exception as first_exc:
+        # On fresh in_memory=True sessions, private -100... channels may not be in storage yet.
+        # Invoking channels.GetChannels with access_hash=0 lets Telegram return the channel if the bot is admin/member.
+        if isinstance(chat_ref, int) and chat_ref < -1000000000000:
+            raw_cid = int(str(chat_ref)[4:])
+            try:
+                from cbgram.raw.functions.channels import GetChannels
+                from cbgram.raw.types import InputChannel
+                res = await client.invoke(GetChannels(id=[InputChannel(channel_id=raw_cid, access_hash=0)]))
+                chats = getattr(res, "chats", None) or []
+                for ch in chats:
+                    ah = getattr(ch, "access_hash", None)
+                    if ah is not None and hasattr(client, "storage") and hasattr(client.storage, "update_peers"):
+                        try:
+                            await client.storage.update_peers([(chat_ref, ah, "channel", None, None)])
+                        except Exception:
+                            pass
+                return await client.get_chat(chat_ref)
+            except Exception:
+                pass
+        raise first_exc
+
+
+async def _fetch_message_with_fallback(primary_client, chat_ref, msg_id: int):
+    """Fetch a Telegram message using primary_client first (warming peer cache), then any connected session."""
+    clients_to_try = []
+    if primary_client is not None:
+        clients_to_try.append(primary_client)
+    try:
+        if getattr(session_manager, "bot_client", None) is not None and session_manager.bot_client not in clients_to_try:
+            clients_to_try.append(session_manager.bot_client)
+        for c in (getattr(session_manager, "clients", None) or []):
+            if c is not None and getattr(c, "is_connected", True) and c not in clients_to_try:
+                clients_to_try.append(c)
+    except Exception:
+        pass
+
+    last_exc = None
+    for idx, cli in enumerate(clients_to_try):
+        try:
+            resolved_ref = chat_ref
+            try:
+                chat_obj = await _warm_chat_peer(cli, chat_ref)
+                if chat_obj is not None and getattr(chat_obj, "id", None):
+                    resolved_ref = chat_obj.id
+            except Exception as warm_exc:
+                if idx == 0:
+                    last_exc = warm_exc
+                # Still try get_messages in case peer is already cached or Bot API handles it
+            msg = await cli.get_messages(resolved_ref, msg_id)
+            if isinstance(msg, list):
+                msg = msg[0] if msg else None
+            if msg and not getattr(msg, "empty", False):
+                return msg
+        except Exception as exc:
+            if idx == 0 or last_exc is None:
+                last_exc = exc
+            continue
+    if last_exc is not None:
+        raise last_exc
+    return None
 
 
 # FileStore secondary bot (when admin sets a different bot token via /filestore)
@@ -3523,7 +3606,7 @@ def register_handlers(bot):
                 f"Send more messages, or send `/done` to save all to the page."
             )
 
-        match = re.search(r"https?://t\.me/(?:c/(\d+)/(\d+)|([A-Za-z0-9_]+)/(\d+))(?:\?.*)?$", raw)
+        match = re.search(r"https?://(?:t|telegram)\.(?:me|dog)/(?:c/(\d+)/(?:\d+/)?(\d+)|([A-Za-z0-9_]+)/(?:\d+/)?(\d+))(?:\?.*)?$", raw)
         if not match:
             # Admin sent a direct HTTP(S) download link -> check if alive, then return watch link
             url_m = re.search(r'(https?://[^\s<>"]+)', raw)
@@ -3669,9 +3752,7 @@ def register_handlers(bot):
             else:
                 chat_ref = "@" + match.group(3)
                 msg_id = int(match.group(4))
-            source_msg = await client.get_messages(chat_ref, msg_id)
-            if isinstance(source_msg, list):
-                source_msg = source_msg[0] if source_msg else None
+            source_msg = await _fetch_message_with_fallback(client, chat_ref, msg_id)
             if not source_msg or not _is_media_message(source_msg):
                 return await status.edit_text(
                     "❌ **No accessible media found.**\n\n"
@@ -3773,10 +3854,13 @@ def register_handlers(bot):
         except Exception as exc:
             logger.info("Telegram source link could not be accessed for user %s: %s", user.id, exc)
             reason = str(exc).lower()
-            if any(term in reason for term in ("peer_id_invalid", "chat not found", "channel_private", "user_not_participant", "private")):
-                detail = "The bot cannot access this private channel/chat. Add the bot to the channel with permission to read messages, then try again."
+            if any(term in reason for term in ("peer_id_invalid", "peer id invalid", "id not found", "chat not found", "channel_private", "user_not_participant", "private")):
+                detail = "The bot cannot access this private channel/chat. Ensure the primary bot is added as an admin/member of the channel, then try again."
             else:
-                detail = "Telegram could not return that message to this bot. Check that the link is correct and the bot can access the channel."
+                detail = (
+                    "Telegram could not return that message to this bot. "
+                    f"({html.escape(type(exc).__name__)}: {html.escape(str(exc)[:140])})"
+                )
             try:
                 await status.edit_text("❌ **Unable to access the Telegram message.**\n\n" + detail)
             except Exception:
@@ -6889,7 +6973,7 @@ def register_handlers(bot):
             start_id, end_id = end_id, start_id
 
         try:
-            chat_obj = await client.get_chat(chat_ref)
+            chat_obj = await _warm_chat_peer(client, chat_ref)
             resolved_chat_id = chat_obj.id
             chat_title = getattr(chat_obj, "title", None) or getattr(chat_obj, "username", None) or str(resolved_chat_id)
         except Exception as e:
