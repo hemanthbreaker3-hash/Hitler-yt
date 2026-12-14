@@ -152,11 +152,24 @@ def _render_shortlink_gate_html(short_url: str, token: str, target: str) -> str:
         if (checking || !token) return;
         checking = true;
         try {{
-          var r = await fetch('/api/shortener/status?token=' + encodeURIComponent(token), {{ cache: 'no-store' }});
+          var r = await fetch('/api/shortener/status?token=' + encodeURIComponent(token), {{ cache: 'no-store', credentials: 'include' }});
           var d = r.ok ? await r.json() : null;
           if (d && d.verified) {{
+            var vTok = d.token || token;
+            try {{
+              localStorage.setItem('_ma_sa_token', String(vTok));
+              if (d.expires_at) localStorage.setItem('_ma_sa_exp', String(d.expires_at));
+            }} catch (_) {{}}
             if (statusEl) statusEl.textContent = '✅ Verified! Unlocking…';
-            window.location.replace(d.target || target || '/');
+            var nextUrl = d.target || target || '/';
+            try {{
+              var nu = new URL(nextUrl, location.origin);
+              if (!nu.searchParams.get('sa')) nu.searchParams.set('sa', vTok);
+              nextUrl = nu.pathname + nu.search + nu.hash;
+            }} catch (_) {{
+              nextUrl = nextUrl + (nextUrl.indexOf('?') >= 0 ? '&' : '?') + 'sa=' + encodeURIComponent(vTok);
+            }}
+            window.location.replace(nextUrl);
             return;
           }}
           if (manual && statusEl) {{
@@ -207,7 +220,7 @@ async def gate_request(request: Request):
 
     target = path + (f"?{request.url.query}" if request.url.query else "")
     now = int(time.time())
-    token = request.cookies.get("site_access", "")
+    token = (request.cookies.get("site_access") or request.query_params.get("sa") or request.headers.get("x-site-access") or "").strip()
     if token:
         rec = await db.access_keys.find_one({"token": token, "expires_at": {"$gt": now}})
         if rec and rec.get("verified", True):
@@ -243,10 +256,12 @@ async def gate_request(request: Request):
             status_code=502,
         )
     ua = (request.headers.get("user-agent") or "").lower()
+    xrw = (request.headers.get("x-requested-with") or "").lower()
     is_miniapp_req = (
         request.query_params.get("miniapp") == "1"
         or "tgwebapp" in str(request.url.query or "").lower()
         or "telegram" in ua
+        or "telegram" in xrw
     )
     if request.method != "HEAD" and is_miniapp_req:
         return HTMLResponse(_render_shortlink_gate_html(short_url, new_token, target), status_code=200, headers={"Cache-Control": "no-store"})

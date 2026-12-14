@@ -1057,6 +1057,37 @@ body.is-watch-view .side-browse { display: none; }
     if (inMiniApp) {
       document.documentElement.classList.add('in-miniapp');
 
+      function saveVerifiedToken(tok, exp) {
+        if (!tok) return;
+        try {
+          localStorage.setItem('_ma_sa_token', String(tok));
+          if (exp) localStorage.setItem('_ma_sa_exp', String(exp));
+        } catch (_) {}
+      }
+      function getSavedVerifiedToken() {
+        try {
+          var tok = localStorage.getItem('_ma_sa_token') || '';
+          var exp = Number(localStorage.getItem('_ma_sa_exp') || 0);
+          if (!tok) return '';
+          if (exp && Math.floor(Date.now() / 1000) >= exp) {
+            localStorage.removeItem('_ma_sa_token');
+            localStorage.removeItem('_ma_sa_exp');
+            return '';
+          }
+          return tok;
+        } catch (_) { return ''; }
+      }
+      function withSaParam(urlStr, tok) {
+        if (!tok || !urlStr) return urlStr;
+        try {
+          var u = new URL(urlStr, location.origin);
+          if (!u.searchParams.get('sa')) u.searchParams.set('sa', tok);
+          return u.pathname + u.search + u.hash;
+        } catch (_) {
+          return urlStr + (urlStr.indexOf('?') >= 0 ? '&' : '?') + 'sa=' + encodeURIComponent(tok);
+        }
+      }
+
       function launchExternalShortlinkInChrome(shortUrl, token, targetPath) {
         function openChromeNow() {
           try {
@@ -1107,11 +1138,13 @@ body.is-watch-view .side-browse { display: none; }
         async function poll(manual) {
           if (stopped || !token) return;
           try {
-            var r = await fetch('/api/shortener/status?token=' + encodeURIComponent(token), { cache: 'no-store' });
+            var r = await fetch('/api/shortener/status?token=' + encodeURIComponent(token), { cache: 'no-store', credentials: 'include' });
             var d = r.ok ? await r.json() : null;
             if (d && d.verified) {
+              var vTok = d.token || token;
+              saveVerifiedToken(vTok, d.expires_at);
               cleanup();
-              location.href = d.target || targetPath || '/';
+              location.href = withSaParam(d.target || targetPath || '/', vTok);
               return;
             }
             if (manual && msgEl) msgEl.textContent = '⏳ Not verified yet — finish the shortlink in Chrome first.';
@@ -1144,10 +1177,21 @@ body.is-watch-view .side-browse { display: none; }
             try {
               const u = new URL(href, location.origin);
               const targetPath = u.pathname + u.search;
-              const r = await fetch('/api/shortener/resolve?target=' + encodeURIComponent(targetPath), { cache: 'no-store' });
+              const savedTok = getSavedVerifiedToken();
+              const resUrl = '/api/shortener/resolve?target=' + encodeURIComponent(targetPath) + (savedTok ? '&sa=' + encodeURIComponent(savedTok) : '');
+              const r = await fetch(resUrl, {
+                cache: 'no-store',
+                credentials: 'include',
+                headers: savedTok ? { 'X-Site-Access': savedTok } : {},
+              });
               const d = r.ok ? await r.json() : null;
               if (d && !d.authorized && d.short_url) {
                 launchExternalShortlinkInChrome(d.short_url, d.token || '', targetPath);
+                return;
+              }
+              const useTok = (d && d.token) || savedTok;
+              if (useTok) {
+                location.href = withSaParam(href, useTok);
                 return;
               }
             } catch (_) {}

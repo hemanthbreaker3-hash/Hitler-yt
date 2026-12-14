@@ -1398,6 +1398,37 @@ function renderBaseLayout({ title = 'HITLER YT', headExtra = '', content = '' })
       }
       document.documentElement.classList.add('in-miniapp');
 
+      function saveVerifiedToken(tok, exp) {
+        if (!tok) return;
+        try {
+          localStorage.setItem('_ma_sa_token', String(tok));
+          if (exp) localStorage.setItem('_ma_sa_exp', String(exp));
+        } catch (_) {}
+      }
+      function getSavedVerifiedToken() {
+        try {
+          var tok = localStorage.getItem('_ma_sa_token') || '';
+          var exp = Number(localStorage.getItem('_ma_sa_exp') || 0);
+          if (!tok) return '';
+          if (exp && Math.floor(Date.now() / 1000) >= exp) {
+            localStorage.removeItem('_ma_sa_token');
+            localStorage.removeItem('_ma_sa_exp');
+            return '';
+          }
+          return tok;
+        } catch (_) { return ''; }
+      }
+      function withSaParam(urlStr, tok) {
+        if (!tok || !urlStr) return urlStr;
+        try {
+          var u = new URL(urlStr, location.origin);
+          if (!u.searchParams.get('sa')) u.searchParams.set('sa', tok);
+          return u.pathname + u.search + u.hash;
+        } catch (_) {
+          return urlStr + (urlStr.indexOf('?') >= 0 ? '&' : '?') + 'sa=' + encodeURIComponent(tok);
+        }
+      }
+
       function launchExternalShortlinkInChrome(shortUrl, token, targetPath) {
         function openChromeNow() {
           try {
@@ -1448,11 +1479,13 @@ function renderBaseLayout({ title = 'HITLER YT', headExtra = '', content = '' })
         async function poll(manual) {
           if (stopped || !token) return;
           try {
-            var r = await fetch('/api/shortener/status?token=' + encodeURIComponent(token), { cache: 'no-store' });
+            var r = await fetch('/api/shortener/status?token=' + encodeURIComponent(token), { cache: 'no-store', credentials: 'include' });
             var d = r.ok ? await r.json() : null;
             if (d && d.verified) {
+              var vTok = d.token || token;
+              saveVerifiedToken(vTok, d.expires_at);
               cleanup();
-              location.href = d.target || targetPath || '/';
+              location.href = withSaParam(d.target || targetPath || '/', vTok);
               return;
             }
             if (manual && msgEl) msgEl.textContent = '⏳ Not verified yet — finish the shortlink in Chrome first.';
@@ -1485,10 +1518,21 @@ function renderBaseLayout({ title = 'HITLER YT', headExtra = '', content = '' })
             try {
               const u = new URL(href, location.origin);
               const targetPath = u.pathname + u.search;
-              const r = await fetch('/api/shortener/resolve?target=' + encodeURIComponent(targetPath), { cache: 'no-store' });
+              const savedTok = getSavedVerifiedToken();
+              const resUrl = '/api/shortener/resolve?target=' + encodeURIComponent(targetPath) + (savedTok ? '&sa=' + encodeURIComponent(savedTok) : '');
+              const r = await fetch(resUrl, {
+                cache: 'no-store',
+                credentials: 'include',
+                headers: savedTok ? { 'X-Site-Access': savedTok } : {},
+              });
               const d = r.ok ? await r.json() : null;
               if (d && !d.authorized && d.short_url) {
                 launchExternalShortlinkInChrome(d.short_url, d.token || '', targetPath);
+                return;
+              }
+              const useTok = (d && d.token) || savedTok;
+              if (useTok) {
+                location.href = withSaParam(href, useTok);
                 return;
               }
             } catch (_) {}
@@ -5169,11 +5213,24 @@ function renderShortlinkGateHtml(shortUrl, token, target) {
         if (checking || !token) return;
         checking = true;
         try {
-          var r = await fetch('/api/shortener/status?token=' + encodeURIComponent(token), { cache: 'no-store' });
+          var r = await fetch('/api/shortener/status?token=' + encodeURIComponent(token), { cache: 'no-store', credentials: 'include' });
           var d = r.ok ? await r.json() : null;
           if (d && d.verified) {
+            var vTok = d.token || token;
+            try {
+              localStorage.setItem('_ma_sa_token', String(vTok));
+              if (d.expires_at) localStorage.setItem('_ma_sa_exp', String(d.expires_at));
+            } catch (_) {}
             if (statusEl) statusEl.textContent = '✅ Verified! Unlocking…';
-            window.location.replace(d.target || target || '/');
+            var nextUrl = d.target || target || '/';
+            try {
+              var nu = new URL(nextUrl, location.origin);
+              if (!nu.searchParams.get('sa')) nu.searchParams.set('sa', vTok);
+              nextUrl = nu.pathname + nu.search + nu.hash;
+            } catch (_) {
+              nextUrl = nextUrl + (nextUrl.indexOf('?') >= 0 ? '&' : '?') + 'sa=' + encodeURIComponent(vTok);
+            }
+            window.location.replace(nextUrl);
             return;
           }
           if (manual && statusEl) {
@@ -5356,6 +5413,30 @@ export default async function handler(req, res) {
     // Shortener/access-key workflow is hosted on Vercel so it protects the actual title pages.
     // Get Key must always run on the Vercel website host and redirect the browser
     // straight to the provider's generated shortlink (original short URL).
+    function buildSiteAccessCookie(reqObj, tok, maxAgeSec) {
+      const isHttps = String((reqObj.headers && reqObj.headers['x-forwarded-proto']) || '').toLowerCase().includes('https') || Boolean(reqObj.socket && reqObj.socket.encrypted);
+      const attrs = isHttps ? 'Secure; SameSite=None' : 'SameSite=Lax';
+      return `site_access=${encodeURIComponent(tok)}; Max-Age=${Math.max(1, Number(maxAgeSec) || 60)}; Path=/; HttpOnly; ${attrs}`;
+    }
+    async function findValidAccessKey(tok, nowSec) {
+      if (!tok) return null;
+      let rec = await db.collection('access_keys').findOne({ token: tok, expires_at: { $gt: nowSec } });
+      if (rec && rec.verified !== false) return { rec, targetDb: db };
+      try {
+        const client = await getMongoClient();
+        for (const name of dbCandidateNames()) {
+          if (resolvedDbName && name === resolvedDbName) continue;
+          const altDb = client.db(name);
+          const altRec = await altDb.collection('access_keys').findOne({ token: tok, expires_at: { $gt: nowSec } });
+          if (altRec) {
+            if (altRec.verified !== false) return { rec: altRec, targetDb: altDb };
+            if (!rec) rec = altRec;
+          }
+        }
+      } catch {}
+      return rec ? { rec, targetDb: db } : null;
+    }
+
     if (pathname === '/api/shortener/resolve' && req.method === 'GET') {
       const target = searchParams.get('target') || '/';
       if (!isProtectedTitlePath(target)) {
@@ -5368,15 +5449,20 @@ export default async function handler(req, res) {
         sendJson(res, 200, { authorized: true, url: target });
         return;
       }
-      const token = parseCookies(req).site_access || '';
+      const token = (parseCookies(req).site_access || searchParams.get('sa') || req.headers['x-site-access'] || '').trim();
       const now = Math.floor(Date.now() / 1000);
       let authorized = false;
+      let validRec = null;
       if (token) {
-        const rec = await db.collection('access_keys').findOne({ token, expires_at: { $gt: now } });
-        authorized = Boolean(rec && rec.verified !== false);
+        const found = await findValidAccessKey(token, now);
+        if (found && found.rec && found.rec.verified !== false) {
+          authorized = true;
+          validRec = found.rec;
+        }
       }
-      if (authorized) {
-        sendJson(res, 200, { authorized: true, url: target });
+      if (authorized && validRec) {
+        res.setHeader('Set-Cookie', buildSiteAccessCookie(req, token, validRec.expires_at - now));
+        sendJson(res, 200, { authorized: true, url: target, token, expires_at: validRec.expires_at });
         return;
       }
       const provider = providers[Math.floor(Math.random() * providers.length)];
@@ -5413,20 +5499,16 @@ export default async function handler(req, res) {
         sendJson(res, 200, { verified: false });
         return;
       }
-      let rec = await db.collection('access_keys').findOne({ token, expires_at: { $gt: nowTs } });
-      if (!rec || rec.verified === false) {
-        try {
-          const client = await getMongoClient();
-          for (const name of dbCandidateNames()) {
-            if (resolvedDbName && name === resolvedDbName) continue;
-            const altRec = await client.db(name).collection('access_keys').findOne({ token, expires_at: { $gt: nowTs } });
-            if (altRec && altRec.verified !== false) { rec = altRec; break; }
-          }
-        } catch {}
-      }
+      const found = await findValidAccessKey(token, nowTs);
+      const rec = found && found.rec;
       if (rec && rec.verified !== false) {
-        res.setHeader('Set-Cookie', `site_access=${encodeURIComponent(token)}; Max-Age=${Math.max(1, rec.expires_at - nowTs)}; Path=/; HttpOnly; Secure; SameSite=Lax`);
-        sendJson(res, 200, { verified: true, target: isProtectedTitlePath(rec.target) ? rec.target : '/' });
+        res.setHeader('Set-Cookie', buildSiteAccessCookie(req, token, rec.expires_at - nowTs));
+        sendJson(res, 200, {
+          verified: true,
+          token,
+          expires_at: rec.expires_at,
+          target: isProtectedTitlePath(rec.target) ? rec.target : '/',
+        });
         return;
       }
       sendJson(res, 200, { verified: false });
@@ -5486,15 +5568,16 @@ export default async function handler(req, res) {
       return;
     }
     if (pathname.startsWith('/get-key/') && req.method === 'GET') {
-      const token = pathname.slice('/get-key/'.length);
+      const token = pathname.slice('/get-key/'.length).trim();
       const nowTs = Math.floor(Date.now() / 1000);
-      const rec = await db.collection('access_keys').findOne({ token, expires_at: { $gt: nowTs } });
+      const found = await findValidAccessKey(token, nowTs);
+      const rec = found && found.rec;
       if (!rec) { sendHtml(res, 410, '<h1>Verification expired</h1><p>Return to the page and verify again.</p>'); return; }
-      await db.collection('access_keys').updateOne({ _id: rec._id }, { $set: { verified: true } });
+      await (found.targetDb || db).collection('access_keys').updateOne({ _id: rec._id }, { $set: { verified: true } });
       const target = isProtectedTitlePath(rec.target) ? rec.target : '/';
       res.statusCode = 303;
       res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('Set-Cookie', `site_access=${encodeURIComponent(token)}; Max-Age=${Math.max(1, rec.expires_at - nowTs)}; Path=/; HttpOnly; Secure; SameSite=Lax`);
+      res.setHeader('Set-Cookie', buildSiteAccessCookie(req, token, rec.expires_at - nowTs));
       res.setHeader('Location', target);
       res.end();
       return;
@@ -5527,21 +5610,16 @@ export default async function handler(req, res) {
       const providers = (cfg.shorteners || []).filter((x) => x && x.url && x.api_key);
       if (isShortenerEnabled(cfg) && providers.length) {
         const target = pathname + (search || '');
-        const token = parseCookies(req).site_access || '';
+        const token = (parseCookies(req).site_access || searchParams.get('sa') || req.headers['x-site-access'] || '').trim();
         const now = Math.floor(Date.now() / 1000);
         let authorized = false;
         if (token) {
-          const rec = await db.collection('access_keys').findOne({ token, expires_at: { $gt: now } });
-          authorized = Boolean(rec && rec.verified !== false);
-          if (!authorized) {
-            try {
-              const client = await getMongoClient();
-              for (const name of dbCandidateNames()) {
-                if (resolvedDbName && name === resolvedDbName) continue;
-                const altRec = await client.db(name).collection('access_keys').findOne({ token, expires_at: { $gt: now } });
-                if (altRec && altRec.verified !== false) { authorized = true; break; }
-              }
-            } catch {}
+          const found = await findValidAccessKey(token, now);
+          if (found && found.rec && found.rec.verified !== false) {
+            authorized = true;
+            if (!parseCookies(req).site_access) {
+              res.setHeader('Set-Cookie', buildSiteAccessCookie(req, token, found.rec.expires_at - now));
+            }
           }
         }
         if (!authorized) {
@@ -5567,7 +5645,8 @@ export default async function handler(req, res) {
             const shortUrl = await createVercelShortUrl(provider, landing);
             res.setHeader('Cache-Control', 'no-store');
             const ua = String(req.headers['user-agent'] || '').toLowerCase();
-            const isMiniAppReq = searchParams.get('miniapp') === '1' || (search || '').toLowerCase().includes('tgwebapp') || ua.includes('telegram');
+            const xrw = String(req.headers['x-requested-with'] || '').toLowerCase();
+            const isMiniAppReq = searchParams.get('miniapp') === '1' || (search || '').toLowerCase().includes('tgwebapp') || ua.includes('telegram') || xrw.includes('telegram');
             if (req.method !== 'HEAD' && isMiniAppReq) {
               sendHtml(res, 200, renderShortlinkGateHtml(shortUrl, newToken, target));
             } else {

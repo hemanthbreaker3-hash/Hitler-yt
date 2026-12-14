@@ -348,11 +348,11 @@ async def shortener_resolve(request: Request, target: str = "/"):
     if not cfg.get("enabled") or not providers:
         return {"authorized": True, "url": target}
     now = int(time.time())
-    tok = request.cookies.get("site_access", "")
+    tok = (request.cookies.get("site_access") or request.query_params.get("sa") or request.headers.get("x-site-access") or "").strip()
     if tok:
         rec = await db.access_keys.find_one({"token": tok, "expires_at": {"$gt": now}})
         if rec and rec.get("verified", True):
-            return {"authorized": True, "url": target}
+            return {"authorized": True, "url": target, "token": tok, "expires_at": rec.get("expires_at")}
     provider = _rand.choice(providers)
     new_token = secrets.token_urlsafe(24)
     new_key = secrets.token_urlsafe(9)
@@ -372,22 +372,28 @@ async def shortener_resolve(request: Request, target: str = "/"):
 
 
 @app.get("/api/shortener/status")
-async def shortener_status(token: str = ""):
+async def shortener_status(request: Request, token: str = ""):
     tok = (token or "").strip()
     now_ts = int(time.time())
     if not tok:
         return {"verified": False}
     rec = await db.access_keys.find_one({"token": tok, "expires_at": {"$gt": now_ts}})
     if rec and rec.get("verified", True):
-        from fastapi.responses import JSONResponse
-        resp = JSONResponse({"verified": True, "target": rec.get("target") or "/"})
+        is_https = _is_https_request(request)
+        resp = JSONResponse({
+            "verified": True,
+            "token": tok,
+            "expires_at": rec.get("expires_at"),
+            "target": rec.get("target") or "/",
+        })
         resp.set_cookie(
             "site_access",
             tok,
             max_age=max(1, int(rec["expires_at"]) - now_ts),
             path="/",
             httponly=True,
-            samesite="lax",
+            samesite="none" if is_https else "lax",
+            secure=is_https,
         )
         return resp
     return {"verified": False}
