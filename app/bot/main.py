@@ -2539,6 +2539,8 @@ async def setup_bot_commands(bot):
             BotCommand("save", "Backup or restore full project data (admin)"),
             BotCommand("batch", "Generate links for a message ID range (admin)"),
             BotCommand("mixbatch", "One watch link for range with custom part names (admin)"),
+            BotCommand("skip", "Use default part names in active /mixbatch (admin)"),
+            BotCommand("cancel", "Cancel any active multi-step bot session (admin)"),
             BotCommand("ss", "Generate screenshots"),
             BotCommand("sv", "Generate sample video"),
             BotCommand("mi", "MediaInfo for a file"),
@@ -3340,6 +3342,27 @@ def register_handlers(bot):
         user = message.from_user
         if not user or user.is_bot:
             return
+        # /mixbatch file input: extract custom part names from uploaded text file
+        if message.document and user.id in _awaiting_mixbatch and _is_admin_user(user.id) and _is_addgroups_text_document(message.document):
+            try:
+                file_text = await _extract_text_from_proxy_document(client, message)
+            except Exception as exc:
+                return await message.reply(f"❌ **Failed to read file:** `{html.escape(str(exc))}`")
+            if not (file_text or "").strip():
+                file_text = (message.caption or "").strip()
+            lines = _parse_mixbatch_names(file_text)
+            if not lines:
+                return await message.reply("⚠️ No part names found in that file. Send one name per line, `/skip`, or `/cancel`.")
+            st = _awaiting_mixbatch.get(user.id) or {}
+            st.setdefault("names", []).extend(lines)
+            total_files = len(st.get("prepared") or [])
+            cur_cnt = len(st["names"])
+            return await message.reply(
+                f"✅ Added <b>{len(lines)}</b> name(s) from file — total <code>{cur_cnt}/{total_files}</code>.\n"
+                "Send more names or send <b>/done</b> to generate the MixBatch watch link.",
+                parse_mode=ParseMode.HTML,
+            )
+
         # /addgroups file input: extract groups & buttons from uploaded text/json files
         if message.document and user.id in _awaiting_addgroups and _is_admin_user(user.id) and _is_addgroups_text_document(message.document):
             try:
@@ -6443,6 +6466,52 @@ def register_handlers(bot):
             mst.get("cache_summary") or "",
         )
 
+    @bot.on_message(filters.command("cancel") & filters.private)
+    async def cancel_command(client, message: Message):
+        user = message.from_user
+        if not user:
+            return
+        cleared = []
+        if user.id in _awaiting_mixbatch:
+            _awaiting_mixbatch.pop(user.id, None)
+            cleared.append("/mixbatch")
+        if user.id in _awaiting_addgroups:
+            _awaiting_addgroups.pop(user.id, None)
+            cleared.append("/addgroups")
+        if user.id in _awaiting_shortener:
+            _awaiting_shortener.pop(user.id, None)
+            cleared.append("/shorteners")
+        if user.id in _awaiting_bot_token_admins:
+            _awaiting_bot_token_admins.discard(user.id)
+            cleared.append("/addbots")
+        if user.id in _awaiting_proxy_admins:
+            _awaiting_proxy_admins.discard(user.id)
+            cleared.append("/addproxies")
+        if user.id in _awaiting_link_admins:
+            _awaiting_link_admins.discard(user.id)
+            cleared.append("/link")
+        if user.id in _awaiting_restore:
+            _awaiting_restore.discard(user.id)
+            cleared.append("/save restore")
+        if user.id in _awaiting_fspanel:
+            _awaiting_fspanel.pop(user.id, None)
+            cleared.append("/fspanel")
+        if user.id in _awaiting_autoupdate:
+            _awaiting_autoupdate.pop(user.id, None)
+            cleared.append("/autoubdate")
+        if user.id in _awaiting_button:
+            _awaiting_button.pop(user.id, None)
+            cleared.append("/button")
+        if user.id in _awaiting_languages:
+            _awaiting_languages.pop(user.id, None)
+            cleared.append("/languages")
+        if user.id in _awaiting_miniapp:
+            _awaiting_miniapp.pop(user.id, None)
+            cleared.append("/miniapp")
+        if cleared:
+            return await message.reply(f"❌ Cancelled active session: {', '.join(cleared)}")
+        return await message.reply("ℹ️ No active session to cancel.")
+
     @bot.on_message(filters.command("changeposter") & filters.private)
     async def changeposter_command(client, message: Message):
         user = message.from_user
@@ -6994,13 +7063,13 @@ def register_handlers(bot):
         text = re.sub(r"(?:^|\s)-new(?=\s|$)", " ", header_text, flags=re.I).strip()
 
         link_re = re.compile(
-            r"https?://t\.me/(?:c/(\d+)/(\d+)|([A-Za-z0-9_]+)/(\d+))(?:\?[^\s]*)?",
+            r"https?://(?:t|telegram)\.(?:me|dog)/(?:c/(\d+)/(?:\d+/)?(\d+)|([A-Za-z0-9_]+)/(?:\d+/)?(\d+))(?:\?[^\s]*)?",
             re.I,
         )
         range_re = re.compile(
-            r"https?://t\.me/(?:c/(\d+)/(\d+)|([A-Za-z0-9_]+)/(\d+))(?:\?[^\s\-]*)?"
+            r"https?://(?:t|telegram)\.(?:me|dog)/(?:c/(\d+)/(?:\d+/)?(\d+)|([A-Za-z0-9_]+)/(?:\d+/)?(\d+))(?:\?[^\s\-]*)?"
             r"\s*[-–]\s*"
-            r"(?:https?://t\.me/(?:c/(\d+)/(\d+)|([A-Za-z0-9_]+)/(\d+))(?:\?[^\s]*)?|(\d+))",
+            r"(?:https?://(?:t|telegram)\.(?:me|dog)/(?:c/(\d+)/(?:\d+/)?(\d+)|([A-Za-z0-9_]+)/(?:\d+/)?(\d+))(?:\?[^\s]*)?|(\d+))",
             re.I,
         )
 
@@ -7099,7 +7168,7 @@ def register_handlers(bot):
         else:
             filter_src = text
         filter_src = re.sub(rf"^\s*/{cmd_name}(?:@\w+)?\b", "", filter_src, flags=re.I)
-        filter_src = re.sub(r"https?://t\.me/(?:c/\d+|[A-Za-z0-9_]+)/\d+(?:\?[^\s]*)?", " ", filter_src, flags=re.I)
+        filter_src = re.sub(r"https?://(?:t|telegram)\.(?:me|dog)/(?:c/\d+|[A-Za-z0-9_]+)/(?:\d+/)?\d+(?:\?[^\s]*)?", " ", filter_src, flags=re.I)
         filter_text = re.sub(r"\s+", " ", filter_src).strip(" \t\r\n-–|:")
         if len(filter_text) >= 2 and filter_text.startswith("{") and filter_text.endswith("}"):
             filter_text = filter_text[1:-1].strip()
@@ -7324,7 +7393,7 @@ def register_handlers(bot):
                 if file_name.lower().strip().endswith(".txt") or mime_type == "text/plain":
                     continue
                 caption = entry.get("caption") or ""
-                if filter_key and filter_key not in f"{file_name}\n{caption}".casefold():
+                if filter_key and cmd_name != "mixbatch" and filter_key not in f"{file_name}\n{caption}".casefold():
                     continue
                 out.append({
                     "msg_id": mid,
@@ -7542,10 +7611,23 @@ def register_handlers(bot):
         if not user or not _is_admin_user(user.id):
             return await message.reply("🚫 Admins only.")
 
+        _awaiting_mixbatch.pop(user.id, None)
         raw_text = (message.text or message.caption or "").strip()
         lines = raw_text.splitlines()
         header_line = lines[0].strip() if lines else ""
         inline_names = _parse_mixbatch_names("\n".join(lines[1:])) if len(lines) > 1 else []
+        if message.reply_to_message:
+            rep_txt = (message.reply_to_message.text or message.reply_to_message.caption or "").strip()
+            if rep_txt and not re.search(r"https?://(?:t|telegram)\.(?:me|dog)/", header_line, re.I):
+                rep_lines = rep_txt.splitlines()
+                if re.search(r"https?://(?:t|telegram)\.(?:me|dog)/", rep_lines[0], re.I):
+                    header_line = f"{header_line} {rep_lines[0].strip()}".strip()
+                    if not inline_names and len(rep_lines) > 1:
+                        inline_names = _parse_mixbatch_names("\n".join(rep_lines[1:]))
+                elif not inline_names:
+                    inline_names = _parse_mixbatch_names(rep_txt)
+            elif rep_txt and not inline_names:
+                inline_names = _parse_mixbatch_names(rep_txt)
 
         status = await message.reply("⏳ Parsing MixBatch range…")
         try:

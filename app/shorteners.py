@@ -66,6 +66,128 @@ def _is_https_request(request: Request) -> bool:
     return proto == "https"
 
 
+def _render_shortlink_gate_html(short_url: str, token: str, target: str) -> str:
+    import json as _json
+    safe_short = _json.dumps(str(short_url or ""))
+    safe_token = _json.dumps(str(token or ""))
+    safe_target = _json.dumps(str(target or "/"))
+    safe_href = html.escape(str(short_url or "#"), quote=True)
+    safe_back = html.escape(str(target or "/"), quote=True)
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Opening Verification…</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script>
+    (function(){{
+      var shortUrl = {safe_short};
+      var tg = window.Telegram && window.Telegram.WebApp;
+      var inMiniApp = !!(tg && ((tg.initData && String(tg.initData).length > 0) || (tg.platform && tg.platform !== 'unknown')));
+      if (!inMiniApp) {{
+        window.location.replace(shortUrl);
+      }}
+    }})();
+  </script>
+  <style>
+    body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#07090e;color:#f5f6fa;font-family:system-ui,-apple-system,sans-serif;padding:20px;text-align:center}}
+    .card{{max-width:420px;width:100%;padding:28px 22px;border-radius:18px;background:#121722;border:1px solid rgba(255,255,255,.12);box-shadow:0 20px 50px rgba(0,0,0,.5)}}
+    h1{{font-size:1.2rem;margin:0 0 10px}}
+    p{{color:#9aa3b5;font-size:.94rem;line-height:1.5;margin:0 0 18px}}
+    .btn{{display:block;width:100%;box-sizing:border-box;padding:13px 16px;border:0;border-radius:12px;font-weight:700;font-size:.96rem;cursor:pointer;text-decoration:none;margin-bottom:10px}}
+    .btn-primary{{background:linear-gradient(135deg,#8b5cf6,#22d3ee);color:#fff}}
+    .btn-secondary{{background:rgba(255,255,255,.08);color:#f5f6fa;border:1px solid rgba(255,255,255,.14)}}
+    .status{{font-size:.84rem;color:#22d3ee;margin-top:8px;min-height:20px}}
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>🔐 Verify in Chrome</h1>
+    <p>Opening the verification link in Chrome. Complete the step there, then return here to unlock automatically.</p>
+    <a id="openChromeBtn" class="btn btn-primary" href="{safe_href}" target="_blank" rel="noopener">🌐 Open in Chrome</a>
+    <button id="checkVerifyBtn" class="btn btn-secondary" type="button">✅ I've Verified — Continue</button>
+    <a class="btn btn-secondary" href="{safe_back}">← Back</a>
+    <div id="verifyStatus" class="status">Launching external browser…</div>
+  </main>
+  <script>
+    (function(){{
+      var shortUrl = {safe_short};
+      var token = {safe_token};
+      var target = {safe_target};
+      var tg = window.Telegram && window.Telegram.WebApp;
+      var statusEl = document.getElementById('verifyStatus');
+      var openBtn = document.getElementById('openChromeBtn');
+      var checkBtn = document.getElementById('checkVerifyBtn');
+
+      function launchChrome() {{
+        try {{
+          if (tg && typeof tg.openLink === 'function') {{
+            tg.openLink(shortUrl, {{ try_instant_view: false }});
+            if (statusEl) statusEl.textContent = 'Opened in Chrome. Complete verification and return here.';
+            return;
+          }}
+        }} catch (_) {{}}
+        try {{
+          if (/Android/i.test(navigator.userAgent || '')) {{
+            var noScheme = shortUrl.replace(/^https?:\/\//i, '');
+            var scheme = /^http:/i.test(shortUrl) ? 'http' : 'https';
+            var intentUrl = 'intent://' + noScheme + '#Intent;scheme=' + scheme + ';package=com.android.chrome;S.browser_fallback_url=' + encodeURIComponent(shortUrl) + ';end';
+            window.location.href = intentUrl;
+            return;
+          }}
+        }} catch (_) {{}}
+        window.open(shortUrl, '_blank', 'noopener');
+      }}
+
+      if (openBtn) {{
+        openBtn.addEventListener('click', function(e){{
+          e.preventDefault();
+          launchChrome();
+        }});
+      }}
+
+      var checking = false;
+      async function checkStatus(manual) {{
+        if (checking || !token) return;
+        checking = true;
+        try {{
+          var r = await fetch('/api/shortener/status?token=' + encodeURIComponent(token), {{ cache: 'no-store' }});
+          var d = r.ok ? await r.json() : null;
+          if (d && d.verified) {{
+            if (statusEl) statusEl.textContent = '✅ Verified! Unlocking…';
+            window.location.replace(d.target || target || '/');
+            return;
+          }}
+          if (manual && statusEl) {{
+            statusEl.textContent = '⏳ Not verified yet — finish the link in Chrome first.';
+          }}
+        }} catch (_) {{
+          if (manual && statusEl) statusEl.textContent = 'Could not check status, try again.';
+        }} finally {{
+          checking = false;
+        }}
+      }}
+
+      if (checkBtn) {{
+        checkBtn.addEventListener('click', function(){{ checkStatus(true); }});
+      }}
+
+      try {{
+        if (tg && typeof tg.ready === 'function') tg.ready();
+        if (tg && typeof tg.expand === 'function') tg.expand();
+      }} catch (_) {{}}
+
+      setTimeout(launchChrome, 120);
+      setInterval(function(){{ if (!document.hidden) checkStatus(false); }}, 2500);
+      document.addEventListener('visibilitychange', function(){{ if (!document.hidden) checkStatus(false); }});
+      window.addEventListener('focus', function(){{ checkStatus(false); }});
+    }})();
+  </script>
+</body>
+</html>"""
+
+
 async def gate_request(request: Request):
     """Check verification before serving /watch* or /title/* pages.
 
@@ -120,6 +242,14 @@ async def gate_request(request: Request):
             f'<a class="link-btn" href="{safe_target}">↻ Try Again</a></main></body></html>',
             status_code=502,
         )
+    ua = (request.headers.get("user-agent") or "").lower()
+    is_miniapp_req = (
+        request.query_params.get("miniapp") == "1"
+        or "tgwebapp" in str(request.url.query or "").lower()
+        or "telegram" in ua
+    )
+    if request.method != "HEAD" and is_miniapp_req:
+        return HTMLResponse(_render_shortlink_gate_html(short_url, new_token, target), status_code=200, headers={"Cache-Control": "no-store"})
     return RedirectResponse(short_url, status_code=302, headers={"Cache-Control": "no-store"})
 
 

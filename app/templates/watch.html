@@ -1149,7 +1149,8 @@ function watchHrefFor(gi, bi) {
   if (TITLE_SLUG) p.set('title', TITLE_SLUG);
   p.set('g', String(gi));
   p.set('b', String(bi));
-  return '/watch/' + code + '?' + p.toString();
+  const navCode = (!TITLE_SLUG && g.mix_code) ? g.mix_code : code;
+  return '/watch/' + navCode + '?' + p.toString();
 }
 function goToGroupButton(gi, bi) {
   const g = WATCH_GROUPS[gi];
