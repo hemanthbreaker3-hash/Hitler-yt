@@ -1205,7 +1205,7 @@ function loadStreamOnActive(url, resumeAt, toastMsg) {
   const onReady = () => {
     applySeek();
     forceUnmuteActive();
-    setPlaybackSpeed(window.__currentSpeed || 1);
+    setPlaybackSpeed(el._desiredRate || window.__currentSpeed || 1);
     hideLoading();
     const p = el.play && el.play();
     if (p && p.then) {
@@ -2778,11 +2778,28 @@ function recoverStream(url) {
   if (!el || recoveryInFlight) return;
   recoveryInFlight = true;
   const t = Number(el.currentTime) || 0;
+  const savedVol = el.volume != null ? Number(el.volume) : 1;
+  const savedMuted = !!el.muted;
+  const savedBright = el._brightness != null ? Number(el._brightness) : 1;
+  const savedRate = Number(el._desiredRate || window.__currentSpeed || el.playbackRate || 1) || 1;
+  const savedSub = el._activeSubIdx;
+  const savedSubDelay = Number(el._subDelay || 0);
   let seekDone = t <= 1;
   showLoading();
   try {
     el.src = url;
     if (typeof el.load === 'function') el.load();
+    const applyState = () => {
+      try {
+        el.muted = savedMuted;
+        if (savedVol > 0) el.volume = savedVol;
+        if (el._video) el._video.style.filter = 'brightness(' + savedBright.toFixed(2) + ')';
+        el._brightness = savedBright;
+        el.playbackRate = savedRate;
+        setPlaybackSpeed(savedRate);
+        if (typeof el._syncBarUI === 'function') el._syncBarUI();
+      } catch (_) {}
+    };
     const applyT = () => {
       if (seekDone || t <= 1) return;
       try {
@@ -2793,13 +2810,16 @@ function recoverStream(url) {
     const restore = () => {
       recoveryInFlight = false;
       applyT();
-      forceUnmuteActive();
-      setPlaybackSpeed(window.__currentSpeed || 1);
+      applyState();
+      if (savedSub != null && typeof el.setSubtitleTrack === 'function') {
+        el._subDelay = savedSubDelay;
+        el.setSubtitleTrack(savedSub);
+      }
       (typeof el.play === 'function' ? el.play() : null)?.catch(() => { syncPlayUI(); cancelSpinShow(); });
     };
     el.addEventListener('loadedmetadata', restore, { once: true });
-    el.addEventListener('canplay', () => { applyT(); cancelSpinShow(); }, { once: true });
-    setTimeout(() => { if (recoveryInFlight) { recoveryInFlight = false; cancelSpinShow(); } }, 3000);
+    el.addEventListener('canplay', () => { applyT(); applyState(); cancelSpinShow(); }, { once: true });
+    setTimeout(() => { if (recoveryInFlight) { recoveryInFlight = false; applyState(); cancelSpinShow(); } }, 3000);
   } catch (_) {
     recoveryInFlight = false;
     cancelSpinShow();
@@ -3972,7 +3992,7 @@ function loadScript(src) {
         b.innerHTML = '<span>' + r + 'x' + tag + '</span>' + (act ? '<span>✓</span>' : '');
         b.onclick = (e) => {
           e.stopPropagation();
-          this.playbackRate = r;
+          this.playbackRate = r; window.__currentSpeed = r;
           this._spdBtn.textContent = r + 'x';
           this._showHud('Speed: ' + r + 'x');
           this._spdPop.classList.remove('open');
@@ -4274,7 +4294,7 @@ function loadScript(src) {
       }
       const ss = Math.max(0, Math.floor(Number(seekSec) || 0));
       const wasMuted = this._video.muted;
-      const vol = this._video.volume;
+      const vol = this.volume; const bright = this._brightness || 1;
       const rate = this._video.playbackRate;
       clearTimeout(this._seekDebounce);
       this._pendingSeekTime = null;
@@ -4288,8 +4308,11 @@ function loadScript(src) {
       this._video.src = remuxUrl;
       this._video.load();
       this._video.muted = wasMuted;
-      this._video.volume = vol;
-      this._video.playbackRate = rate;
+      this.volume = vol;
+      this._brightness = bright;
+      this._video.style.filter = 'brightness(' + bright.toFixed(2) + ')';
+      this.playbackRate = this._desiredRate || rate;
+      this._syncBarUI();
       if (shouldPlay !== false) this._video.play().catch(() => {});
       this._audioTracks.forEach((t) => {
         t.enabled = (t.id === this._activeAudioIdx || t.index === this._activeAudioIdx);
