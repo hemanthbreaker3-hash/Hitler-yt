@@ -124,8 +124,14 @@ def _parse_probe_data(probe_data: dict) -> dict:
                 "language": language,
                 "title": title,
             })
+    fmt_dur = 0.0
+    try:
+        fmt_dur = float((probe_data.get("format") or {}).get("duration") or 0.0)
+    except (TypeError, ValueError):
+        fmt_dur = 0.0
     return {
         "probe_version": 2,
+        "duration": fmt_dur,
         "video_tracks": video_tracks,
         "audio_tracks": audio_tracks,
         "subtitle_tracks": subtitle_tracks,

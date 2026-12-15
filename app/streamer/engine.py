@@ -938,19 +938,27 @@ async def get_streaming_response(
     )
 
 
-def _build_ffmpeg_cmd(audio_track: int, force_aac: bool = True) -> list[str]:
+def _build_ffmpeg_cmd(audio_track: int, force_aac: bool = True, start_time: float = 0.0, input_src: str = "pipe:0") -> list[str]:
     cmd = [
         "ffmpeg", "-hide_banner", "-loglevel", "error",
-        "-fflags", "+genpts+discardcorrupt", "-threads", "0",
-        "-i", "pipe:0",
+        "-fflags", "+genpts+discardcorrupt+nobuffer", "-probesize", "512k", "-analyzeduration", "1000000", "-threads", "0",
+    ]
+    if input_src != "pipe:0":
+        cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "2"]
+    if start_time and start_time > 0.5:
+        cmd += ["-ss", f"{float(start_time):.2f}"]
+    cmd += [
+        "-i", input_src,
         "-map", "0:v:0?", "-map", f"0:a:{audio_track}?",
         "-c:v", "copy",
     ]
+    if start_time and start_time > 0.5:
+        cmd += ["-avoid_negative_ts", "make_zero"]
     if force_aac:
         cmd += ["-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000", "-profile:a", "aac_low"]
     else:
         cmd += ["-c:a", "copy"]
-    cmd += ["-movflags", "frag_keyframe+empty_moov+default_base_moof+faststart", "-f", "mp4", "pipe:1"]
+    cmd += ["-flush_packets", "1", "-movflags", "frag_keyframe+empty_moov+default_base_moof+faststart", "-f", "mp4", "pipe:1"]
     return cmd
 
 
@@ -961,6 +969,8 @@ async def remux_streamer(
     file_size: int,
     audio_track: int = 0,
     force_aac: bool = True,
+    start_time: float = 0.0,
+    local_stream_url: str | None = None,
     file_id: str | None = None,
     storage_chat_id: int | None = None,
     storage_message_id: int | None = None,
@@ -968,6 +978,42 @@ async def remux_streamer(
 ):
     if audio_track < 0 or audio_track > 32:
         raise HTTPException(status_code=400, detail="Invalid audio track")
+
+    use_http_input = bool(local_stream_url and start_time and start_time > 0.5)
+    if use_http_input:
+        cmd = _build_ffmpeg_cmd(audio_track, force_aac=force_aac, start_time=start_time, input_src=local_stream_url)
+        logger.info("Starting fast-seek remux ffmpeg: %s", " ".join(cmd))
+        process = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            while True:
+                chunk = await process.stdout.read(512 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+            try:
+                _, stderr = await asyncio.wait_for(process.communicate(), timeout=15)
+            except asyncio.TimeoutError:
+                stderr = b""
+            if process.returncode:
+                logger.error("FFmpeg fast-seek remux failed: %s", (stderr or b"").decode(errors="replace")[-1500:])
+        except asyncio.CancelledError:
+            raise
+        finally:
+            if process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+            try:
+                await process.wait()
+            except Exception:
+                pass
+        return
 
     client, media_target, pairs = await _acquire_media_target(
         clients=clients,
@@ -979,7 +1025,7 @@ async def remux_streamer(
         bot_client=bot_client,
     )
 
-    cmd = _build_ffmpeg_cmd(audio_track, force_aac=force_aac)
+    cmd = _build_ffmpeg_cmd(audio_track, force_aac=force_aac, start_time=start_time)
     logger.info("Starting remux ffmpeg: %s", " ".join(cmd))
 
     try:
@@ -1057,6 +1103,8 @@ async def get_remux_response(
     filename: str,
     audio_track: int = 0,
     force_aac: bool = True,
+    start_time: float = 0.0,
+    local_stream_url: str | None = None,
     file_id: str | None = None,
     storage_chat_id: int | None = None,
     storage_message_id: int | None = None,
@@ -1072,6 +1120,8 @@ async def get_remux_response(
             file_size=file_size,
             audio_track=audio_track,
             force_aac=force_aac,
+            start_time=start_time,
+            local_stream_url=local_stream_url,
             file_id=file_id,
             storage_chat_id=storage_chat_id,
             storage_message_id=storage_message_id,
@@ -1085,6 +1135,126 @@ async def get_remux_response(
             "Accept-Ranges": "none",
             "X-Accel-Buffering": "no",
             "X-Download-Options": "noopen",
+            "Access-Control-Allow-Origin": "*",
+        },
+    )
+
+
+async def subtitle_streamer(
+    clients: list[Client],
+    chat_id: int,
+    message_id: int,
+    file_size: int,
+    sub_track: int = 0,
+    file_id: str | None = None,
+    storage_chat_id: int | None = None,
+    storage_message_id: int | None = None,
+    bot_client: Client | None = None,
+):
+    if sub_track < 0 or sub_track > 64:
+        raise HTTPException(status_code=400, detail="Invalid subtitle track")
+    client, media_target, pairs = await _acquire_media_target(
+        clients=clients,
+        chat_id=chat_id,
+        message_id=message_id,
+        file_id=file_id,
+        storage_chat_id=storage_chat_id,
+        storage_message_id=storage_message_id,
+        bot_client=bot_client,
+    )
+    cmd = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error",
+        "-i", "pipe:0",
+        "-map", f"0:s:{sub_track}?",
+        "-c:s", "webvtt", "-f", "webvtt", "pipe:1",
+    ]
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except BaseException:
+        await _release_client(client)
+        raise
+
+    async def feed():
+        try:
+            async for chunk in media_streamer(
+                primary_client=client,
+                primary_target=media_target,
+                start=0,
+                end=max(file_size - 1, 0),
+                pairs=pairs,
+            ):
+                if process.returncode is not None or process.stdin is None:
+                    break
+                process.stdin.write(chunk)
+                await process.stdin.drain()
+        except Exception as e:
+            logger.warning("Subtitle feed error: %s", e)
+        finally:
+            if process.stdin and not process.stdin.is_closing():
+                try:
+                    process.stdin.close()
+                except Exception:
+                    pass
+
+    feed_task = asyncio.create_task(feed())
+    try:
+        while True:
+            chunk = await process.stdout.read(128 * 1024)
+            if not chunk:
+                break
+            yield chunk
+        await feed_task
+    except asyncio.CancelledError:
+        raise
+    finally:
+        if not feed_task.done():
+            feed_task.cancel()
+            try:
+                await feed_task
+            except asyncio.CancelledError:
+                pass
+        if process.returncode is None:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+        try:
+            await process.wait()
+        except Exception:
+            pass
+
+
+async def get_subtitle_response(
+    clients: list[Client],
+    chat_id: int,
+    message_id: int,
+    file_size: int,
+    sub_track: int = 0,
+    file_id: str | None = None,
+    storage_chat_id: int | None = None,
+    storage_message_id: int | None = None,
+    bot_client: Client | None = None,
+):
+    return StreamingResponse(
+        subtitle_streamer(
+            clients=clients,
+            chat_id=chat_id,
+            message_id=message_id,
+            file_size=file_size,
+            sub_track=sub_track,
+            file_id=file_id,
+            storage_chat_id=storage_chat_id,
+            storage_message_id=storage_message_id,
+            bot_client=bot_client,
+        ),
+        media_type="text/vtt; charset=utf-8",
+        headers={
+            "Cache-Control": "public, max-age=3600",
             "Access-Control-Allow-Origin": "*",
         },
     )

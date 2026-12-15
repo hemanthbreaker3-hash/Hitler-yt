@@ -1,5 +1,6 @@
 """Site-wide shortener verification keys (valid for all /title/* pages until expiry)."""
 import secrets, time, urllib.parse, html, re, os
+from urllib.parse import quote
 import httpx
 from fastapi import Request, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -239,6 +240,12 @@ async def gate_request(request: Request):
         "target": target,
         "scope": "site",
         "verified": False,
+        "from_miniapp": (
+            request.query_params.get("miniapp") == "1"
+            or "tgwebapp" in str(request.url.query or "").lower()
+            or "telegram" in (request.headers.get("user-agent") or "").lower()
+            or "telegram" in (request.headers.get("x-requested-with") or "").lower()
+        ),
         "created_at": now,
         "expires_at": now + expiry,
     })
@@ -517,7 +524,7 @@ async def get_key_page(request: Request, token: str):
     if not rec:
         return HTMLResponse(
             f'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<title>Expired · HITLER YT</title><style>{_KEY_PAGE_STYLE}</style></head><body><main>'
+            f'<title>Expired</title><style>{_KEY_PAGE_STYLE}</style></head><body><main>'
             f'<h1>⌛ Verification expired</h1><p class="lead">Return to the page and verify again.</p></main></body></html>',
             status_code=410,
         )
@@ -525,13 +532,74 @@ async def get_key_page(request: Request, token: str):
     target = str(rec.get("target") or "/")
     if not is_protected_target(target):
         target = "/"
+    is_https = _is_https_request(request)
+    try:
+        import inspect as _inspect
+        _rt_call = db.site_settings.find_one({"_id": "runtime"})
+        runtime = (await _rt_call) if _inspect.isawaitable(_rt_call) else {}
+        if not isinstance(runtime, dict):
+            runtime = {}
+    except Exception:
+        runtime = {}
+    ma_bot = str(runtime.get("miniapp_bot_username") or "").strip().lstrip("@")
+    ma_force = bool(runtime.get("miniapp_force", False))
+    if ma_bot and (ma_force or rec.get("from_miniapp")):
+        import base64, json as _json
+        sep = "&" if "?" in target else "?"
+        target_with_sa = f"{target}{sep}sa={quote(token, safe='')}"
+        b64 = base64.urlsafe_b64encode(target_with_sa.encode("utf-8")).decode("ascii").rstrip("=")
+        if len(b64) <= 60:
+            payload = f"p_{b64}"
+        elif len(token) <= 58:
+            payload = f"sa_{token}"
+            try:
+                await db.miniapp_handoffs.insert_one({
+                    "_id": token,
+                    "path": target_with_sa[:512],
+                    "created_at": time.time(),
+                })
+            except Exception:
+                pass
+        else:
+            code = secrets.token_hex(4)
+            try:
+                await db.miniapp_handoffs.insert_one({
+                    "_id": code,
+                    "path": target_with_sa[:512],
+                    "created_at": time.time(),
+                })
+                payload = f"h_{code}"
+            except Exception:
+                payload = "web"
+        bot_url = f"https://t.me/{quote(ma_bot, safe='')}?start={quote(payload, safe='')}"
+        tg_url = f"tg://resolve?domain={quote(ma_bot, safe='')}&start={quote(payload, safe='')}"
+        safe_bot = html.escape(bot_url, quote=True)
+        resp = HTMLResponse(
+            f'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            f'<title>Verified · Opening Mini App</title><style>{_KEY_PAGE_STYLE}</style></head><body><main>'
+            f'<h1>✅ Verification Complete</h1><p class="lead">Redirecting you back to the Telegram Mini App…</p>'
+            f'<a class="link-btn" href="{safe_bot}">🚀 Open in Mini App</a></main>'
+            f'<script>(function(){{var tg={_json.dumps(tg_url)};var web={_json.dumps(bot_url)};try{{window.location.replace(tg);}}catch(_){{}}setTimeout(function(){{window.location.replace(web);}},250);}})();</script>'
+            f'</body></html>',
+            status_code=200,
+            headers={"Cache-Control": "no-store"},
+        )
+        resp.set_cookie(
+            "site_access",
+            token,
+            max_age=max(1, int(rec["expires_at"]) - now),
+            httponly=True,
+            samesite="none" if is_https else "lax",
+            secure=is_https,
+        )
+        return resp
     response = RedirectResponse(target, status_code=303, headers={"Cache-Control": "no-store"})
     response.set_cookie(
         "site_access",
         token,
         max_age=max(1, int(rec["expires_at"]) - now),
         httponly=True,
-        samesite="lax",
-        secure=_is_https_request(request),
+        samesite="none" if is_https else "lax",
+        secure=is_https,
     )
     return response

@@ -40,7 +40,7 @@ class ProjectAuditTests(unittest.TestCase):
         self.assertEqual(extract_any_playable_short_code("https://x.com/stream/AbC12345"), "AbC12345")
         self.assertEqual(extract_any_playable_short_code("https://t.me/fsbot?start=file_AbC12345"), "AbC12345")
 
-    def test_templates_render_and_movi_player_strict(self):
+    def test_templates_render_and_custom_player_strict(self):
         env = Environment(loader=FileSystemLoader(str(ROOT / "app" / "templates")))
         env.globals["BRANDING"] = "HITLER YT"
         env.globals["LOGO_URL"] = "/static/images/logo.jpg"
@@ -127,7 +127,7 @@ class ProjectAuditTests(unittest.TestCase):
             button_index=0,
             filestore_bot_username="",
         )
-        self.assertIn("<movi-player", watch_html)
+        self.assertIn("<custom-player", watch_html)
         self.assertNotIn("<video id=", watch_html)
         self.assertIn("ensureServerTracks", watch_html)
 

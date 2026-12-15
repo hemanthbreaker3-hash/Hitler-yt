@@ -1624,6 +1624,26 @@ async def _resolve_miniapp_target_path(payload: str) -> str:
                 return decoded
         except Exception:
             return ""
+    if p.startswith("sa_"):
+        tok = p[3:].strip()
+        if tok:
+            try:
+                hdoc = await db.miniapp_handoffs.find_one({"_id": tok})
+                dp = str((hdoc or {}).get("path") or "")
+                if dp.startswith("/") and not dp.startswith("//"):
+                    return dp
+            except Exception:
+                pass
+            try:
+                rec = await db.access_keys.find_one({"token": tok})
+                tgt = str((rec or {}).get("target") or "/")
+                if not tgt.startswith("/") or tgt.startswith("//"):
+                    tgt = "/"
+                sep = "&" if "?" in tgt else "?"
+                return f"{tgt}{sep}sa={tok}"
+            except Exception:
+                return f"/?sa={tok}"
+            return f"/?sa={tok}"
     if p.startswith("h_"):
         code = p[2:].strip()
         if code:
@@ -2907,6 +2927,10 @@ def register_handlers(bot):
                 payload = parts[1].strip()
         except Exception:
             payload = ""
+        if payload and payload.startswith(("sa_", "p_", "h_")):
+            return await _deliver_miniapp_open_button(
+                client, user_id, payload=payload, reply_target=message, verified_banner=True
+            )
         if payload:
             code = payload
             if code.lower().startswith("file_"):

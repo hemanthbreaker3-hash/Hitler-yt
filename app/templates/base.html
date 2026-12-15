@@ -10,8 +10,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="HITLER YT" />
   <link rel="manifest" href="/manifest.json" />
-  <link rel="icon" type="image/png" sizes="192x192" href="/pwa-icon-192.png" />
-  <link rel="apple-touch-icon" href="/pwa-icon-192.png" />
+  <link rel="icon" href="https://i.imgur.com/Mq3gehr.jpeg" />
+  <link rel="apple-touch-icon" href="https://i.imgur.com/Mq3gehr.jpeg" />
   <title>{% block title %}{{ BRANDING or 'HiTLER YT' }}{% endblock %}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -930,6 +930,10 @@ body.is-watch-view .side-browse { display: none; }
           <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 4v16M17 4v16M3 8h4m10 0h4M3 12h18M3 16h4m10 0h4M4 20h16a1 1 0 001-1V5a1 1 0 00-1-1H4a1 1 0 00-1 1v14a1 1 0 001 1z"/></svg>
           <span class="side-label">Movies</span>
         </a>
+        <a class="side-link" href="/app">
+          <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V3"/></svg>
+          <span class="side-label">Install App</span>
+        </a>
         <a class="side-link" href="/?category=series">
           <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
           <span class="side-label">Series</span>
@@ -948,9 +952,7 @@ body.is-watch-view .side-browse { display: none; }
       </button>
 
       <a href="/" class="brand" id="brandHomeLink" aria-label="HiTLER YT home">
-        <span class="brand-mark">
-          <svg viewBox="0 0 20 20"><path d="M6.3 2.841A1.5 1.5 0 004 4.11V15.89a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z"/></svg>
-        </span>
+        <span class="brand-mark" style="padding:0;overflow:hidden"><img src="https://i.imgur.com/Mq3gehr.jpeg" alt="HITLER YT" style="width:100%;height:100%;object-fit:cover;border-radius:inherit"></span>
         <span class="brand-wordmark">HiTLER<span>YT</span></span>
       </a>
 
@@ -1088,6 +1090,11 @@ body.is-watch-view .side-browse { display: none; }
         }
       }
 
+      try {
+        var urlSa = new URLSearchParams(location.search).get('sa');
+        if (urlSa) saveVerifiedToken(urlSa, 0);
+      } catch (_) {}
+
       function launchExternalShortlinkInChrome(shortUrl, token, targetPath) {
         function openChromeNow() {
           try {
@@ -1178,7 +1185,7 @@ body.is-watch-view .side-browse { display: none; }
               const u = new URL(href, location.origin);
               const targetPath = u.pathname + u.search;
               const savedTok = getSavedVerifiedToken();
-              const resUrl = '/api/shortener/resolve?target=' + encodeURIComponent(targetPath) + (savedTok ? '&sa=' + encodeURIComponent(savedTok) : '');
+              const resUrl = '/api/shortener/resolve?miniapp=1&target=' + encodeURIComponent(targetPath) + (savedTok ? '&sa=' + encodeURIComponent(savedTok) : '');
               const r = await fetch(resUrl, {
                 cache: 'no-store',
                 credentials: 'include',
