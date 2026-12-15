@@ -7,7 +7,8 @@
     "node": ">=20"
   },
   "dependencies": {
-    "mongodb": "^6.13.0"
+    "mongodb": "^6.13.0",
+    "movi-player": "^0.4.1"
   },
   "scripts": {
     "pages:deploy": "wrangler pages deploy public --project-name=hitler-yt-pages",
