@@ -1645,6 +1645,30 @@ function renderBaseLayout({ title = 'HITLER YT', headExtra = '', content = '' })
   }
 })();
 </script>
+<script>
+(function(){
+  if (window.__ottPrewarmBound) return;
+  window.__ottPrewarmBound = true;
+  const warmed = new Set();
+  function prewarmCode(code) {
+    if (!code || warmed.has(code)) return;
+    warmed.add(code);
+    try {
+      fetch('/api/prewarm/' + encodeURIComponent(code), { method: 'GET', priority: 'low', keepalive: true }).catch(function(){});
+      fetch('/api/tracks/' + encodeURIComponent(code), { method: 'GET', priority: 'low' }).catch(function(){});
+    } catch (_) {}
+  }
+  window.__ottPrewarmCode = prewarmCode;
+  function onLinkHover(e) {
+    const a = e.target && e.target.closest ? e.target.closest('a[href*="/watch/"]') : null;
+    if (!a) return;
+    const m = (a.getAttribute('href') || '').match(/\\/watch\\/([A-Za-z0-9_-]{3,64})/);
+    if (m) prewarmCode(m[1]);
+  }
+  document.addEventListener('pointerenter', onLinkHover, true);
+  document.addEventListener('touchstart', onLinkHover, { passive: true, capture: true });
+})();
+</script>
 </body>
 </html>`;
 }
@@ -4958,10 +4982,13 @@ function loadScript(src) { return new Promise((res, rej) => { const s = document
   function matchAudioTrackByLang(tracks, langKey) {
     if (!Array.isArray(tracks) || !tracks.length || !langKey || langKey === 'auto') return null;
     const aliases = CP_LANG_ALIASES[langKey] || [String(langKey).toLowerCase()];
+    const fullNames = aliases.filter(a => a.length >= 4);
     for (const tr of tracks) {
-      const code = String(tr.language || tr.lang || '').trim().toLowerCase();
+      const rawCode = String(tr.language || tr.lang || '').trim().toLowerCase();
+      const baseCode = rawCode.split(/[-_]/)[0];
+      if (rawCode && aliases.some(a => rawCode === a || baseCode === a)) return tr;
       const text = (String(tr.label || '') + ' ' + String(tr.title || '')).toLowerCase();
-      if (aliases.some(a => code === a || text.includes(a))) return tr;
+      if (fullNames.some(w => new RegExp('(^|[^a-z])' + w + '([^a-z]|$)').test(text))) return tr;
     }
     return null;
   }
@@ -6201,6 +6228,11 @@ function loadScript(src) { return new Promise((res, rej) => { const s = document
           data = await r.json();
           cache[shortCode] = data;
         }
+        if (data && data.pending && (this._probeRetries || 0) < 3) {
+          this._probeRetries = (this._probeRetries || 0) + 1;
+          this._probedFor = '';
+          setTimeout(() => { if (this._shortCode === shortCode) this._probeTracks(shortCode, baseOrigin); }, 1300 * this._probeRetries);
+        }
         if (shortCode !== this._shortCode) return;
         if (Number(data.duration) > 0) this._knownDuration = Number(data.duration);
 
@@ -6236,10 +6268,13 @@ function loadScript(src) { return new Promise((res, rej) => { const s = document
         this.dispatchEvent(new CustomEvent('trackschange', { detail: { audio: this._audioTracks, subtitles: this._subTracks } }));
         if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
 
-        if (this._prefs.defaultLang && this._prefs.defaultLang !== 'auto' && !this._manualAudioForCode && this._audioTracks.length > 1) {
+        if (this._prefs.defaultLang && this._prefs.defaultLang !== 'auto' && !this._manualAudioForCode && this._audioTracks.length > 0) {
           const matched = matchAudioTrackByLang(this._audioTracks, this._prefs.defaultLang) || this._audioTracks[0];
           if (matched && matched.id !== this._activeAudioIdx) {
             this.setAudioTrack(matched.id);
+            this._syncBarUI();
+            if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
+            this._showHud('Audio: ' + matched.label);
             return;
           }
         }
@@ -6259,6 +6294,12 @@ function loadScript(src) { return new Promise((res, rej) => { const s = document
           label: t.label || niceLang(t.language) || ('Audio ' + (i + 1)),
           codec: '', enabled: !!t.enabled, active: !!t.enabled
         }));
+        if (this._prefs.defaultLang && this._prefs.defaultLang !== 'auto' && !this._manualAudioForCode && this._audioTracks.length > 1) {
+          const matched = matchAudioTrackByLang(this._audioTracks, this._prefs.defaultLang) || this._audioTracks[0];
+          if (matched && matched.id !== this._activeAudioIdx) {
+            this.setAudioTrack(matched.id);
+          }
+        }
         this._syncBarUI();
         this.dispatchEvent(new Event('trackschange'));
       }
@@ -6333,7 +6374,7 @@ function loadScript(src) { return new Promise((res, rej) => { const s = document
         return true;
       }
       if (this._shortCode) {
-        this._switchToRemux(idx, this.currentTime || 0, !v.paused);
+        this._switchToRemux(idx, this.currentTime || 0, !v.paused || !this._userPaused);
         return true;
       }
       return false;
@@ -6415,7 +6456,7 @@ function loadScript(src) { return new Promise((res, rej) => { const s = document
       const info = this._parseSourceInfo(next);
       this._src = next;
       if (!info.isRemux) this._directSrc = next;
-      if (info.shortCode && info.shortCode !== this._shortCode) this._manualAudioForCode = '';
+      if (info.shortCode && info.shortCode !== this._shortCode) { this._manualAudioForCode = ''; this._probeRetries = 0; }
       this._shortCode = info.shortCode || this._shortCode;
       this._baseOrigin = info.baseOrigin || this._baseOrigin;
       this._remuxMode = info.isRemux;
@@ -6519,8 +6560,8 @@ function loadScript(src) { return new Promise((res, rej) => { const s = document
     get error() { return this._video.error; }
 
     load() { return this._video.load(); }
-    play() { return this._video.play(); }
-    pause() { return this._video.pause(); }
+    play() { this._userPaused = false; return this._video.play(); }
+    pause() { this._userPaused = true; return this._video.pause(); }
     requestPictureInPicture() {
       return this._video.requestPictureInPicture
         ? this._video.requestPictureInPicture()
@@ -6539,11 +6580,66 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
     mp.removeAttribute('muted');
     mp.volume = 1;
     let gotMeta = false;
-    const onReady = () => { gotMeta = true; hideLoading(); };
+    const onReady = () => {
+      gotMeta = true; hideLoading();
+      try {
+        if (WATCH_GROUPS && GROUP_INDEX + 1 < WATCH_GROUPS.length) {
+          const nBi = preferredButtonForGroup(GROUP_INDEX + 1);
+          const nBtn = WATCH_GROUPS[GROUP_INDEX + 1]?.buttons?.[nBi];
+          const nCode = extractWatchCode(nBtn && nBtn.url);
+          if (nCode && nCode !== SHORT_CODE) {
+            fetch('/api/prewarm/' + encodeURIComponent(nCode), { priority: 'low' }).catch(() => {});
+            fetch('/api/tracks/' + encodeURIComponent(nCode), { priority: 'low' }).catch(() => {});
+            window.__ottPrewarmNext = nCode;
+          }
+        }
+      } catch (_) {}
+    };
     mp.addEventListener('loadedmetadata', onReady, { once: true });
     mp.addEventListener('loadeddata', onReady, { once: true });
     mp.addEventListener('canplay', onReady, { once: true });
-    if (mp.src !== STREAM_URL) mp.src = STREAM_URL;
+    let initialSrc = STREAM_URL;
+    try {
+      const cp = JSON.parse(localStorage.getItem('cp_prefs_v1') || '{}');
+      const wantLang = cp && cp.defaultLang && cp.defaultLang !== 'auto' ? cp.defaultLang : '';
+      if (wantLang && SHORT_CODE && !SHORT_CODE.startsWith('ext_')) {
+        const cache = (window.__serverTracksCache = window.__serverTracksCache || {});
+        if (!cache[SHORT_CODE]) {
+          await Promise.race([
+            fetch('/api/tracks/' + encodeURIComponent(SHORT_CODE)).then(r => r.ok ? r.json() : null).then(d => { if (d) cache[SHORT_CODE] = d; }).catch(() => {}),
+            new Promise(r => setTimeout(r, 420))
+          ]);
+        }
+        const td = cache[SHORT_CODE];
+        const aList = td && Array.isArray(td.audio_tracks) ? td.audio_tracks : [];
+        if (aList.length > 1) {
+          const mapped = aList.map((t, i) => ({
+            id: t.audio_index != null ? Number(t.audio_index) : i,
+            language: t.language || '', lang: t.language || '',
+            label: t.label || '', title: t.title || ''
+          }));
+          const aliases = ({
+            english:['en','eng','english'], hindi:['hi','hin','hindi'], telugu:['te','tel','telugu'],
+            tamil:['ta','tam','tamil'], malayalam:['ml','mal','malayalam'], kannada:['kn','kan','kannada'],
+            bengali:['bn','ben','bangla','bengali'], marathi:['mr','mar','marathi'], gujarati:['gu','guj','gujarati'],
+            punjabi:['pa','pan','punjabi'], odia:['or','ori','odia','oriya'], urdu:['ur','urd','urdu'],
+            assamese:['as','asm','assamese'], bhojpuri:['bho','bhojpuri'], japanese:['ja','jpn','japanese'], korean:['ko','kor','korean']
+          })[wantLang] || [wantLang];
+          const fullN = aliases.filter(a => a.length >= 4);
+          const hit = mapped.find(tr => {
+            const rc = String(tr.language || '').trim().toLowerCase();
+            const bc = rc.split(/[-_]/)[0];
+            if (rc && aliases.some(a => rc === a || bc === a)) return true;
+            const tx = (tr.label + ' ' + tr.title).toLowerCase();
+            return fullN.some(w => new RegExp('(^|[^a-z])' + w + '([^a-z]|$)').test(tx));
+          });
+          if (hit && hit.id > 0) {
+            initialSrc = '/remux/' + encodeURIComponent(SHORT_CODE) + '?audio=' + encodeURIComponent(hit.id) + '&aac=1';
+          }
+        }
+      }
+    } catch (_) {}
+    if (mp.src !== initialSrc) mp.src = initialSrc;
     setTimeout(() => {
       if (!gotMeta) {
         if (!usedBackendFallback && BACKEND_STREAM_URL && BACKEND_STREAM_URL !== STREAM_URL) {
@@ -6982,6 +7078,30 @@ function renderShortlinkGateHtml(shortUrl, token, target) {
       window.addEventListener('focus', function(){ checkStatus(false); });
     })();
   </script>
+<script>
+(function(){
+  if (window.__ottPrewarmBound) return;
+  window.__ottPrewarmBound = true;
+  const warmed = new Set();
+  function prewarmCode(code) {
+    if (!code || warmed.has(code)) return;
+    warmed.add(code);
+    try {
+      fetch('/api/prewarm/' + encodeURIComponent(code), { method: 'GET', priority: 'low', keepalive: true }).catch(function(){});
+      fetch('/api/tracks/' + encodeURIComponent(code), { method: 'GET', priority: 'low' }).catch(function(){});
+    } catch (_) {}
+  }
+  window.__ottPrewarmCode = prewarmCode;
+  function onLinkHover(e) {
+    const a = e.target && e.target.closest ? e.target.closest('a[href*="/watch/"]') : null;
+    if (!a) return;
+    const m = (a.getAttribute('href') || '').match(/\\/watch\\/([A-Za-z0-9_-]{3,64})/);
+    if (m) prewarmCode(m[1]);
+  }
+  document.addEventListener('pointerenter', onLinkHover, true);
+  document.addEventListener('touchstart', onLinkHover, { passive: true, capture: true });
+})();
+</script>
 </body>
 </html>`;
 }
@@ -8079,7 +8199,8 @@ export default async function handler(req, res) {
       pathname.startsWith('/dl/') ||
       pathname.startsWith('/remux/') ||
       pathname.startsWith('/subtitle/') ||
-      pathname.startsWith('/api/tracks/')
+      pathname.startsWith('/api/tracks/') ||
+      pathname.startsWith('/api/prewarm/')
     ) {
       if (req.method === 'OPTIONS') {
         res.statusCode = 204;

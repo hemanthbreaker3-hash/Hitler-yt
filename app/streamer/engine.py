@@ -37,8 +37,8 @@ _resolved_media_lock = asyncio.Lock()
 _resolution_locks: dict[tuple, asyncio.Lock] = {}
 
 # Short-lived in-memory LRU+TTL cache for 1 MiB Telegram chunks (accelerates 1DM/IDM overlapping ranges & video seeks)
-_HOT_CHUNK_MAX_ITEMS = 64
-_HOT_CHUNK_TTL = 25.0
+_HOT_CHUNK_MAX_ITEMS = 128
+_HOT_CHUNK_TTL = 180.0
 _hot_chunk_cache: OrderedDict[tuple, tuple[bytes, float]] = OrderedDict()
 _hot_chunk_lock = asyncio.Lock()
 _hot_chunk_inflight: dict[tuple, asyncio.Future] = {}
@@ -1258,3 +1258,79 @@ async def get_subtitle_response(
             "Access-Control-Allow-Origin": "*",
         },
     )
+
+
+_PREWARM_RECENT: dict[str, float] = {}
+
+
+async def prewarm_stream_head(
+    clients: list[Client],
+    chat_id: int,
+    message_id: int,
+    file_size: int = 0,
+    file_id: str | None = None,
+    storage_chat_id: int | None = None,
+    storage_message_id: int | None = None,
+    bot_client: Client | None = None,
+    short_code: str = "",
+) -> None:
+    """OTT-style background prewarm: cache Chunk 0, Chunk 1, and tail moov chunk in RAM."""
+    if not clients and bot_client is None:
+        return
+    key_id = short_code or f"{chat_id}:{message_id}:{file_id or ''}"
+    now = time.monotonic()
+    if now - _PREWARM_RECENT.get(key_id, 0.0) < 45.0:
+        return
+    if len(_PREWARM_RECENT) > 512:
+        _PREWARM_RECENT.clear()
+    _PREWARM_RECENT[key_id] = now
+
+    client = None
+    try:
+        client, media_target, pairs = await _acquire_media_target(
+            clients=clients,
+            chat_id=chat_id,
+            message_id=message_id,
+            file_id=file_id,
+            storage_chat_id=storage_chat_id,
+            storage_message_id=storage_message_id,
+            bot_client=bot_client,
+        )
+        if file_size <= 0 and not isinstance(media_target, str):
+            media_obj = _extract_media_from_msg(media_target)
+            if isinstance(media_obj, (list, tuple)) and media_obj:
+                media_obj = media_obj[-1]
+            if media_obj is not None:
+                file_size = int(getattr(media_obj, "file_size", 0) or 0)
+
+        live_pairs = [(c, t) for c, t in (pairs or [(client, media_target)]) if getattr(c, "is_connected", True)]
+        if not live_pairs:
+            live_pairs = [(client, media_target)]
+
+        last_chunk = (max(0, file_size - 1) // TG_CHUNK) if file_size > 0 else 0
+        chunk_indices = [0]
+        if last_chunk >= 1:
+            chunk_indices.append(1)
+        if last_chunk >= 3:
+            chunk_indices.append(last_chunk)
+
+        await asyncio.gather(
+            *[
+                _fetch_chunk_resilient(
+                    live_pairs,
+                    c_idx,
+                    _pick_fastest_pair_idx(live_pairs, offset=i),
+                    expected_full=(c_idx < last_chunk),
+                )
+                for i, c_idx in enumerate(chunk_indices)
+            ],
+            return_exceptions=True,
+        )
+    except Exception:
+        pass
+    finally:
+        if client is not None:
+            try:
+                await _release_client(client)
+            except Exception:
+                pass

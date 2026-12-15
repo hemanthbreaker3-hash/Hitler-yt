@@ -863,6 +863,36 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
         raise HTTPException(status_code=503, detail="Telegram media is temporarily unavailable. Please retry shortly.") from exc
 
 
+
+
+@app.api_route("/api/prewarm/{short_code}", methods=["GET", "POST"])
+async def prewarm_stream_endpoint(short_code: str):
+    """Non-blocking OTT prewarm for first chunks + track metadata."""
+    file_data = await _get_file_cached(short_code)
+    if not file_data:
+        return JSONResponse({"ok": False}, status_code=404)
+    if file_data.get("external_url") and not (file_data.get("chat_id") or file_data.get("storage_chat_id")):
+        return JSONResponse({"ok": True, "external": True})
+    try:
+        from app.streamer.engine import prewarm_stream_head
+        asyncio.create_task(
+            prewarm_stream_head(
+                clients=session_manager.clients,
+                chat_id=file_data.get("chat_id"),
+                message_id=file_data.get("message_id"),
+                file_size=int(file_data.get("file_size") or 0),
+                file_id=file_data.get("file_id"),
+                storage_chat_id=file_data.get("storage_chat_id"),
+                storage_message_id=file_data.get("storage_message_id"),
+                bot_client=session_manager.bot_client,
+                short_code=short_code,
+            )
+        )
+    except Exception:
+        pass
+    return JSONResponse({"ok": True, "prewarming": True}, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/tracks/{short_code}")
 async def get_tracks(short_code: str):
     """Return available audio/video/subtitle tracks for a media file."""

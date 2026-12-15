@@ -1365,5 +1365,29 @@ body.is-watch-view .side-browse { display: none; }
     navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function(){});
   }
   </script>
+<script>
+(function(){
+  if (window.__ottPrewarmBound) return;
+  window.__ottPrewarmBound = true;
+  const warmed = new Set();
+  function prewarmCode(code) {
+    if (!code || warmed.has(code)) return;
+    warmed.add(code);
+    try {
+      fetch('/api/prewarm/' + encodeURIComponent(code), { method: 'GET', priority: 'low', keepalive: true }).catch(function(){});
+      fetch('/api/tracks/' + encodeURIComponent(code), { method: 'GET', priority: 'low' }).catch(function(){});
+    } catch (_) {}
+  }
+  window.__ottPrewarmCode = prewarmCode;
+  function onLinkHover(e) {
+    const a = e.target && e.target.closest ? e.target.closest('a[href*="/watch/"]') : null;
+    if (!a) return;
+    const m = (a.getAttribute('href') || '').match(/\/watch\/([A-Za-z0-9_-]{3,64})/);
+    if (m) prewarmCode(m[1]);
+  }
+  document.addEventListener('pointerenter', onLinkHover, true);
+  document.addEventListener('touchstart', onLinkHover, { passive: true, capture: true });
+})();
+</script>
 </body>
 </html>
