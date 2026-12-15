@@ -857,6 +857,7 @@
     <div class="p4u-below-bar">
       <div class="p4u-ep-nav-row">
         <button type="button" class="p4u-ep-pill" id="prevGroupBtn" disabled>← Previous</button>
+        <button type="button" class="p4u-up-btn" id="pcSwitchBtn" title="Switch Quality / Stream">⇄ Switch ({{ _cur_btn_name }})</button>
         <button type="button" class="p4u-up-btn" id="episodesDrawerBtn">Episodes</button>
         <button type="button" class="p4u-ep-pill p4u-autonext-pill is-on" id="pcAutoNextBtn" title="Auto-play next episode">Auto-Next: ON</button>
         <button type="button" class="p4u-ep-pill" id="nextGroupBtn" disabled>Next Episode →</button>
@@ -2948,7 +2949,8 @@ function loadScript(src) {
         '.cp-ripple{position:absolute;top:14%;bottom:18%;width:36%;z-index:7;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:#fff;font-size:14px;font-weight:800;pointer-events:none;opacity:0;transition:opacity .16s ease;background:radial-gradient(circle at center,rgba(255,255,255,.16) 0%,transparent 72%);border-radius:50%}' +
         '.cp-ripple.left{left:3%}.cp-ripple.right{right:3%}.cp-ripple.show{opacity:1}' +
         '.cp-unlock{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:max(14px,env(safe-area-inset-bottom));z-index:14;height:38px;padding:0 15px;border-radius:999px;border:1px solid rgba(255,122,0,.6);background:rgba(10,14,22,.92);backdrop-filter:blur(12px);color:#ffb26b;font-size:12.5px;font-weight:700;display:none;align-items:center;gap:7px;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.65)}' +
-        ':host(.cp-locked) .cp-unlock.show{display:inline-flex}' +
+        ':host(.cp-locked) .cp-unlock{display:inline-flex;opacity:.48;transition:opacity .18s ease}' +
+        ':host(.cp-locked) .cp-unlock.show,:host(.cp-locked) .cp-unlock:hover{opacity:1}' +
         '.cp-unlock svg{width:15px;height:15px}' +
         '.cp-bar{display:none;position:absolute;left:0;right:0;bottom:0;z-index:8;padding:42px max(14px,env(safe-area-inset-right)) max(11px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));background:linear-gradient(0deg,rgba(4,6,12,.95) 0%,rgba(4,6,12,.72) 58%,transparent 100%);color:#fff;flex-direction:column;gap:8px;transition:opacity .22s cubic-bezier(.22,1,.36,1),transform .22s cubic-bezier(.22,1,.36,1)}' +
         ':host([controls]) .cp-bar{display:flex}' +
@@ -3480,6 +3482,7 @@ function loadScript(src) {
         this._emitState();
         this._showHud('Screen Unlocked');
       };
+      this._unlockBtn.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
       this._unlockBtn.addEventListener('click', doUnlock);
 
       this._fsBtn.addEventListener('click', async (e) => {
