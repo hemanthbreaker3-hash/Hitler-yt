@@ -103,7 +103,7 @@ class ProjectAuditTests(unittest.TestCase):
         self.assertIn("watch-from-dl-btn", title_html)
         self.assertIn("heroWatchNowBtn", title_html)
 
-        # Render watch.html & verify CineXPro Player (cxplayer) + Fast Downloader
+        # Render watch.html & verify strict Movi Player (no native <video> fallback tag)
         watch_html = env.get_template("watch.html").render(
             file={
                 "short_code": "AbC12345",
@@ -127,13 +127,9 @@ class ProjectAuditTests(unittest.TestCase):
             button_index=0,
             filestore_bot_username="",
         )
-        self.assertIn('class="cx-host"', watch_html)
-        self.assertIn('<video id="cxVideo"', watch_html)
-        self.assertIn("cx-player.js", watch_html)
-        self.assertIn("pcDownloadBtn", watch_html)
-        self.assertIn("fastDownloadCard", watch_html)
-        self.assertNotIn("<custom-player", watch_html)
-        self.assertNotIn("<movi-player", watch_html)
+        self.assertIn("<custom-player", watch_html)
+        self.assertNotIn("<video id=", watch_html)
+        self.assertIn("ensureServerTracks", watch_html)
 
     def test_bot_commands_and_callbacks_complete(self):
         src = (ROOT / "app" / "bot" / "main.py").read_text(encoding="utf-8")
