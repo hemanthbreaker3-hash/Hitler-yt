@@ -4901,9 +4901,32 @@ function loadScript(src) { return new Promise((res, rej) => { const s = document
       : (m + ':' + String(s).padStart(2, '0'));
   }
 
+  /* TRACK_LANG_V159 */
+  const EXTRA_LANG_MAP = {
+    hin:'Hindi', hi:'Hindi', tam:'Tamil', ta:'Tamil', tel:'Telugu', te:'Telugu',
+    eng:'English', en:'English', jpn:'Japanese', ja:'Japanese', kor:'Korean', ko:'Korean',
+    mal:'Malayalam', ml:'Malayalam', kan:'Kannada', kn:'Kannada', mar:'Marathi', mr:'Marathi',
+    ben:'Bengali', bn:'Bengali', guj:'Gujarati', gu:'Gujarati', pan:'Punjabi', pun:'Punjabi', pa:'Punjabi',
+    ori:'Odia', ory:'Odia', or:'Odia', urd:'Urdu', ur:'Urdu', asm:'Assamese', as:'Assamese', bho:'Bhojpuri',
+    spa:'Spanish', es:'Spanish', fre:'French', fra:'French', fr:'French', ger:'German', deu:'German', de:'German',
+    chi:'Chinese', zho:'Chinese', zh:'Chinese', ara:'Arabic', ar:'Arabic', rus:'Russian', ru:'Russian',
+    ita:'Italian', it:'Italian', por:'Portuguese', pt:'Portuguese', ind:'Indonesian', id:'Indonesian',
+    tha:'Thai', th:'Thai', vie:'Vietnamese', vi:'Vietnamese'
+  };
   function niceLang(code) {
     const k = String(code || '').toLowerCase().trim();
-    return LANG_MAP[k] || (k && k !== 'und' ? k.toUpperCase() : '');
+    const b = k.split(/[-_]/)[0];
+    return EXTRA_LANG_MAP[k] || EXTRA_LANG_MAP[b] || LANG_MAP[k] || LANG_MAP[b] || (b && b !== 'und' ? b.toUpperCase() : '');
+  }
+  function formatMoviTrackLabel(rawLabel, lang, fallback) {
+    const friendly = niceLang(lang);
+    const lCode = String(lang || '').toLowerCase().trim();
+    const bCode = lCode.split(/[-_]/)[0];
+    const lbl = String(rawLabel || '').trim();
+    const isGeneric = !lbl || /^(track|audio(\s*track)?|sub(title)?(\s*track)?|stream)\s*\d*$/i.test(lbl) || /^(und|unknown|default)$/i.test(lbl) || lbl.toLowerCase() === lCode || lbl.toLowerCase() === bCode;
+    if (isGeneric) return friendly || fallback;
+    if (friendly && !lbl.toLowerCase().includes(friendly.toLowerCase())) return friendly + ' · ' + lbl;
+    return lbl;
   }
 
   function srtToVtt(srt) {
@@ -6300,11 +6323,14 @@ function loadScript(src) { return new Promise((res, rej) => { const s = document
           || (v && typeof v.getAudioLangs === 'function' ? v.getAudioLangs() : null)
           || [];
         if (ma && ma.length) {
-          this._audioTracks = ma.map((t, i) => ({
-            index: i, id: t.id != null ? t.id : i, language: t.language || t.lang || '', lang: t.language || t.lang || '',
-            label: t.label || niceLang(t.language || t.lang) || ('Audio ' + (i + 1)),
-            codec: t.codec || '', enabled: !!(t.enabled || t.active), active: !!(t.enabled || t.active)
-          }));
+          this._audioTracks = ma.map((t, i) => {
+            const lang = t.language || t.lang || '';
+            return {
+              index: i, id: t.id != null ? t.id : i, language: lang, lang: lang,
+              label: formatMoviTrackLabel(t.label || t.title || t.name, lang, 'Audio ' + (i + 1)),
+              codec: t.codec || '', enabled: !!(t.enabled || t.active), active: !!(t.enabled || t.active)
+            };
+          });
         }
       } catch (_) {}
       try {
@@ -6314,13 +6340,16 @@ function loadScript(src) { return new Promise((res, rej) => { const s = document
           || [];
         if (ms && ms.length) {
           const extSubs = (this._subTracks || []).filter((t) => t.isExt);
-          this._subTracks = ms.map((t, i) => ({
-            index: i, id: t.id != null ? t.id : i, language: t.language || t.lang || '', lang: t.language || t.lang || '',
-            label: t.label || niceLang(t.language || t.lang) || ('Subtitle ' + (i + 1)),
-            mode: (t.active || t.mode === 'showing') ? 'showing' : 'disabled',
-            active: !!(t.active || t.mode === 'showing'),
-            moviNative: true
-          })).concat(extSubs.map((t, j) => Object.assign({}, t, { index: ms.length + j, id: ms.length + j })));
+          this._subTracks = ms.map((t, i) => {
+            const lang = t.language || t.lang || '';
+            return {
+              index: i, id: t.id != null ? t.id : i, language: lang, lang: lang,
+              label: formatMoviTrackLabel(t.label || t.title || t.name, lang, 'Subtitle ' + (i + 1)),
+              mode: (t.active || t.mode === 'showing') ? 'showing' : 'disabled',
+              active: !!(t.active || t.mode === 'showing'),
+              moviNative: true
+            };
+          }).concat(extSubs.map((t, j) => Object.assign({}, t, { index: ms.length + j, id: ms.length + j })));
         }
       } catch (_) {}
       if (this._audioTracks.length) {
@@ -6339,6 +6368,7 @@ function loadScript(src) { return new Promise((res, rej) => { const s = document
         }
         this._syncBarUI();
         this.dispatchEvent(new Event('trackschange'));
+        if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
       }
     }
 
@@ -6529,8 +6559,21 @@ function loadScript(src) { return new Promise((res, rej) => { const s = document
     get error() { return this._video.error; }
 
     load() { return typeof this._video.load === 'function' ? this._video.load() : undefined; }
-    play() { this._userPaused = false; return this._video.play(); }
-    pause() { this._userPaused = true; return this._video.pause(); }
+    /* MOVI_PLAY_BTN_V158 */
+    play() {
+      this._userPaused = false;
+      const v = this._video;
+      if (v && typeof v.play === 'function') return v.play();
+      if (v && v.player && typeof v.player.play === 'function') return v.player.play();
+      return Promise.resolve();
+    }
+    pause() {
+      this._userPaused = true;
+      const v = this._video;
+      if (v && typeof v.pause === 'function') return v.pause();
+      if (v && v.player && typeof v.player.pause === 'function') return v.player.pause();
+      return undefined;
+    }
     requestPictureInPicture() {
       return this._video.requestPictureInPicture
         ? this._video.requestPictureInPicture()
