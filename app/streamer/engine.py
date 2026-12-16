@@ -795,7 +795,7 @@ async def media_streamer(
             blocks.append((c, cnt))
             c += cnt
 
-        lookahead = min(len(blocks), max(len(_current_pairs()) * 2, 2), 4)
+        lookahead = min(len(blocks), max(len(_current_pairs()), 2), 3)
         in_flight_blk: dict[int, asyncio.Task] = {}
         next_blk = 0
 

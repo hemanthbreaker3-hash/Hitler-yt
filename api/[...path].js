@@ -3649,7 +3649,7 @@ function renderWatchHtml(file, settings, streamBaseUrl, extra = {}) {
         <button type="button" class="p4u-below-btn" id="belowFwdBtn" title="Forward 10s">↻ 10s</button>
         <button type="button" class="p4u-below-btn" id="belowSpeedBtn" title="Playback Speed">⚡ Speed: 1×</button>
         <button type="button" class="p4u-below-btn" id="belowTracksBtn" title="Audio &amp; Subtitles">🌐 Audio / Sub</button>
-        ${downloadsEnabled ? '<button type="button" class="p4u-below-btn is-dl" id="belowFastDlBtn" title="Fast 6-Connection Download">⬇ Fast Download</button>' : ''}
+        ${downloadsEnabled ? '<button type="button" class="p4u-below-btn is-dl" id="belowFastDlBtn" title="Fast 10× Split Download">⬇ Fast Download</button>' : ''}
         <button type="button" class="p4u-below-btn" id="belowFsBtn" title="Fullscreen">⛶ Fullscreen</button>
       </div>
       ${(watchGroups.length > 1 || (watchGroups[0] && Array.isArray(watchGroups[0].buttons) && watchGroups[0].buttons.length > 1)) ? `<div class="p4u-ep-nav-row">
