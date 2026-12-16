@@ -281,7 +281,7 @@ if [ -n "$_CUR_WEB_ID" ] && [ -f "$_CADDY_CONF" ] && command -v caddy >/dev/null
     if "${DOCKER[@]}" run -d --name "$_STAGED_NEXT" --env-file .env -p "127.0.0.1:${_STAGE_PORT}:${_LIVE_PORT}" "$_IMG_NAME" >/dev/null 2>&1; then
       for _ in $(seq 1 45); do
         if curl -fsS --max-time 2 "http://127.0.0.1:${_STAGE_PORT}/health" >/dev/null 2>&1; then
-          sed -i -E "s/127\.0\.0\.1:[0-9]+/127.0.0.1:${_STAGE_PORT}/g" "$_CADDY_CONF"
+          run_root sed -i -E "s/127\.0\.0\.1:[0-9]+/127.0.0.1:${_STAGE_PORT}/g" "$_CADDY_CONF"
           run_root systemctl reload caddy >/dev/null 2>&1 || true
           info "Traffic seamlessly shifted to staging port ${_STAGE_PORT}; swapping primary container..."
           break
@@ -319,7 +319,7 @@ info "Waiting up to 180 seconds for http://127.0.0.1:${PORT_VALUE}/health ..."
 for _ in $(seq 1 90); do
   if curl -fsS "http://127.0.0.1:${PORT_VALUE}/health" >/dev/null 2>&1; then
     if [ -n "${_STAGED_NEXT:-}" ] && [ -f "${_CADDY_CONF:-}" ]; then
-      sed -i -E "s/127\.0\.0\.1:[0-9]+/127.0.0.1:${PORT_VALUE}/g" "$_CADDY_CONF"
+      run_root sed -i -E "s/127\.0\.0\.1:[0-9]+/127.0.0.1:${PORT_VALUE}/g" "$_CADDY_CONF"
       run_root systemctl reload caddy >/dev/null 2>&1 || true
       "${DOCKER[@]}" rm -f "$_STAGED_NEXT" >/dev/null 2>&1 || true
       info "Traffic restored to primary port ${PORT_VALUE} with zero downtime."
