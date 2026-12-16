@@ -958,7 +958,7 @@ function activeEl() {
 }
 function getMediaEl() {
   try {
-    return (mp && mp.shadowRoot && mp.shadowRoot.querySelector('video')) || mp;
+    return (mp && mp._video) || mp;
   } catch (_) { return mp; }
 }
 
@@ -2330,7 +2330,7 @@ document.addEventListener('click', (e) => {
         || pickArr(p && p.audioTracks)
         || pickArr(mp.audioTracks)
         || pickArr(mp.mediaInfo && mp.mediaInfo.audioTracks)
-        || pickArr(getMediaEl() && getMediaEl().audioTracks);
+;
       if (raw && typeof raw.length === 'number') {
         for (let i = 0; i < raw.length; i++) {
           const t = raw[i];
@@ -2398,7 +2398,7 @@ document.addEventListener('click', (e) => {
         || pickArr(mp.textTracks)
         || pickArr(mp.mediaInfo && (mp.mediaInfo.subtitleTracks || mp.mediaInfo.textTracks))
         || fromTracksProp
-        || pickArr(getMediaEl() && getMediaEl().textTracks);
+;
       if (raw && typeof raw.length === 'number') {
         for (let i = 0; i < raw.length; i++) {
           const t = raw[i];
@@ -2455,8 +2455,8 @@ document.addEventListener('click', (e) => {
         switchedByApi = true;
       } else {
         window.__activeAudioTrackId = arg;
-        switchedByApi = callIfFn(mp.player, 'setAudioTrack', arg)
-          || callIfFn(mp.player, 'selectAudioTrack', arg)
+        switchedByApi = callIfFn(mp.player, 'selectAudioTrack', arg)
+          || callIfFn(mp.player, 'setAudioTrack', arg)
           || callIfFn(mp, 'setAudioTrack', arg)
           || callIfFn(mp, 'selectAudioTrack', arg)
           || callIfFn(mp, 'selectAudio', arg)
@@ -2465,7 +2465,7 @@ document.addEventListener('click', (e) => {
         try { mp.audioTrack = arg; } catch (_) {}
         const raw = (typeof mp.getAudioTracks === 'function' ? mp.getAudioTracks() : null)
           || mp.audioTracks
-          || (getMediaEl() && getMediaEl().audioTracks);
+;
         if (raw && raw.length) {
           for (let i = 0; i < raw.length; i++) {
             try {
@@ -2497,7 +2497,9 @@ document.addEventListener('click', (e) => {
       const p = mp && mp.player;
       if (!tr) {
         window.__activeSubTrackId = null;
-        if (p && typeof p.setSubtitleTrack === 'function') {
+        if (p && typeof p.selectSubtitleTrack === 'function') {
+          try { p.selectSubtitleTrack(null); } catch (_) {}
+        } else if (p && typeof p.setSubtitleTrack === 'function') {
           try { p.setSubtitleTrack(null); } catch (_) { p.setSubtitleTrack(-1); }
         } else if (typeof mp.setSubtitleTrack === 'function') {
           try { mp.setSubtitleTrack(null); } catch (_) { mp.setSubtitleTrack(-1); }
@@ -2505,7 +2507,7 @@ document.addEventListener('click', (e) => {
         else if (typeof mp.setTextTrack === 'function') mp.setTextTrack(-1);
         try { mp.subtitleTrack = -1; } catch (_) {}
         try { mp.textTrack = -1; } catch (_) {}
-        const raw = (p && (p.subtitleTracks || p.textTracks)) || mp.subtitleTracks || mp.subtitles || mp.textTracks || (getMediaEl() && getMediaEl().textTracks);
+        const raw = (p && (p.subtitleTracks || p.textTracks)) || mp.subtitleTracks || mp.subtitles || mp.textTracks;
         if (raw && raw.length) {
           for (let i = 0; i < raw.length; i++) {
             try { raw[i].mode = 'disabled'; raw[i].enabled = false; } catch (_) {}
@@ -2519,7 +2521,8 @@ document.addEventListener('click', (e) => {
       } else {
         const arg = tr.id != null ? tr.id : tr.index;
         window.__activeSubTrackId = arg;
-        if (p && typeof p.setSubtitleTrack === 'function') p.setSubtitleTrack(arg);
+        if (p && typeof p.selectSubtitleTrack === 'function') p.selectSubtitleTrack(arg);
+        else if (p && typeof p.setSubtitleTrack === 'function') p.setSubtitleTrack(arg);
         else if (typeof mp.setSubtitleTrack === 'function') mp.setSubtitleTrack(arg);
         else if (typeof mp.selectSubtitle === 'function') mp.selectSubtitle(arg);
         else if (typeof mp.setTextTrack === 'function') mp.setTextTrack(arg);
@@ -2527,12 +2530,7 @@ document.addEventListener('click', (e) => {
           try { mp.subtitleTrack = arg; } catch (_) {}
           try { mp.textTrack = arg; } catch (_) {}
         }
-        const raw = getMediaEl() && getMediaEl().textTracks;
-        if (raw && raw.length) {
-          for (let i = 0; i < raw.length; i++) {
-            try { if ('mode' in raw[i]) raw[i].mode = (i === tr.index) ? 'showing' : 'disabled'; } catch (_) {}
-          }
-        }
+
         showToast('Subtitle: ' + tr.label);
       }
     } catch (_) {
@@ -2667,7 +2665,7 @@ document.addEventListener('click', (e) => {
       }
     } catch (_) {}
   }
-  window.__refreshTrackMenus = () => { ensureServerTracks(); renderAudioMenu(); renderSubMenu(); };
+  window.__refreshTrackMenus = () => { renderAudioMenu(); renderSubMenu(); };
   let _trackPollCnt = 0;
   const _trackPollTimer = setInterval(() => { _trackPollCnt++; renderAudioMenu(); renderSubMenu(); if (_trackPollCnt >= 15) clearInterval(_trackPollTimer); }, 1000);
   window.__bindTrackEventsOn = (el) => {
@@ -2716,62 +2714,21 @@ function cancelSpinShow() {
   hideLoading();
 }
 function clearStallWatch() { if (stallTimer) { clearTimeout(stallTimer); stallTimer = null; } }
+/* MOVI_ONLY_V155 */
 function scheduleStallRecovery() {
   clearStallWatch();
   const el = activeEl();
   if (!el || el.ended || recoveryInFlight || (el.paused === true && !isBuffering)) return;
-  const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
-  const eff = String((conn && conn.effectiveType) || '').toLowerCase();
-  const slowNet = (conn && conn.saveData) || eff === '2g' || eff === 'slow-2g';
-  const waitMs = stallRetries === 0 ? (slowNet ? 4500 : 2200) : (slowNet ? 3500 : 1800);
   stallTimer = setTimeout(() => {
     const curEl = activeEl();
     if (!curEl || curEl.ended || (curEl.paused === true && !isBuffering)) return;
-    if (Date.now() - lastProgressAt < waitMs) { scheduleStallRecovery(); return; }
-    if (stallRetries === 0) {
-      stallRetries = 1;
-      try {
-        const cur = Number(curEl.currentTime) || 0;
-        const b = curEl.buffered;
-        let hasAhead = false;
-        if (b && b.length) {
-          for (let i = 0; i < b.length; i++) {
-            if (cur >= b.start(i) && b.end(i) - cur > 0.35) { hasAhead = true; break; }
-          }
-        }
-        if (hasAhead) curEl.currentTime = cur + 0.06;
-        if (typeof curEl.play === 'function') curEl.play()?.catch?.(() => {});
-      } catch (_) {}
-      scheduleStallRecovery();
-      return;
+    if (Date.now() - lastProgressAt < 8000) { scheduleStallRecovery(); return; }
+    if (!usedBackendFallback && BACKEND_STREAM_URL && BACKEND_STREAM_URL !== STREAM_URL) {
+      usedBackendFallback = true;
+      showToast('Switching to backup stream…');
+      recoverStream(BACKEND_STREAM_URL);
     }
-    if (curEl._remuxMode && curEl._shortCode && typeof curEl._switchToRemux === 'function' && stallRetries < 4) {
-      stallRetries += 1;
-      curEl._switchToRemux(curEl._activeAudioIdx || 0, curEl.currentTime || 0, true);
-      scheduleStallRecovery();
-      return;
-    }
-    if (stallRetries >= 2) {
-      if (!usedBackendFallback && BACKEND_STREAM_URL !== STREAM_URL) {
-        usedBackendFallback = true; stallRetries = 0;
-        showToast('Switching to direct stream for smoother playback…');
-        recoverStream(BACKEND_STREAM_URL);
-      } else if (stallRetries < 4) {
-        stallRetries += 1;
-        const base = usedBackendFallback ? BACKEND_STREAM_URL : STREAM_URL;
-        const bust = base + (base.includes('?') ? '&' : '?') + '_r=' + Date.now();
-        recoverStream(bust);
-      } else {
-        cancelSpinShow();
-        showToast('Network slow — tap Retry or use External Player');
-      }
-      return;
-    }
-    stallRetries += 1;
-    const base = usedBackendFallback ? BACKEND_STREAM_URL : STREAM_URL;
-    const bust = base + (base.includes('?') ? '&' : '?') + '_r=' + Date.now();
-    recoverStream(bust);
-  }, waitMs);
+  }, 8000);
 }
 
 function recoverStream(url) {
@@ -3008,7 +2965,6 @@ function loadScript(src) {
 
     constructor() {
       super();
-      this.player = this;
       this._src = '';
       this._directSrc = '';
       this._shortCode = '';
@@ -3113,7 +3069,7 @@ function loadScript(src) {
         '@media(max-width:540px){.cp-bar{padding:24px 10px max(8px,env(safe-area-inset-bottom)) 10px;gap:4px}.cp-row{flex-wrap:wrap;gap:4px}.cp-grp{width:100%;justify-content:space-between}.cp-btn{height:32px;min-width:32px;padding:0 5px}.cp-btn svg{width:17px;height:17px}.cp-time{font-size:11px;margin-left:auto}.cp-pop{position:fixed;left:10px;right:10px;bottom:86px;max-width:none;min-width:0}}' +
         '@media(max-height:460px){.cp-bar{padding:20px max(14px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));gap:4px}.cp-pop{max-height:62vh}}' +
         '</style>' +
-        '<div class="cp-video-wrap"><movi-player part="video" playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" nohotkeys theme="dark" themecolor="#ff7a00"></movi-player></div>' +
+        '<div class="cp-video-wrap"><movi-player part="video" playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" noerrorscreen nohotkeys theme="dark" themecolor="#ff7a00"></movi-player></div>' +
         '<div class="cp-spin" part="spinner"><div class="cp-spin-ring"></div></div>' +
         '<button type="button" class="cp-center-play" aria-label="Play">' + ICO.play + '</button>' +
         '<div class="cp-hud"></div>' +
@@ -3339,13 +3295,15 @@ function loadScript(src) {
         'play', 'playing', 'pause', 'ended', 'timeupdate', 'progress',
         'loadedmetadata', 'loadeddata', 'canplay', 'canplaythrough',
         'waiting', 'stalled', 'seeking', 'seeked', 'volumechange',
-        'ratechange', 'durationchange', 'emptied', 'trackschange', 'loadEnd'
+        'ratechange', 'durationchange', 'durationChange', 'emptied',
+        'trackschange', 'audiotrackchange', 'subtitletrackchange',
+        'loadStart', 'loadEnd', 'bufferUpdate'
       ];
       forward.forEach((evt) => {
         v.addEventListener(evt, () => {
-          if (evt === 'waiting' || evt === 'stalled') this._spin.classList.add('on');
-          if (evt === 'playing' || evt === 'canplay' || evt === 'loadeddata') this._pendingSeekTime = null;
-          if (evt === 'playing' || evt === 'canplay' || evt === 'seeked' || evt === 'pause' || evt === 'ended') {
+          if (evt === 'waiting' || evt === 'stalled' || evt === 'seeking' || evt === 'loadStart') this._spin.classList.add('on');
+          if (evt === 'playing' || evt === 'canplay' || evt === 'loadeddata' || evt === 'loadEnd') this._pendingSeekTime = null;
+          if (evt === 'playing' || evt === 'canplay' || evt === 'seeked' || evt === 'pause' || evt === 'ended' || evt === 'loadEnd') {
             this._spin.classList.remove('on');
           }
           if (evt === 'play' || evt === 'playing') {
@@ -3359,8 +3317,7 @@ function loadScript(src) {
             this._emitState();
           }
           if ((evt === 'loadedmetadata' || evt === 'canplay') && this._desiredRate && Math.abs(v.playbackRate - this._desiredRate) > 0.02) { try { v.playbackRate = this._desiredRate; } catch (_) {} }
-          if ((evt === 'loadedmetadata' || evt === 'canplay') && this._remuxMode) { const eff = this._effectiveSubDelay(); Array.from(v.textTracks || []).forEach((tt) => this._applySubDelayToTrack(tt, eff)); }
-          if ((evt === 'loadedmetadata' || evt === 'durationchange') && !this._remuxMode && Number.isFinite(v.duration) && v.duration > (this._knownDuration || 0)) {
+          if ((evt === 'loadedmetadata' || evt === 'durationchange' || evt === 'durationChange') && Number.isFinite(v.duration) && v.duration > (this._knownDuration || 0)) {
             this._knownDuration = v.duration;
           }
           if (evt === 'trackschange' || evt === 'loadEnd') { this._syncNativeTracks(); }
@@ -3390,20 +3347,16 @@ function loadScript(src) {
               } catch (_) {}
             }
           }
-          if (evt === 'timeupdate' || evt === 'progress' || evt === 'loadedmetadata' || evt === 'durationchange' || evt === 'play' || evt === 'pause' || evt === 'volumechange') {
+          if (evt === 'timeupdate' || evt === 'progress' || evt === 'bufferUpdate' || evt === 'loadedmetadata' || evt === 'durationchange' || evt === 'durationChange' || evt === 'play' || evt === 'pause' || evt === 'volumechange') {
             this._scheduleBarSync();
           }
           this.dispatchEvent(new Event(evt));
         });
       });
 
+      /* STRICT_MOVI_V152 */
       v.addEventListener('error', () => {
         this._spin.classList.remove('on');
-        if (!this._remuxMode && !this._autoRemuxAttempted && this._shortCode) {
-          this._autoRemuxAttempted = true;
-          this._switchToRemux(this._activeAudioIdx, this.currentTime || 0, !v.paused);
-          return;
-        }
         this.dispatchEvent(new Event('error'));
       });
     }
@@ -3650,13 +3603,30 @@ function loadScript(src) {
         try {
           const txt = await f.text();
           const vtt = /\.srt$/i.test(f.name) ? srtToVtt(txt) : txt;
-          const url = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }));
-          this._extSubUrls.push(url);
+          const cues = [];
+          const blocks = String(vtt).replace(/\r\n/g, '\n').replace(/\r/g, '\n').split(/\n\n+/);
+          const toSec = (ts) => {
+            const p = ts.trim().replace(',', '.').split(':').map(Number);
+            if (p.length === 3) return p[0] * 3600 + p[1] * 60 + p[2];
+            if (p.length === 2) return p[0] * 60 + p[1];
+            return 0;
+          };
+          for (const blk of blocks) {
+            const ls = blk.split('\n').map((s) => s.trim()).filter(Boolean);
+            const tLineIdx = ls.findIndex((l) => l.includes('-->'));
+            if (tLineIdx === -1) continue;
+            const [sStr, eStr] = ls[tLineIdx].split('-->');
+            const start = toSec(sStr);
+            const end = toSec((eStr || '').split(' ')[0]);
+            const text = ls.slice(tLineIdx + 1).join('\n').replace(/<[^>]+>/g, '');
+            if (text && Number.isFinite(start) && Number.isFinite(end)) cues.push({ start, end, text });
+          }
           const idx = this._subTracks.length;
+          const langKey = 'ext_' + idx;
+          const label = f.name.replace(/\.(srt|vtt)$/i, '');
           this._subTracks.push({
-            index: idx, id: idx, sub_index: idx, language: 'ext', lang: 'ext',
-            title: f.name.replace(/\.(srt|vtt)$/i, ''), label: f.name.replace(/\.(srt|vtt)$/i, ''),
-            extUrl: url, mode: 'showing', active: true
+            index: idx, id: idx, sub_index: idx, language: langKey, lang: langKey,
+            title: label, label: label, cues: cues, isExt: true, mode: 'showing', active: true
           });
           this.setSubtitleTrack(idx);
           this._showHud('Loaded: ' + f.name);
@@ -3888,9 +3858,22 @@ function loadScript(src) {
         const pct = Math.min(100, Math.max(0, ((this.currentTime || 0) / realDur) * 100));
         this._fillEl.style.width = pct + '%';
         this._thumbEl.style.left = pct + '%';
+        let bEnd = 0;
         const b = this._video.buffered;
         if (b && b.length) {
-          const bEnd = (this._remuxMode ? this._remuxOffset : 0) + b.end(b.length - 1);
+          bEnd = b.end(b.length - 1);
+        } else if (this._video.player) {
+          try {
+            if (typeof this._video.player.getCachedTimeRanges === 'function') {
+              const ranges = this._video.player.getCachedTimeRanges() || [];
+              if (ranges.length) bEnd = ranges[ranges.length - 1].end || 0;
+            }
+            if (!bEnd && typeof this._video.player.getBufferedTime === 'function') {
+              bEnd = (this.currentTime || 0) + (this._video.player.getBufferedTime() || 0);
+            }
+          } catch (_) {}
+        }
+        if (bEnd > 0) {
           const bPct = Math.min(100, Math.max(0, (bEnd / realDur) * 100));
           if (Math.abs(this._lastUi.buf - bPct) > 0.4) {
             this._lastUi.buf = bPct;
@@ -3983,7 +3966,13 @@ function loadScript(src) {
 
     _shiftSubDelay(delta) {
       this._subDelay = Math.max(-10, Math.min(10, Math.round((this._subDelay + delta) * 10) / 10));
-      const eff = this._effectiveSubDelay(); Array.from(this._video.textTracks || []).forEach((tt) => this._applySubDelayToTrack(tt, eff));
+      const eff = this._effectiveSubDelay();
+      try { this._video.setAttribute('subtitledelay', String(eff)); } catch (_) {}
+      try {
+        if (this._video.player && typeof this._video.player.setSubtitleDelay === 'function') {
+          this._video.player.setSubtitleDelay(eff);
+        }
+      } catch (_) {}
       this._showHud('Sub Sync: ' + (this._subDelay >= 0 ? '+' : '') + this._subDelay.toFixed(1) + 's');
     }
 
@@ -4249,43 +4238,52 @@ function loadScript(src) {
             return;
           }
         }
-        const curAud = this._audioTracks.find((t) => t.id === this._activeAudioIdx) || this._audioTracks[0];
-        if (!this._isMovi && !this._remuxMode && !this._autoRemuxAttempted && curAud && UNSUPPORTED_AUDIO_RE.test(curAud.codec || '')) {
-          this._autoRemuxAttempted = true;
-          this._switchToRemux(this._activeAudioIdx, this.currentTime || 0, !this._video.paused);
-        }
+
       } catch (_) {}
     }
 
+    get player() { return (this._video && this._video.player) ? this._video.player : this; }
+
     _syncNativeTracks() {
       const v = this._video;
-      if (this._isMovi && typeof v.getAudioTracks === 'function') {
-        try {
-          const ma = v.getAudioTracks() || [];
-          if (ma.length) {
-            this._audioTracks = ma.map((t, i) => ({
-              index: i, id: t.id != null ? t.id : i, language: t.language || t.lang || '', lang: t.language || t.lang || '',
-              label: t.label || niceLang(t.language || t.lang) || ('Audio ' + (i + 1)),
-              codec: t.codec || '', enabled: !!(t.enabled || t.active), active: !!(t.enabled || t.active)
-            }));
-          }
-        } catch (_) {}
-      }
-      if (this._isMovi && typeof v.getSubtitleTracks === 'function') {
-        try {
-          const ms = v.getSubtitleTracks() || [];
-          if (ms.length) {
-            this._subTracks = ms.map((t, i) => ({
-              index: i, id: t.id != null ? t.id : i, language: t.language || t.lang || '', lang: t.language || t.lang || '',
-              label: t.label || niceLang(t.language || t.lang) || ('Subtitle ' + (i + 1)),
-              mode: (t.active || t.mode === 'showing') ? 'showing' : 'disabled',
-              active: !!(t.active || t.mode === 'showing'),
-              moviNative: true
-            }));
-          }
-        } catch (_) {}
-      }
+      const mpCore = v && v.player;
+      try {
+        const ma = (mpCore && typeof mpCore.getAudioTracks === 'function' ? mpCore.getAudioTracks() : null)
+          || (v && typeof v.getAudioTracks === 'function' ? v.getAudioTracks() : null)
+          || (v && typeof v.getAudioLangs === 'function' ? v.getAudioLangs() : null)
+          || [];
+        if (ma && ma.length) {
+          this._audioTracks = ma.map((t, i) => ({
+            index: i, id: t.id != null ? t.id : i, language: t.language || t.lang || '', lang: t.language || t.lang || '',
+            label: t.label || niceLang(t.language || t.lang) || ('Audio ' + (i + 1)),
+            codec: t.codec || '', enabled: !!(t.enabled || t.active), active: !!(t.enabled || t.active)
+          }));
+        }
+      } catch (_) {}
+      try {
+        const ms = (mpCore && typeof mpCore.getSubtitleTracks === 'function' ? mpCore.getSubtitleTracks() : null)
+          || (v && typeof v.getSubtitleTracks === 'function' ? v.getSubtitleTracks() : null)
+          || (v && typeof v.getSubtitleLangs === 'function' ? v.getSubtitleLangs() : null)
+          || [];
+        if (ms && ms.length) {
+          const extSubs = (this._subTracks || []).filter((t) => t.isExt);
+          this._subTracks = ms.map((t, i) => ({
+            index: i, id: t.id != null ? t.id : i, language: t.language || t.lang || '', lang: t.language || t.lang || '',
+            label: t.label || niceLang(t.language || t.lang) || ('Subtitle ' + (i + 1)),
+            mode: (t.active || t.mode === 'showing') ? 'showing' : 'disabled',
+            active: !!(t.active || t.mode === 'showing'),
+            moviNative: true
+          })).concat(extSubs.map((t, j) => Object.assign({}, t, { index: ms.length + j, id: ms.length + j })));
+        }
+      } catch (_) {}
       if (this._audioTracks.length) {
+        if (!this._audioTracks.some((t) => t.id === this._activeAudioIdx)) {
+          this._activeAudioIdx = this._audioTracks[0].id;
+        }
+        this._audioTracks.forEach((t) => {
+          t.enabled = (t.id === this._activeAudioIdx || t.index === this._activeAudioIdx);
+          t.active = t.enabled;
+        });
         if (this._prefs.defaultLang && this._prefs.defaultLang !== 'auto' && !this._manualAudioForCode && this._audioTracks.length > 1) {
           const matched = matchAudioTrackByLang(this._audioTracks, this._prefs.defaultLang) || this._audioTracks[0];
           if (matched && matched.id !== this._activeAudioIdx) {
@@ -4295,40 +4293,6 @@ function loadScript(src) {
         this._syncBarUI();
         this.dispatchEvent(new Event('trackschange'));
       }
-    }
-
-    _switchToRemux(audioIdx, seekSec, shouldPlay) {
-      if (!this._shortCode) return;
-      if (Number.isFinite(this._video.duration) && this._video.duration > (this._knownDuration || 0)) {
-        this._knownDuration = this._video.duration;
-      }
-      const ss = Math.max(0, Math.floor(Number(seekSec) || 0));
-      const wasMuted = this._video.muted;
-      const vol = this.volume; const bright = this._brightness || 1;
-      const rate = this._video.playbackRate;
-      clearTimeout(this._seekDebounce);
-      this._pendingSeekTime = null;
-      this._remuxMode = true;
-      this._remuxOffset = ss;
-      this._activeAudioIdx = Number(audioIdx) || 0;
-      const remuxUrl = (this._baseOrigin || '') + '/remux/' + encodeURIComponent(this._shortCode) +
-        '?audio=' + encodeURIComponent(this._activeAudioIdx) + '&aac=1' + (ss > 0 ? '&ss=' + ss : '');
-      this._src = remuxUrl;
-      this._spin.classList.add('on');
-      this._video.src = remuxUrl;
-      if (typeof this._video.load === 'function') this._video.load();
-      this._video.muted = wasMuted;
-      this.volume = vol;
-      this._brightness = bright;
-      this._video.style.filter = 'brightness(' + bright.toFixed(2) + ')';
-      this.playbackRate = this._desiredRate || rate;
-      this._syncBarUI();
-      if (shouldPlay !== false) this._video.play().catch(() => {});
-      this._audioTracks.forEach((t) => {
-        t.enabled = (t.id === this._activeAudioIdx || t.index === this._activeAudioIdx);
-        t.active = t.enabled;
-      });
-      this.dispatchEvent(new CustomEvent('audiotrackchange', { detail: { trackId: this._activeAudioIdx } }));
     }
 
     getAudioTracks() { return this._audioTracks.map((t) => Object.assign({}, t)); }
@@ -4341,14 +4305,19 @@ function loadScript(src) {
         t.active = t.enabled;
       });
       const v = this._video;
-      if (v && typeof v.setAudioTrack === 'function') {
-        try {
-          v.setAudioTrack(idx);
-          this.dispatchEvent(new CustomEvent('audiotrackchange', { detail: { trackId: idx } }));
-          return true;
-        } catch (_) {}
-      }
-      return false;
+      const mpCore = v && v.player;
+      const targetTrack = this._audioTracks.find((t) => t.id === idx || t.index === idx);
+      let ok = false;
+      try {
+        if (mpCore && typeof mpCore.selectAudioTrack === 'function') ok = mpCore.selectAudioTrack(idx) !== false;
+        else if (v && typeof v.selectAudioTrack === 'function') ok = v.selectAudioTrack(idx) !== false;
+        else if (v && typeof v.setAudioTrack === 'function') { v.setAudioTrack(idx); ok = true; }
+        if (!ok && targetTrack && targetTrack.language && v && typeof v.selectAudioLang === 'function') {
+          ok = v.selectAudioLang(targetTrack.language) !== false;
+        }
+      } catch (_) {}
+      if (ok) this.dispatchEvent(new CustomEvent('audiotrackchange', { detail: { trackId: idx } }));
+      return ok;
     }
 
     selectAudioTrack(id) { return this.setAudioTrack(id); }
@@ -4357,10 +4326,15 @@ function loadScript(src) {
 
     setSubtitleTrack(id) {
       const v = this._video;
+      const mpCore = v && v.player;
       if (id === null || id === undefined || Number(id) < 0) {
         this._activeSubIdx = null;
         this._subTracks.forEach((t) => { t.mode = 'disabled'; t.active = false; });
-        if (v && typeof v.setSubtitleTrack === 'function') { try { v.setSubtitleTrack(null); } catch (_) {} }
+        try {
+          if (mpCore && typeof mpCore.selectSubtitleTrack === 'function') mpCore.selectSubtitleTrack(null);
+          else if (v && typeof v.selectSubtitleLang === 'function') v.selectSubtitleLang(null);
+          else if (v && typeof v.setSubtitleTrack === 'function') v.setSubtitleTrack(null);
+        } catch (_) {}
         this.dispatchEvent(new CustomEvent('subtitletrackchange', { detail: { trackId: null } }));
         return true;
       }
@@ -4371,9 +4345,21 @@ function loadScript(src) {
         t.mode = hit ? 'showing' : 'disabled';
         t.active = hit;
       });
-      if (v && typeof v.setSubtitleTrack === 'function') {
-        try { v.setSubtitleTrack(idx); } catch (_) {}
-      }
+      const trMeta = this._subTracks.find((t) => t.id === idx || t.index === idx) || {};
+      try {
+        if (trMeta.isExt && trMeta.cues && mpCore && typeof mpCore.appendSubtitleCues === 'function') {
+          mpCore.appendSubtitleCues(trMeta.language || 'ext', trMeta.label || 'External', trMeta.cues);
+          if (typeof v.selectSubtitleLang === 'function') v.selectSubtitleLang(trMeta.language || 'ext');
+        } else if (mpCore && typeof mpCore.selectSubtitleTrack === 'function') {
+          mpCore.selectSubtitleTrack(idx);
+        } else if (v && typeof v.selectSubtitleTrack === 'function') {
+          v.selectSubtitleTrack(idx);
+        } else if (trMeta.language && v && typeof v.selectSubtitleLang === 'function') {
+          v.selectSubtitleLang(trMeta.language);
+        } else if (v && typeof v.setSubtitleTrack === 'function') {
+          v.setSubtitleTrack(idx);
+        }
+      } catch (_) {}
       this.dispatchEvent(new CustomEvent('subtitletrackchange', { detail: { trackId: idx } }));
       return true;
     }
@@ -4410,54 +4396,42 @@ function loadScript(src) {
         else this._video.removeAttribute('sw');
       }
       this._video.src = next;
-      if (info.shortCode) this._probeTracks(info.shortCode, info.baseOrigin);
     }
 
     get currentTime() {
-      if (this._pendingSeekTime !== null) return this._pendingSeekTime;
-      return this._remuxMode ? (this._remuxOffset + (this._video.currentTime || 0)) : (this._video.currentTime || 0);
+      const v = this._video;
+      if (!v) return 0;
+      const t = Number(v.currentTime);
+      if (Number.isFinite(t) && t >= 0) return t;
+      if (v.player && typeof v.player.getCurrentTime === 'function') return Number(v.player.getCurrentTime()) || 0;
+      return 0;
     }
     set currentTime(val) {
       const t = Math.max(0, Number(val) || 0);
-      if (!this._remuxMode) {
-        try { this._video.currentTime = t; } catch (_) {}
-        return;
+      const v = this._video;
+      if (!v) return;
+      if (typeof v.seek === 'function') {
+        try { Promise.resolve(v.seek(t)).catch(() => {}); return; } catch (_) {}
       }
-      const localTarget = t - this._remuxOffset;
-      const buf = this._video.buffered;
-      let inBuf = false;
-      if (localTarget >= 0 && buf && buf.length) {
-        for (let i = 0; i < buf.length; i++) {
-          if (localTarget >= buf.start(i) && localTarget <= buf.end(i) + 1) { inBuf = true; break; }
-        }
+      if (v.player && typeof v.player.seek === 'function') {
+        try { Promise.resolve(v.player.seek(t)).catch(() => {}); return; } catch (_) {}
       }
-      const vd = this._video.duration;
-      if (inBuf || (localTarget >= 0 && Number.isFinite(vd) && localTarget <= vd)) {
-        this._pendingSeekTime = null;
-        clearTimeout(this._seekDebounce);
-        try { this._video.currentTime = localTarget; } catch (_) {}
-      } else if (this._shortCode) {
-        this._pendingSeekTime = t;
-        clearTimeout(this._seekDebounce);
-        const wantPlay = !this._video.paused;
-        this._seekDebounce = setTimeout(() => {
-          this._switchToRemux(this._activeAudioIdx, t, wantPlay);
-        }, 60);
-      }
+      try { v.currentTime = t; } catch (_) {}
     }
     fastSeek(val) {
-      const t = Math.max(0, Number(val) || 0);
-      if (this._isMovi && typeof this._video.seek === 'function') { try { this._video.seek(t); return; } catch (_) {} }
-      if (!this._remuxMode && typeof this._video.fastSeek === 'function') {
-        try { this._video.fastSeek(t); return; } catch (_) {}
-      }
-      this.currentTime = t;
+      this.currentTime = val;
     }
 
     get duration() {
-      const vd = Number(this._video.duration);
-      const calc = this._remuxMode ? (isFinite(vd) ? (this._remuxOffset + vd) : 0) : (isFinite(vd) ? vd : 0);
-      return Math.max(this._knownDuration || 0, calc) || 0;
+      const v = this._video;
+      if (!v) return 0;
+      const vd = Number(v.duration);
+      if (Number.isFinite(vd) && vd > 0) return vd;
+      if (v.player && typeof v.player.getDuration === 'function') {
+        const pd = Number(v.player.getDuration());
+        if (Number.isFinite(pd) && pd > 0) return pd;
+      }
+      return this._knownDuration || 0;
     }
 
     get paused() { return this._video.paused; }
@@ -4552,62 +4526,11 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
     mp.addEventListener('loadeddata', onReady, { once: true });
     mp.addEventListener('canplay', onReady, { once: true });
     let initialSrc = STREAM_URL;
-    try {
-      const cp = JSON.parse(localStorage.getItem('cp_prefs_v1') || '{}');
-      const wantLang = cp && cp.defaultLang && cp.defaultLang !== 'auto' ? cp.defaultLang : '';
-      if (!mp._isMovi && wantLang && SHORT_CODE && !SHORT_CODE.startsWith('ext_')) {
-        const cache = (window.__serverTracksCache = window.__serverTracksCache || {});
-        if (!cache[SHORT_CODE]) {
-          await Promise.race([
-            fetch('/api/tracks/' + encodeURIComponent(SHORT_CODE)).then(r => r.ok ? r.json() : null).then(d => { if (d) cache[SHORT_CODE] = d; }).catch(() => {}),
-            new Promise(r => setTimeout(r, 420))
-          ]);
-        }
-        const td = cache[SHORT_CODE];
-        const aList = td && Array.isArray(td.audio_tracks) ? td.audio_tracks : [];
-        if (aList.length > 1) {
-          const mapped = aList.map((t, i) => ({
-            id: t.audio_index != null ? Number(t.audio_index) : i,
-            language: t.language || '', lang: t.language || '',
-            label: t.label || '', title: t.title || ''
-          }));
-          const aliases = ({
-            english:['en','eng','english'], hindi:['hi','hin','hindi'], telugu:['te','tel','telugu'],
-            tamil:['ta','tam','tamil'], malayalam:['ml','mal','malayalam'], kannada:['kn','kan','kannada'],
-            bengali:['bn','ben','bangla','bengali'], marathi:['mr','mar','marathi'], gujarati:['gu','guj','gujarati'],
-            punjabi:['pa','pan','punjabi'], odia:['or','ori','odia','oriya'], urdu:['ur','urd','urdu'],
-            assamese:['as','asm','assamese'], bhojpuri:['bho','bhojpuri'], japanese:['ja','jpn','japanese'], korean:['ko','kor','korean']
-          })[wantLang] || [wantLang];
-          const fullN = aliases.filter(a => a.length >= 4);
-          const hit = mapped.find(tr => {
-            const rc = String(tr.language || '').trim().toLowerCase();
-            const bc = rc.split(/[-_]/)[0];
-            if (rc && aliases.some(a => rc === a || bc === a)) return true;
-            const tx = (tr.label + ' ' + tr.title).toLowerCase();
-            return fullN.some(w => new RegExp('(^|[^a-z])' + w + '([^a-z]|$)').test(tx));
-          });
-          if (hit && hit.id > 0) {
-            initialSrc = '/remux/' + encodeURIComponent(SHORT_CODE) + '?audio=' + encodeURIComponent(hit.id) + '&aac=1';
-          }
-        }
-      }
-    } catch (_) {}
+
     if (mp.src !== initialSrc) mp.src = initialSrc;
     setTimeout(() => {
-      if (!gotMeta) {
-        if (!usedBackendFallback && BACKEND_STREAM_URL && BACKEND_STREAM_URL !== STREAM_URL) {
-          usedBackendFallback = true;
-          mp.src = BACKEND_STREAM_URL;
-          if (typeof mp.load === 'function') mp.load();
-          mp.muted = false;
-          (typeof mp.play === 'function' ? mp.play() : null)?.catch(() => { syncPlayUI(); hideLoading(); });
-        } else {
-          hideLoading();
-          syncPlayUI();
-        }
-      }
-    if (!gotMeta) { hideLoading(); syncPlayUI(); }
-    }, 3500);
+      if (!gotMeta) { hideLoading(); syncPlayUI(); }
+    }, 6000);
     (typeof mp.play === 'function' ? mp.play() : null)?.catch(() => {
       try {
         mp.muted = true;
