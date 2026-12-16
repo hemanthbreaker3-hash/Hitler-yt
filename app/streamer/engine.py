@@ -784,7 +784,7 @@ async def media_streamer(
         return
 
     # Fast sustained multi-stream download path: pipeline 4 MiB blocks with bounded lookahead & zero RAM cache bloat
-    if is_download:
+    if is_download or total > 4 * TG_CHUNK:
         first_chunk = start // TG_CHUNK
         last_chunk = end // TG_CHUNK
         BLOCK_CHUNKS = 4

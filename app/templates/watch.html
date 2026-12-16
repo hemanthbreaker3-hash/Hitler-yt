@@ -909,7 +909,7 @@
         <button type="button" class="p4u-below-btn" id="belowFwdBtn" title="Forward 10s">↻ 10s</button>
         <button type="button" class="p4u-below-btn" id="belowSpeedBtn" title="Playback Speed">⚡ Speed: 1×</button>
         <button type="button" class="p4u-below-btn" id="belowTracksBtn" title="Audio &amp; Subtitles">🌐 Audio / Sub</button>
-        {% if player_settings.downloads_enabled %}<button type="button" class="p4u-below-btn is-dl" id="belowFastDlBtn" title="Fast 10× Split Download">⬇ Fast Download</button>{% endif %}
+        {% if player_settings.downloads_enabled %}<button type="button" class="p4u-below-btn is-dl" id="belowFastDlBtn" title="Fast 4× Split Download">⬇ Fast Download</button>{% endif %}
         <button type="button" class="p4u-below-btn" id="belowFsBtn" title="Fullscreen">⛶ Fullscreen</button>
       </div>
       {% if _wg and (_wg|length > 1 or (_wg[0].buttons is defined and _wg[0].buttons|length > 1)) %}
@@ -953,13 +953,13 @@
       <div class="fd-card" id="fastDownloadCard">
         <div class="fd-head">
           <div class="fd-head-title">⚡ Fast Multi-Stream Download</div>
-          <span class="fd-badge">10× Split Range</span>
+          <span class="fd-badge">4× Split Range</span>
         </div>
         <button id="fdStartBtn" class="fd-main-btn" type="button" onclick="window.fdStart && window.fdStart()">
           <span class="fd-main-ic">⬇</span>
           <span class="fd-main-txt">
             <b id="fdStartTitle">Fast Download</b>
-            <small id="fdStartSub">High-speed 10-stream parallel download with pause &amp; auto-resume</small>
+            <small id="fdStartSub">High-speed 4-connection high-speed download with pause &amp; auto-resume</small>
           </span>
         </button>
         <div id="fdPanel" class="fd-panel" hidden>
@@ -3713,10 +3713,10 @@ window.__bootMoviPlayer();
 <script type="text/plain" id="fdWorkerSrc">
 'use strict';
 const MB = 1048576;
-const STALL_MS = 30000;
-const QUICK_MS = 20000;
-const HEADER_MS = 35000;
-const MIN_SPLIT = 2 * MB;
+const STALL_MS = 15000;
+const QUICK_MS = 8000;
+const HEADER_MS = 25000;
+const MIN_SPLIT = 16 * MB;
 
 let cfg = null;
 let handle = null;
@@ -4075,7 +4075,7 @@ self.onmessage = e => {
 /* FAST_DOWNLOAD_CONTROLLER_V165 */
 (function initFastDownloader() {
   if (!DOWNLOADS_ENABLED) return;
-  const FD_CONNS = 10;
+  const FD_CONNS = 4;
   const FD_STORAGE_RETRIES = 3;
   const FD_LOCK = 'stream-fast-download';
   const fdChannel = ('BroadcastChannel' in window) ? new BroadcastChannel('stream-fast-download') : null;
@@ -4210,7 +4210,7 @@ self.onmessage = e => {
       sub.textContent = pct.toFixed(0) + '% done · ' + fdBytes(fdDoneOf(fdState)) + ' of ' + fdBytes(fdState.total);
     } else {
       title.textContent = 'Fast Download';
-      sub.textContent = 'High-speed 10-stream parallel download with pause & auto-resume';
+      sub.textContent = 'High-speed 4-connection high-speed download with pause & auto-resume';
     }
   }
   function fdShow(mode, status) {

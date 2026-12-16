@@ -2194,7 +2194,8 @@ function renderTitleHtml(page, cloudflareUrl, filestoreUsername = "") {
     .notify-fab[hidden]{display:none!important}
     @media(max-width:600px){.notify-fab{left:12px;bottom:14px;padding:9px 13px;font-size:12px}}
 
-    /* CXPLAYER_STAGE_V166 */
+    
+  /* CXPLAYER_STAGE_V166 */
   .p4u-stage .cx-host{position:absolute;inset:0;width:100%;height:100%;z-index:2;background:#000}
   .p4u-stage .cx-host video{width:100%;height:100%;display:block;background:#000}
   .p4u-stage .p4u-top.cx-merged{display:none!important}
@@ -3649,7 +3650,7 @@ function renderWatchHtml(file, settings, streamBaseUrl, extra = {}) {
         <button type="button" class="p4u-below-btn" id="belowFwdBtn" title="Forward 10s">↻ 10s</button>
         <button type="button" class="p4u-below-btn" id="belowSpeedBtn" title="Playback Speed">⚡ Speed: 1×</button>
         <button type="button" class="p4u-below-btn" id="belowTracksBtn" title="Audio &amp; Subtitles">🌐 Audio / Sub</button>
-        ${downloadsEnabled ? '<button type="button" class="p4u-below-btn is-dl" id="belowFastDlBtn" title="Fast 10× Split Download">⬇ Fast Download</button>' : ''}
+        ${downloadsEnabled ? '<button type="button" class="p4u-below-btn is-dl" id="belowFastDlBtn" title="Fast 4× Split Download">⬇ Fast Download</button>' : ''}
         <button type="button" class="p4u-below-btn" id="belowFsBtn" title="Fullscreen">⛶ Fullscreen</button>
       </div>
       ${(watchGroups.length > 1 || (watchGroups[0] && Array.isArray(watchGroups[0].buttons) && watchGroups[0].buttons.length > 1)) ? `<div class="p4u-ep-nav-row">
@@ -3671,6 +3672,42 @@ function renderWatchHtml(file, settings, streamBaseUrl, extra = {}) {
         ${tpLangs ? `<span>🌐 Languages: ${escapeHtml(tpLangs)}</span>` : ''}
         ${tpGenres ? `<span>🎭 ${escapeHtml(tpGenres)}</span>` : ''}
       </div>
+      ${downloadsEnabled ? `<div class="fd-card" id="fastDownloadCard">
+        <div class="fd-head">
+          <div class="fd-head-title">⚡ Fast Multi-Stream Download</div>
+          <span class="fd-badge">4× Split Range</span>
+        </div>
+        <button id="fdStartBtn" class="fd-main-btn" type="button" onclick="window.fdStart && window.fdStart()">
+          <span class="fd-main-ic">⬇</span>
+          <span class="fd-main-txt">
+            <b id="fdStartTitle">Fast Download</b>
+            <small id="fdStartSub">High-speed 4-connection high-speed download with pause &amp; auto-resume</small>
+          </span>
+        </button>
+        <div id="fdPanel" class="fd-panel" hidden>
+          <div class="fd-top">
+            <span id="fdPct" class="fd-pct">0%</span>
+            <span id="fdBytes" class="fd-bytes"></span>
+          </div>
+          <div id="fdBarWrap" class="fd-bar" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="fdBar"></i></div>
+          <div class="fd-stats"><span id="fdSpeed"></span><span id="fdEta"></span></div>
+          <div id="fdStatus" class="fd-status" role="status" aria-live="polite"></div>
+          <div class="fd-actions">
+            <button id="fdPauseBtn" class="fd-btn" type="button" onclick="window.fdPauseResume && window.fdPauseResume()">Pause</button>
+            <button id="fdCancelBtn" class="fd-btn ghost" type="button" onclick="window.fdCancel && window.fdCancel()">Cancel</button>
+            <button id="fdSaveBtn" class="fd-btn" type="button" onclick="window.fdSave && window.fdSave()" hidden>Save to Downloads</button>
+            <button id="fdFreeBtn" class="fd-btn ghost" type="button" onclick="window.fdFree && window.fdFree()" hidden>Free up space</button>
+          </div>
+        </div>
+        <div id="fdBusy" class="fd-busy" role="status" aria-live="polite" hidden>
+          <span id="fdBusyText"></span>
+        </div>
+        <ul class="fd-notes">
+          <li>• Keep this page open until the download finishes.</li>
+          <li>• Make sure your device has enough free storage space.</li>
+          <li id="fdInAppHint" class="warn" hidden><span id="fdInAppHintText"></span></li>
+        </ul>
+      </div>` : ''}
       <div class="watch-tools">
         ${downloadsEnabled ? `<a class="btn btn-accent" id="infoDlBtn" href="${escapeHtml(dlHref)}" download>⬇ Download</a>` : ''}
         ${fsUser ? `<a class="btn" id="tgBotBtn" href="https://t.me/${encodeURIComponent(fsUser)}?start=file_${encodeURIComponent(file.short_code)}" target="_blank" rel="noopener" style="background:linear-gradient(135deg,#0ea5e9,#2563eb);color:#fff;border:0">✈ Get in Telegram</a>` : (!downloadsEnabled ? `<a class="btn btn-accent" id="infoDlBtn" href="${escapeHtml(dlHref)}" target="_blank" rel="noopener">⬇ Download</a>` : '')}
@@ -3686,6 +3723,367 @@ function renderWatchHtml(file, settings, streamBaseUrl, extra = {}) {
     </div>
   </aside>
 </div>
+<script type="text/plain" id="fdWorkerSrc">
+'use strict';
+const MB = 1048576;
+const STALL_MS = 15000;
+const QUICK_MS = 8000;
+const HEADER_MS = 25000;
+const MIN_SPLIT = 16 * MB;
+
+let cfg = null;
+let handle = null;
+let parts = [];
+let total = 0;
+let stopped = true;
+let cancelled = false;
+let reconnects = 0;
+let lastAny = 0;
+let lastQuick = 0;
+let fatalError = null;
+let running = false;
+const controllers = new Set();
+
+class Fatal extends Error {}
+
+function post(type, extra) { self.postMessage(Object.assign({ type: type }, extra || {})); }
+function doneBytes() { let d = 0; for (const x of parts) d += x.p - x.s; return d; }
+function snapshot() { return parts.map(x => [x.s, x.p, x.e]); }
+function busyCount() { let n = 0; for (const x of parts) if (x.busy) n++; return n; }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function nap(ms) {
+    const end = Date.now() + ms;
+    while (!stopped && Date.now() < end) await sleep(Math.min(500, end - Date.now()));
+}
+
+function waitOnline() {
+    if (self.navigator.onLine !== false) return Promise.resolve();
+    return new Promise(resolve => {
+        let t = null;
+        const go = () => { self.removeEventListener('online', go); clearTimeout(t); resolve(); };
+        self.addEventListener('online', go);
+        t = setTimeout(go, 10000);
+    });
+}
+
+function plan(size, n) {
+    const out = [];
+    const count = Math.max(1, Math.min(n, Math.floor(size / MIN_SPLIT) || 1));
+    let start = 0;
+    for (let i = 1; i <= count; i++) {
+        const end = i === count ? size : Math.floor(size * i / count / MB) * MB;
+        if (end > start) out.push({ s: start, p: start, e: end });
+        start = end;
+    }
+    return out;
+}
+
+function storageFail(e) {
+    const f = new Fatal("Could not save to this device's storage. Free up some space, then tap Resume.");
+    f.storage = (e && e.name) || 'error';
+    return f;
+}
+
+function writeAt(chunk, at) {
+    let off = 0;
+    while (off < chunk.byteLength) {
+        let n;
+        try {
+            n = handle.write(off ? chunk.subarray(off) : chunk, { at: at + off });
+        } catch (e) {
+            if (e && e.name === 'QuotaExceededError') throw new Fatal('Not enough free space on this device.');
+            throw storageFail(e);
+        }
+        if (!n) throw storageFail(null);
+        off += n;
+    }
+}
+
+async function openRange(from, to, ctrl) {
+    const headers = { Range: 'bytes=' + from + '-' + (to == null ? '' : to) };
+    const res = await fetch(cfg.url, { headers: headers, signal: ctrl.signal, cache: 'no-store', credentials: 'same-origin' });
+    if (res.status === 206) {
+        const m = /bytes\\s+(\\d+)-(\\d+)\\/(\\d+)/i.exec(res.headers.get('Content-Range') || '');
+        if (!m) throw new Error('no Content-Range');
+        if (Number(m[1]) !== from) throw new Error('wrong start');
+        return { res: res, size: Number(m[3]) };
+    }
+    try { ctrl.abort(); } catch (_) {}
+    if (res.status === 200) throw new Fatal('The server did not allow a split download. Use Direct Download below.');
+    if ([400, 401, 403, 404, 410].indexOf(res.status) >= 0) {
+        throw new Fatal('This link is not valid any more. Refresh the page and try again.');
+    }
+    throw new Error('HTTP ' + res.status);
+}
+
+function pickWork() {
+    for (const x of parts) if (!x.busy && x.p < x.e) return x;
+    let best = null;
+    for (const x of parts) if (x.busy && (!best || x.e - x.p > best.e - best.p)) best = x;
+    if (!best || best.e - best.p < 2 * MIN_SPLIT) return null;
+    const mid = Math.floor((best.p + (best.e - best.p) / 2) / MB) * MB;
+    if (mid - best.p < MIN_SPLIT || best.e - mid < MIN_SPLIT) return null;
+    const piece = { s: mid, p: mid, e: best.e };
+    best.e = mid;
+    parts.push(piece);
+    return piece;
+}
+
+async function runPart(part, first) {
+    let fails = 0;
+    while (!stopped && part.p < part.e) {
+        const ctrl = first ? first.ctrl : new AbortController();
+        controllers.add(ctrl);
+        let last = Date.now();
+        let limit = HEADER_MS;
+        let stalled = false;
+        let wrote = 0;
+        const dog = setInterval(() => {
+            const now = Date.now();
+            const quick = limit === STALL_MS && now - last > QUICK_MS && now - lastAny > QUICK_MS
+                && (now - lastQuick > 60000 || now - lastQuick < 2000);
+            if (now - last > limit || quick) {
+                if (quick && now - lastQuick > 60000) lastQuick = now;
+                stalled = true;
+                try { ctrl.abort(); } catch (_) {}
+            }
+        }, 1000);
+        try {
+            let res;
+            if (first) {
+                res = first.res;
+                first = null;
+            } else {
+                const r = await openRange(part.p, part.e - 1, ctrl);
+                if (r.size !== total) throw new Fatal('The file changed on the server. Cancel and start again.');
+                res = r.res;
+            }
+            last = Date.now();
+            limit = STALL_MS;
+            const reader = res.body.getReader();
+            const FLUSH_SZ = 524288;
+            let buf = new Uint8Array(FLUSH_SZ);
+            let bufLen = 0;
+            const flushBuf = () => {
+                if (bufLen <= 0) return;
+                writeAt(buf.subarray(0, bufLen), part.p);
+                part.p += bufLen;
+                wrote += bufLen;
+                bufLen = 0;
+            };
+            try {
+                while (!stopped) {
+                    const got = await reader.read();
+                    if (got.done) break;
+                    last = Date.now();
+                    lastAny = last;
+                    const room = part.e - (part.p + bufLen);
+                    if (room <= 0) break;
+                    const chunk = got.value.byteLength > room ? got.value.subarray(0, room) : got.value;
+                    if (bufLen === 0 && chunk.byteLength >= FLUSH_SZ) {
+                        writeAt(chunk, part.p);
+                        part.p += chunk.byteLength;
+                        wrote += chunk.byteLength;
+                    } else if (bufLen + chunk.byteLength <= FLUSH_SZ) {
+                        buf.set(chunk, bufLen);
+                        bufLen += chunk.byteLength;
+                        if (bufLen >= FLUSH_SZ) flushBuf();
+                    } else {
+                        flushBuf();
+                        if (chunk.byteLength >= FLUSH_SZ) {
+                            writeAt(chunk, part.p);
+                            part.p += chunk.byteLength;
+                            wrote += chunk.byteLength;
+                        } else {
+                            buf.set(chunk, 0);
+                            bufLen = chunk.byteLength;
+                        }
+                    }
+                    if (part.p + bufLen >= part.e) break;
+                }
+            } finally {
+                flushBuf();
+            }
+            if (!stopped && part.p < part.e && wrote === 0) throw new Error('no data');
+            fails = 0;
+        } catch (err) {
+            if (err instanceof Fatal) throw err;
+            if (stopped || part.p >= part.e) break;
+            fails = wrote ? 1 : fails + 1;
+            reconnects++;
+            post('net', { reason: stalled ? 'stall' : 'error', reconnects: reconnects, gap: (Date.now() - last) / 1000 });
+            await waitOnline();
+            await nap(stalled && fails <= 1 ? 300 : Math.min(10000, 1000 * Math.pow(2, Math.min(fails - 1, 4))));
+        } finally {
+            clearInterval(dog);
+            try { ctrl.abort(); } catch (_) {}
+            controllers.delete(ctrl);
+        }
+    }
+}
+
+async function runner(part, first) {
+    while (!stopped) {
+        if (!part) part = pickWork();
+        if (!part) return;
+        part.busy = true;
+        try {
+            await runPart(part, first);
+        } finally {
+            part.busy = false;
+        }
+        first = null;
+        part = null;
+    }
+}
+
+function stopAll() {
+    stopped = true;
+    for (const c of controllers) { try { c.abort(); } catch (_) {} }
+}
+
+function closeHandle() {
+    if (!handle) return;
+    try { handle.flush(); } catch (_) {}
+    try { handle.close(); } catch (_) {}
+    handle = null;
+}
+
+async function discover() {
+    let fails = 0;
+    for (;;) {
+        if (stopped) return null;
+        const ctrl = new AbortController();
+        controllers.add(ctrl);
+        const t = setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, HEADER_MS);
+        try {
+            const r = await openRange(0, null, ctrl);
+            clearTimeout(t);
+            r.ctrl = ctrl;
+            return r;
+        } catch (err) {
+            clearTimeout(t);
+            controllers.delete(ctrl);
+            if (err instanceof Fatal) throw err;
+            if (stopped) return null;
+            fails++;
+            post('net', { reason: 'error', reconnects: reconnects, gap: 0 });
+            await waitOnline();
+            await nap(Math.min(10000, 1000 * Math.pow(2, Math.min(fails - 1, 4))));
+        }
+    }
+}
+
+async function start(msg) {
+    running = true;
+    cfg = msg;
+    lastAny = Date.now();
+    lastQuick = 0;
+    stopped = false;
+    cancelled = false;
+    fatalError = null;
+    reconnects = 0;
+    let fileHandle;
+    try {
+        const root = await navigator.storage.getDirectory();
+        fileHandle = await root.getFileHandle(cfg.opfsName, { create: true });
+        if (typeof fileHandle.createSyncAccessHandle !== 'function') throw new Error('no access handle');
+    } catch (e) {
+        throw new Fatal('This browser cannot use Fast Download. Use Direct Download below.');
+    }
+    try {
+        handle = await fileHandle.createSyncAccessHandle();
+    } catch (e) {
+        if (e && e.name === 'NoModificationAllowedError') throw new Fatal('This file is already downloading in another tab.');
+        throw new Fatal('This browser cannot use Fast Download (' + ((e && e.name) || 'error') + ').');
+    }
+    if (stopped) return finish();
+
+    parts = [];
+    total = 0;
+    if (msg.total && msg.parts && msg.parts.length && handle.getSize() === msg.total) {
+        total = msg.total;
+        parts = msg.parts.map(a => ({ s: a[0], p: a[1], e: a[2] }));
+    }
+
+    let first = null;
+    if (!total) {
+        const r = await discover();
+        if (!r) return finish();
+        total = r.size;
+        try {
+            handle.truncate(0);
+            handle.truncate(total);
+        } catch (e) {
+            try { r.ctrl.abort(); } catch (_) {}
+            throw new Fatal('Not enough free space on this device for this file.');
+        }
+        parts = plan(total, cfg.conns);
+        first = r;
+    }
+    post('meta', { total: total, parts: snapshot() });
+
+    const tick = setInterval(() => {
+        post('progress', { done: doneBytes(), total: total, active: busyCount(), reconnects: reconnects });
+    }, 250);
+    const save = setInterval(() => {
+        try { if (handle) handle.flush(); } catch (_) {}
+        post('state', { parts: snapshot() });
+    }, 2000);
+
+    const runners = [];
+    if (first) runners.push(runner(parts[0], first));
+    while (runners.length < cfg.conns) runners.push(runner(null, null));
+    await Promise.all(runners.map(p => p.catch(err => {
+        if (!fatalError) fatalError = err;
+        stopAll();
+    })));
+    clearInterval(tick);
+    clearInterval(save);
+    return finish();
+}
+
+async function finish() {
+    if (!running) return;
+    running = false;
+    const complete = total > 0 && parts.length > 0 && parts.every(x => x.p >= x.e);
+    closeHandle();
+    if (cancelled) {
+        try {
+            const root = await navigator.storage.getDirectory();
+            await root.removeEntry(cfg.opfsName);
+        } catch (_) {}
+        post('cancelled');
+        return;
+    }
+    post('progress', { done: doneBytes(), total: total, active: 0, reconnects: reconnects });
+    if (fatalError) {
+        post('fatal', { message: fatalError instanceof Fatal ? fatalError.message : 'Something went wrong: ' + fatalError,
+                        storage: (fatalError && fatalError.storage) || '', parts: snapshot(), total: total });
+    } else if (complete) {
+        post('complete', { parts: snapshot(), total: total, reconnects: reconnects });
+    } else {
+        post('paused', { parts: snapshot(), total: total });
+    }
+}
+
+self.onmessage = e => {
+    const m = e.data || {};
+    if (m.cmd === 'start') {
+        start(m).catch(err => {
+            fatalError = err;
+            stopAll();
+            finish();
+        });
+    } else if (m.cmd === 'pause') {
+        stopAll();
+    } else if (m.cmd === 'cancel') {
+        cancelled = true;
+        stopAll();
+        if (!running) post('cancelled');
+    }
+};
+</script>
 <div class="toast" id="toast"><span id="toast-message">Done</span></div>
 <script>
 let SHORT_CODE = ${safeJsonForScript(file.short_code)};
@@ -4407,6 +4805,378 @@ document.addEventListener('fullscreenchange', syncFullscreenUI);
 document.addEventListener('webkitfullscreenchange', syncFullscreenUI);
 
 
+/* FAST_DOWNLOAD_CONTROLLER_V165 */
+(function initFastDownloader() {
+  if (!DOWNLOADS_ENABLED) return;
+  const FD_CONNS = 4;
+  const FD_STORAGE_RETRIES = 3;
+  const FD_LOCK = 'stream-fast-download';
+  const fdChannel = ('BroadcastChannel' in window) ? new BroadcastChannel('stream-fast-download') : null;
+  const FD_UA = navigator.userAgent || '';
+  const FD_IS_IOS = /iPhone|iPad|iPod/i.test(FD_UA);
+  const FD_IN_TELEGRAM = ['TelegramWebview', 'TelegramWebviewProxy', 'TelegramWebviewProxyProto'].some(k => k in window);
+  const FD_IN_WEBVIEW = FD_IN_TELEGRAM || /; wv\\)/.test(FD_UA)
+    || (FD_IS_IOS && (!/Safari\\//.test(FD_UA) || /FBAN|FBAV|Instagram|Telegram|Line\\//i.test(FD_UA)));
+  const FD_BROWSER_NAME = FD_IS_IOS ? 'Safari' : 'Chrome';
+
+  function fdTargetFor(code, url, name) {
+    const u = new URL(url, window.location.origin);
+    u.searchParams.set('fd', '1');
+    return { id: String(code), key: 'fd_state_' + code, opfs: 'fd-' + code + '.part', url: u.toString(), name: name || 'video.mkv' };
+  }
+  let FD_T = fdTargetFor(SHORT_CODE, DL_URL, FILE_NAME);
+  let fdWorker = null, fdRunning = false, fdState = fdLoadState(), fdWake = null, fdSamples = [];
+  let fdNetNoteUntil = 0, fdNetNote = '', fdObjectUrl = null, fdCancelArmed = 0;
+  let fdLastDone = 0, fdStarting = false, fdLockRelease = null, fdBusyTimer = null;
+  let fdStorageRetries = 0, fdStorageRetryDone = 0, fdAutoRetry = false, fdStorageTimer = null;
+
+  function fdEl(id) { return document.getElementById(id); }
+  function fdLoadState() { try { return JSON.parse(localStorage.getItem(FD_T.key) || 'null'); } catch (_) { return null; } }
+  function fdSaveState() {
+    try {
+      if (fdState) localStorage.setItem(FD_T.key, JSON.stringify(fdState));
+      else localStorage.removeItem(FD_T.key);
+    } catch (_) {}
+  }
+  function fdDoneOf(st) { if (!st || !st.parts) return 0; let d = 0; for (const x of st.parts) d += x[1] - x[0]; return d; }
+  function fdBytes(n) {
+    if (!(n > 0)) return '0 MB';
+    if (n >= 1073741824) return (n / 1073741824).toFixed(2) + ' GB';
+    return (n / 1048576).toFixed(n >= 104857600 ? 0 : 1) + ' MB';
+  }
+  function fdTime(sec) {
+    if (!isFinite(sec) || sec <= 0) return '';
+    sec = Math.round(sec);
+    if (sec < 60) return sec + 's';
+    const m = Math.floor(sec / 60), s = sec % 60;
+    if (m < 60) return m + 'm ' + String(s).padStart(2, '0') + 's';
+    return Math.floor(m / 60) + 'h ' + String(m % 60).padStart(2, '0') + 'm';
+  }
+  function fdSaveName() {
+    return String(FD_T.name || 'video.mkv').replace(/[\\\\/:*?"<>|\\u0000-\\u001f]+/g, '_').trim() || 'video.mkv';
+  }
+  function fdTakeLock() {
+    return new Promise((resolve) => {
+      if (!(navigator.locks && navigator.locks.request)) { resolve(true); return; }
+      navigator.locks.request(FD_LOCK, { ifAvailable: true }, (lock) => {
+        if (!lock) { resolve(false); return; }
+        resolve(true);
+        return new Promise((done) => { fdLockRelease = done; });
+      }).catch(() => resolve(true));
+    });
+  }
+  function fdDropLock() { if (fdLockRelease) { fdLockRelease(); fdLockRelease = null; } }
+  async function fdLockHeld() {
+    try { const q = await navigator.locks.query(); return (q.held || []).some((l) => l.name === FD_LOCK); } catch (_) { return false; }
+  }
+  function fdAskWho() {
+    return new Promise((resolve) => {
+      if (!fdChannel) { resolve(null); return; }
+      const on = (e) => {
+        const m = e.data || {};
+        if (m.type === 'busy') { clearTimeout(t); fdChannel.removeEventListener('message', on); resolve(m); }
+      };
+      const t = setTimeout(() => { fdChannel.removeEventListener('message', on); resolve(null); }, 600);
+      fdChannel.addEventListener('message', on);
+      fdChannel.postMessage({ type: 'who' });
+    });
+  }
+  if (fdChannel) {
+    fdChannel.addEventListener('message', (e) => {
+      const m = e.data || {};
+      if (m.type === 'who' && fdRunning) {
+        const tot = (fdState && fdState.total) || 0;
+        fdChannel.postMessage({ type: 'busy', name: FD_T.name, key: FD_T.key, pct: tot ? Math.floor(fdLastDone * 100 / tot) : 0 });
+      }
+    });
+  }
+  function fdShowBusy(text, tone) {
+    const box = fdEl('fdBusy'), txt = fdEl('fdBusyText');
+    if (!box || !txt) return;
+    txt.textContent = text || '';
+    box.className = 'fd-busy' + (tone ? ' ' + tone : '');
+    box.hidden = !text;
+  }
+  async function fdTellBusy() {
+    const who = await fdAskWho();
+    let text = 'Another download is running in your other tab. Let it finish first, then tap Fast Download here.';
+    if (who && who.key === FD_T.key) text = 'This file is already downloading in your other tab. Please continue there.';
+    else if (who && who.name) text = 'Another download is running in your other tab ("' + who.name + '", ' + (who.pct || 0) + '%).';
+    fdShowBusy(text);
+    clearInterval(fdBusyTimer);
+    fdBusyTimer = setInterval(async () => {
+      if (!(await fdLockHeld())) {
+        clearInterval(fdBusyTimer); fdBusyTimer = null;
+        fdShowBusy('The other download has stopped. You can start this one now.', 'good');
+        setTimeout(() => { if (!fdBusyTimer && !fdRunning) fdShowBusy(''); }, 8000);
+      }
+    }, 2000);
+  }
+  async function fdWakeOn() {
+    try {
+      if (fdWake || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+      fdWake = await navigator.wakeLock.request('screen');
+      fdWake.addEventListener('release', () => { fdWake = null; });
+    } catch (_) {}
+  }
+  function fdWakeOff() { try { if (fdWake) fdWake.release(); } catch (_) {} fdWake = null; }
+  document.addEventListener('visibilitychange', () => { if (fdRunning && document.visibilityState === 'visible') fdWakeOn(); });
+  window.addEventListener('beforeunload', (e) => { if (fdRunning) { e.preventDefault(); e.returnValue = ''; } });
+
+  function fdSetStatus(text, tone) {
+    const st = fdEl('fdStatus');
+    if (!st) return;
+    st.textContent = text || '';
+    st.className = 'fd-status' + (tone ? ' ' + tone : '');
+  }
+  function fdRefreshStartButton() {
+    const title = fdEl('fdStartTitle'), sub = fdEl('fdStartSub');
+    if (!title || !sub) return;
+    if (FD_IN_WEBVIEW) {
+      title.textContent = 'Open in ' + FD_BROWSER_NAME + ' to download';
+      sub.textContent = 'Multi-stream Fast Download works in ' + FD_BROWSER_NAME;
+      return;
+    }
+    if (fdState && fdState.total && !fdState.complete) {
+      const pct = fdDoneOf(fdState) * 100 / fdState.total;
+      title.textContent = 'Resume Fast Download';
+      sub.textContent = pct.toFixed(0) + '% done · ' + fdBytes(fdDoneOf(fdState)) + ' of ' + fdBytes(fdState.total);
+    } else {
+      title.textContent = 'Fast Download';
+      sub.textContent = 'High-speed 4-connection high-speed download with pause & auto-resume';
+    }
+  }
+  function fdShow(mode, status) {
+    const panel = fdEl('fdPanel'), startBtn = fdEl('fdStartBtn');
+    if (!panel || !startBtn) return;
+    panel.hidden = mode === 'idle';
+    startBtn.hidden = mode !== 'idle';
+    fdEl('fdPauseBtn').hidden = !(mode === 'running' || mode === 'paused' || mode === 'error');
+    fdEl('fdPauseBtn').textContent = mode === 'running' ? 'Pause' : 'Resume';
+    fdEl('fdCancelBtn').hidden = !(mode === 'running' || mode === 'paused' || mode === 'error');
+    fdEl('fdCancelBtn').textContent = 'Cancel';
+    fdEl('fdSaveBtn').hidden = mode !== 'done';
+    fdEl('fdFreeBtn').hidden = mode !== 'done';
+    panel.dataset.mode = mode;
+    if (status != null) fdSetStatus(status, mode === 'error' ? 'bad' : mode === 'done' ? 'good' : '');
+    if (mode === 'idle') fdRefreshStartButton();
+  }
+  function fdDraw(done, total) {
+    const pct = total ? Math.min(100, done * 100 / total) : 0;
+    fdEl('fdPct').textContent = (pct >= 99.95 && done < total ? 99.9 : pct).toFixed(pct < 10 ? 1 : 0) + '%';
+    fdEl('fdBar').style.width = pct.toFixed(2) + '%';
+    fdEl('fdBarWrap').setAttribute('aria-valuenow', pct.toFixed(0));
+    fdEl('fdBytes').textContent = fdBytes(done) + ' of ' + (total ? fdBytes(total) : '…');
+    const now = Date.now();
+    fdSamples.push([now, done]);
+    while (fdSamples.length > 2 && now - fdSamples[0][0] > 6000) fdSamples.shift();
+    let speed = 0;
+    if (fdSamples.length > 1) {
+      const a = fdSamples[0], b = fdSamples[fdSamples.length - 1];
+      speed = (b[1] - a[1]) / Math.max(0.001, (b[0] - a[0]) / 1000);
+    }
+    if (fdRunning) {
+      fdEl('fdSpeed').textContent = (speed / 1048576).toFixed(1) + ' MB/s';
+      fdEl('fdEta').textContent = speed > 0 && total ? fdTime((total - done) / speed) + ' left' : '';
+    } else {
+      fdEl('fdSpeed').textContent = '';
+      fdEl('fdEta').textContent = '';
+    }
+  }
+  function fdOpenInBrowser() {
+    if (FD_IS_IOS) { window.location.href = 'x-safari-' + window.location.href; return; }
+    const target = window.location.host + window.location.pathname + window.location.search;
+    window.location.href = 'intent://' + target + '#Intent;scheme=https;package=com.android.chrome;end;';
+  }
+  function fdMakeWorker() {
+    const src = document.getElementById('fdWorkerSrc').textContent;
+    const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+    const w = new Worker(url);
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    w.onmessage = fdOnMessage;
+    w.onerror = (e) => {
+      fdStop();
+      fdShow('error', 'Fast Download stopped: ' + ((e && e.message) || 'browser error') + '. Tap Resume to try again.');
+    };
+    return w;
+  }
+  function fdStop() {
+    fdRunning = false;
+    fdDropLock();
+    fdWakeOff();
+    if (fdWorker) { try { fdWorker.terminate(); } catch (_) {} }
+    fdWorker = null;
+  }
+  async function fdRemoveTemp() {
+    try { const root = await navigator.storage.getDirectory(); await root.removeEntry(FD_T.opfs); } catch (_) {}
+  }
+  async function fdStart() {
+    if (FD_IN_WEBVIEW) { fdOpenInBrowser(); return; }
+    if (fdRunning) return;
+    clearTimeout(fdStorageTimer);
+    if (!fdAutoRetry) fdStorageRetries = 0;
+    fdAutoRetry = false;
+    if (!(navigator.storage && navigator.storage.getDirectory && window.Worker && window.ReadableStream)) {
+      const a = document.createElement('a'); a.href = DL_URL; a.setAttribute('download', ''); a.rel = 'noopener';
+      document.body.appendChild(a); a.click(); a.remove();
+      showToast('Started direct browser download');
+      return;
+    }
+    if (fdState && fdState.complete) { fdShow('done'); fdSave(); return; }
+    if (fdStarting) return;
+    fdStarting = true;
+    let free;
+    try { free = await fdTakeLock(); } finally { fdStarting = false; }
+    if (!free) { fdTellBusy(); return; }
+    clearInterval(fdBusyTimer); fdBusyTimer = null;
+    fdShowBusy('');
+    try { if (navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (_) {}
+    const resuming = !!(fdState && fdState.total);
+    fdRunning = true;
+    fdSamples = [];
+    fdNetNoteUntil = 0;
+    fdShow('running', resuming ? 'Resuming…' : 'Starting 6-stream download…');
+    fdDraw(fdDoneOf(fdState), (fdState && fdState.total) || 0);
+    fdWakeOn();
+    fdWorker = fdMakeWorker();
+    fdWorker.postMessage({
+      cmd: 'start', url: FD_T.url, opfsName: FD_T.opfs, conns: FD_CONNS,
+      total: resuming ? fdState.total : 0, parts: resuming ? fdState.parts : null
+    });
+  }
+  function fdPauseResume() {
+    if (fdRunning) {
+      if (fdWorker) fdWorker.postMessage({ cmd: 'pause' });
+      fdSetStatus('Pausing…');
+    } else {
+      fdStart();
+    }
+  }
+  async function fdCancel() {
+    const now = Date.now();
+    if (now - fdCancelArmed > 4000) {
+      fdCancelArmed = now;
+      fdEl('fdCancelBtn').textContent = 'Tap again to cancel';
+      setTimeout(() => { if (fdEl('fdCancelBtn') && fdEl('fdCancelBtn').textContent !== 'Cancel') fdEl('fdCancelBtn').textContent = 'Cancel'; }, 4000);
+      return;
+    }
+    fdCancelArmed = 0;
+    if (fdRunning && fdWorker) {
+      fdSetStatus('Cancelling…');
+      fdWorker.postMessage({ cmd: 'cancel' });
+      return;
+    }
+    await fdRemoveTemp();
+    fdState = null; fdSaveState(); fdShow('idle');
+  }
+  async function fdSave() {
+    if (FD_IN_WEBVIEW) { fdOpenInBrowser(); return; }
+    try {
+      fdSetStatus('Saving file to Downloads…');
+      const root = await navigator.storage.getDirectory();
+      const fh = await root.getFileHandle(FD_T.opfs);
+      const file = await fh.getFile();
+      if (!fdState || file.size !== fdState.total) throw new Error('size mismatch');
+      if (fdObjectUrl) URL.revokeObjectURL(fdObjectUrl);
+      fdObjectUrl = URL.createObjectURL(file);
+      const a = document.createElement('a');
+      a.href = fdObjectUrl; a.download = fdSaveName(); a.rel = 'noopener';
+      document.body.appendChild(a); a.click(); a.remove();
+      fdState.savedAt = Date.now(); fdSaveState();
+      fdShow('done', '✓ Saved! Check your Downloads folder. Tap "Free up space" to clear browser cache.');
+    } catch (_) {
+      fdState = null; fdSaveState();
+      fdShow('error', 'The downloaded file is missing from browser storage. Please download again.');
+      fdEl('fdPauseBtn').hidden = true;
+    }
+  }
+  async function fdFree() {
+    if (fdObjectUrl) { URL.revokeObjectURL(fdObjectUrl); fdObjectUrl = null; }
+    await fdRemoveTemp();
+    fdState = null; fdSaveState(); fdShow('idle');
+  }
+  function fdOnMessage(e) {
+    const m = e.data || {};
+    if (m.type === 'meta') {
+      fdState = { total: m.total, parts: m.parts, name: fdSaveName(), updated: Date.now() };
+      fdSaveState();
+      if (!fdNetNoteUntil) fdSetStatus('Downloading… keep this page open.');
+    } else if (m.type === 'progress') {
+      if (!fdRunning) return;
+      fdLastDone = m.done || 0;
+      if (fdStorageRetries && fdLastDone - fdStorageRetryDone > 268435456) fdStorageRetries = 0;
+      fdDraw(m.done, m.total);
+      if (Date.now() > fdNetNoteUntil) fdSetStatus('Downloading (' + (m.active || 1) + ' streams)… keep this page open.');
+      else fdSetStatus(fdNetNote, 'warn');
+    } else if (m.type === 'state') {
+      if (fdState) { fdState.parts = m.parts; fdState.updated = Date.now(); fdSaveState(); }
+    } else if (m.type === 'net') {
+      if (navigator.onLine === false) {
+        fdNetNote = 'Waiting for internet…';
+        fdNetNoteUntil = Date.now() + 5000;
+        fdSetStatus(fdNetNote, 'warn');
+      }
+    } else if (m.type === 'paused') {
+      fdStop();
+      if (m.total) { fdState = Object.assign(fdState || {}, { total: m.total, parts: m.parts, updated: Date.now() }); fdSaveState(); }
+      fdDraw(fdDoneOf(fdState), (fdState && fdState.total) || 0);
+      fdShow(fdState && fdState.total ? 'paused' : 'idle', 'Paused. Tap Resume to continue.');
+    } else if (m.type === 'cancelled') {
+      fdStop();
+      fdState = null; fdSaveState(); fdShow('idle');
+    } else if (m.type === 'complete') {
+      fdStop();
+      fdState = Object.assign(fdState || {}, { total: m.total, parts: m.parts, complete: true, updated: Date.now() });
+      fdSaveState();
+      fdDraw(m.total, m.total);
+      fdShow('done');
+      fdSave();
+    } else if (m.type === 'fatal') {
+      fdStop();
+      if (m.total && m.parts && m.parts.length) {
+        fdState = Object.assign(fdState || {}, { total: m.total, parts: m.parts, updated: Date.now() });
+        fdSaveState();
+      }
+      if (m.storage && fdState && fdState.total && fdStorageRetries < FD_STORAGE_RETRIES) {
+        fdStorageRetries += 1;
+        fdStorageRetryDone = fdDoneOf(fdState);
+        fdDraw(fdDoneOf(fdState), fdState.total);
+        fdShow('paused', 'Storage was busy. Retrying in 3 seconds…');
+        const target = FD_T;
+        clearTimeout(fdStorageTimer);
+        fdStorageTimer = setTimeout(() => { if (FD_T === target && !fdRunning) { fdAutoRetry = true; fdStart(); } }, 3000);
+        return;
+      }
+      fdShow('error', m.message || 'Download failed. Tap Resume or use Direct Download.');
+      if (!fdState || !fdState.total) fdEl('fdPauseBtn').hidden = true;
+    }
+  }
+
+  window.fdStart = fdStart;
+  window.fdPauseResume = fdPauseResume;
+  window.fdCancel = fdCancel;
+  window.fdSave = fdSave;
+  window.fdFree = fdFree;
+  window.__fdUpdateTarget = function(code, url, name) {
+    if (fdRunning) return;
+    FD_T = fdTargetFor(code, url, name);
+    fdState = fdLoadState();
+    if (fdState && fdState.complete) fdShow('done', 'Ready to save to Downloads.');
+    else if (fdState && fdState.total) { fdShow('paused', 'Paused. Tap Resume to continue.'); fdDraw(fdDoneOf(fdState), fdState.total); }
+    else fdShow('idle');
+  };
+
+  if (FD_IN_WEBVIEW) {
+    const hint = fdEl('fdInAppHint'), htxt = fdEl('fdInAppHintText');
+    if (hint && htxt) {
+      htxt.textContent = 'Opened inside an in-app browser. Open in ' + FD_BROWSER_NAME + ' for multi-stream Fast Download.';
+      hint.hidden = false;
+    }
+  }
+  if (fdState && fdState.complete) fdShow('done', 'Ready to save to Downloads.');
+  else if (fdState && fdState.total) { fdShow('paused', 'Paused. Tap Resume to continue.'); fdDraw(fdDoneOf(fdState), fdState.total); }
+  else fdShow('idle');
+})();
 // Below-player Quick Controls Dock (v170) - synced with #cxVideo & window.cxPlayer
 (function initBelowControlsDock() {
   const rewBtn = document.getElementById('belowRewBtn');
