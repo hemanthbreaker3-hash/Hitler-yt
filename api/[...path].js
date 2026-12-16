@@ -2195,6 +2195,11 @@ function renderTitleHtml(page, cloudflareUrl, filestoreUsername = "") {
     @media(max-width:600px){.notify-fab{left:12px;bottom:14px;padding:9px 13px;font-size:12px}}
 
     
+  
+  /* Hide legacy center overlays so cx-player handles center spinner/play/error cleanly */
+  .p4u-stage:has(.cxp) #playerLoading,
+  .p4u-stage:has(.cxp) #p4uFramePreview{display:none!important;opacity:0!important;pointer-events:none!important}
+
   /* CXPLAYER_STAGE_V166 */
   .p4u-stage .cx-host{position:absolute;inset:0;width:100%;height:100%;z-index:2;background:#000}
   .p4u-stage .cx-host video{width:100%;height:100%;display:block;background:#000}
@@ -5208,6 +5213,7 @@ document.addEventListener('webkitfullscreenchange', syncFullscreenUI);
   }
   syncBelowPlay();
   syncBelowSpeed();
+  window.addEventListener('cxplayer-ready', () => { syncBelowPlay(); syncBelowSpeed(); });
 
   rewBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -5671,8 +5677,12 @@ function recoverStream(url) {
   let seekDone = t <= 1;
   showLoading();
   try {
-    el.src = url;
-    if (typeof el.load === 'function') el.load();
+    if (window.cxPlayer && typeof window.cxPlayer.load === 'function') {
+      window.cxPlayer.load(url, { play: true, title: FILE_NAME || 'Video', fileKey: SHORT_CODE });
+      recoveryInFlight = false;
+      hideLoading();
+      return;
+    }
     const applyState = () => {
       try {
         el.muted = savedMuted;

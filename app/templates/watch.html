@@ -807,6 +807,11 @@
   .fd-notes li.warn{color:#fbbf24}
   [hidden]{display:none!important}
 
+  
+  /* Hide legacy center overlays so cx-player handles center spinner/play/error cleanly */
+  .p4u-stage:has(.cxp) #playerLoading,
+  .p4u-stage:has(.cxp) #p4uFramePreview{display:none!important;opacity:0!important;pointer-events:none!important}
+
   /* CXPLAYER_STAGE_V166 */
   .p4u-stage .cx-host{position:absolute;inset:0;width:100%;height:100%;z-index:2;background:#000}
   .p4u-stage .cx-host video{width:100%;height:100%;display:block;background:#000}
@@ -1293,10 +1298,8 @@ function loadStreamOnActive(url, resumeAt, toastMsg) {
     }
     window.cxPlayer.load(url, { play: true, title: FILE_NAME || 'Video', fileKey: SHORT_CODE });
     setTimeout(() => hideLoading(), 5000);
-  } else if (videoEl) {
-    videoEl.src = url;
-    if (typeof videoEl.load === 'function') videoEl.load();
-    setTimeout(() => hideLoading(), 4000);
+  } else if (typeof window.__bootCxPlayer === 'function') {
+    window.__bootCxPlayer();
   }
   if (toastMsg) showToast(toastMsg);
 }
@@ -2023,6 +2026,7 @@ document.addEventListener('webkitfullscreenchange', onNativeFsChange);
   }
   syncBelowPlay();
   syncBelowSpeed();
+  window.addEventListener('cxplayer-ready', () => { syncBelowPlay(); syncBelowSpeed(); });
 
   rewBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -2925,8 +2929,12 @@ function recoverStream(url) {
   let seekDone = t <= 1;
   showLoading();
   try {
-    el.src = url;
-    if (typeof el.load === 'function') el.load();
+    if (window.cxPlayer && typeof window.cxPlayer.load === 'function') {
+      window.cxPlayer.load(url, { play: true, title: FILE_NAME || 'Video', fileKey: SHORT_CODE });
+      recoveryInFlight = false;
+      hideLoading();
+      return;
+    }
     const applyState = () => {
       try {
         el.muted = savedMuted;
