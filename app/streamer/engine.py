@@ -37,7 +37,7 @@ _resolved_media_lock = asyncio.Lock()
 _resolution_locks: dict[tuple, asyncio.Lock] = {}
 
 # Short-lived in-memory LRU+TTL cache for 1 MiB Telegram chunks (accelerates 1DM/IDM overlapping ranges & video seeks)
-_HOT_CHUNK_MAX_ITEMS = 128
+_HOT_CHUNK_MAX_ITEMS = 256
 _HOT_CHUNK_TTL = 180.0
 _hot_chunk_cache: OrderedDict[tuple, tuple[bytes, float]] = OrderedDict()
 _hot_chunk_lock = asyncio.Lock()
@@ -696,36 +696,33 @@ async def media_streamer(
     total = end - start + 1
     active_pairs = _current_pairs()
 
-    # Tiny <=1 MiB range (e.g. moov/header probe): stream directly with fast multi-bot failover
+    # MOVI_PROXY_HOT_RANGE_V156: serve <=1 MiB Range requests from 1 MiB hot RAM cache + background prefetch ahead
     if total <= TG_CHUNK:
-        cur_pos = start
-        pair_idx = 0
-        max_switches = max(len(active_pairs) * 2, 4)
-        switches = 0
+        first_c = start // TG_CHUNK
+        last_c = end // TG_CHUNK
         try:
-            while cur_pos <= end:
+            cur_pairs = _current_pairs()
+            # Background-prefetch next 3 chunks across fastest helper bots so movi-player sequential ranges hit RAM in <1ms
+            if not is_download:
+                for p_off in range(1, 4):
+                    p_idx = last_c + p_off
+                    p_best = _pick_fastest_pair_idx(cur_pairs, offset=p_off)
+                    asyncio.create_task(
+                        _fetch_chunk_resilient(cur_pairs, p_idx, p_best, expected_full=False)
+                    )
+            for c_idx in range(first_c, last_c + 1):
                 cur_pairs = _current_pairs()
-                cur_client, cur_target = cur_pairs[pair_idx % len(cur_pairs)]
-                try:
-                    async for chunk in _download_byte_range(
-                        cur_client, cur_target, cur_pos, end,
-                        retry_limit=(1 if len(cur_pairs) > 1 else 3),
-                    ):
-                        if not chunk:
-                            continue
-                        cur_pos += len(chunk)
-                        yield chunk
+                best_idx = _pick_fastest_pair_idx(cur_pairs, offset=(c_idx - first_c))
+                raw = await _fetch_chunk_resilient(cur_pairs, c_idx, best_idx, expected_full=False)
+                if not raw:
                     break
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    switches += 1
-                    if cur_pos > end or switches > max_switches:
-                        raise
-                    logger.warning("Fast-range failover #%d at byte %d (%s): %s", switches, cur_pos, type(exc).__name__, exc)
-                    pair_idx += 1
-                    if len(cur_pairs) == 1:
-                        await asyncio.sleep(0.3)
+                c_start = c_idx * TG_CHUNK
+                s_off = max(0, start - c_start)
+                e_off = min(len(raw), end - c_start + 1)
+                if e_off > s_off:
+                    yield raw[s_off:e_off]
+                if len(raw) < TG_CHUNK:
+                    break
         finally:
             await _release_client(primary_client)
         return

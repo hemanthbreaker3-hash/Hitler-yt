@@ -921,11 +921,11 @@ let PROXY_STREAM_URL = PLAY_ORIGIN + '/stream/' + SHORT_CODE;
 let DIRECT_STREAM_URL = STREAM_ORIGIN + '/stream/' + SHORT_CODE;
 const HAS_DIRECT_TUNNEL = /^https:\/\//i.test(STREAM_ORIGIN) && !STREAM_ORIGIN.includes('vercel.app') && !STREAM_ORIGIN.includes('pages.dev') && !STREAM_ORIGIN.includes('ngrok');
 const IS_SAME_VPS_HOST = !PLAY_ORIGIN.includes('vercel.app') && !PLAY_ORIGIN.includes('pages.dev');
-let STREAM_URL = IS_SAME_VPS_HOST ? PROXY_STREAM_URL : (HAS_DIRECT_TUNNEL ? DIRECT_STREAM_URL : PROXY_STREAM_URL);
+/* MOVI_PROXY_STRICT_V156 */ let STREAM_URL = PROXY_STREAM_URL;
 const FILE_NAME = {{ file.filename|tojson }};
 const EXT_FILE_PART = '/' + encodeURIComponent(FILE_NAME || 'video.mkv');
 let EXTERNAL_STREAM_URL = (IS_SAME_VPS_HOST ? PROXY_STREAM_URL : DIRECT_STREAM_URL) + EXT_FILE_PART;
-let BACKEND_STREAM_URL = (DIRECT_STREAM_URL !== STREAM_URL) ? DIRECT_STREAM_URL : PROXY_STREAM_URL;
+let BACKEND_STREAM_URL = PROXY_STREAM_URL;
 let RESUME_KEY = 'ddstream:pos:' + SHORT_CODE;
 let pendingResume = 0;
 try { pendingResume = parseFloat(localStorage.getItem(RESUME_KEY)) || 0; } catch (_) {}
@@ -1102,8 +1102,8 @@ function goToGroupButton(gi, bi) {
   BUTTON_INDEX = bi;
   PROXY_STREAM_URL = PLAY_ORIGIN + '/stream/' + SHORT_CODE;
   DIRECT_STREAM_URL = STREAM_ORIGIN + '/stream/' + SHORT_CODE;
-  STREAM_URL = IS_SAME_VPS_HOST ? PROXY_STREAM_URL : (HAS_DIRECT_TUNNEL ? DIRECT_STREAM_URL : PROXY_STREAM_URL);
-  BACKEND_STREAM_URL = (DIRECT_STREAM_URL !== STREAM_URL) ? DIRECT_STREAM_URL : PROXY_STREAM_URL;
+  STREAM_URL = PROXY_STREAM_URL;
+  BACKEND_STREAM_URL = PROXY_STREAM_URL;
   EXTERNAL_STREAM_URL = (IS_SAME_VPS_HOST ? PROXY_STREAM_URL : DIRECT_STREAM_URL) + EXT_FILE_PART;
   DL_URL = DOWNLOADS_ENABLED
     ? (PLAY_ORIGIN + '/dl/' + SHORT_CODE)
@@ -1240,14 +1240,8 @@ function bindPlayerEvents(el) {
     if (el !== activeEl()) return;
     clearStallWatch();
 
-    if (!usedBackendFallback && BACKEND_STREAM_URL !== STREAM_URL) {
-      usedBackendFallback = true;
-      showToast('Trying direct backup stream…');
-      recoverStream(BACKEND_STREAM_URL);
-    } else {
-      hideLoading();
-      showToast('Stream error — tap Retry or use External Player');
-    }
+    hideLoading();
+    showToast('Stream error — tap Retry or use External Player');
   });
   el.addEventListener('loadedmetadata', () => {
     if (el === activeEl()) { hideLoading(); if (typeof window.__applySavedVol === 'function') window.__applySavedVol(); }
@@ -2714,21 +2708,8 @@ function cancelSpinShow() {
   hideLoading();
 }
 function clearStallWatch() { if (stallTimer) { clearTimeout(stallTimer); stallTimer = null; } }
-/* MOVI_ONLY_V155 */
 function scheduleStallRecovery() {
   clearStallWatch();
-  const el = activeEl();
-  if (!el || el.ended || recoveryInFlight || (el.paused === true && !isBuffering)) return;
-  stallTimer = setTimeout(() => {
-    const curEl = activeEl();
-    if (!curEl || curEl.ended || (curEl.paused === true && !isBuffering)) return;
-    if (Date.now() - lastProgressAt < 8000) { scheduleStallRecovery(); return; }
-    if (!usedBackendFallback && BACKEND_STREAM_URL && BACKEND_STREAM_URL !== STREAM_URL) {
-      usedBackendFallback = true;
-      showToast('Switching to backup stream…');
-      recoverStream(BACKEND_STREAM_URL);
-    }
-  }, 8000);
 }
 
 function recoverStream(url) {
@@ -3305,6 +3286,9 @@ function loadScript(src) {
           if (evt === 'playing' || evt === 'canplay' || evt === 'loadeddata' || evt === 'loadEnd') this._pendingSeekTime = null;
           if (evt === 'playing' || evt === 'canplay' || evt === 'seeked' || evt === 'pause' || evt === 'ended' || evt === 'loadEnd') {
             this._spin.classList.remove('on');
+          }
+          if ((evt === 'loadStart' || evt === 'loadedmetadata') && v.player && typeof v.player.setMaxBufferSize === 'function') {
+            try { v.player.setMaxBufferSize(96); } catch (_) {}
           }
           if (evt === 'play' || evt === 'playing') {
             this.classList.remove('cp-paused');
