@@ -734,7 +734,8 @@ async def media_streamer(
     def _target_window() -> int:
         n_pairs = len(_current_pairs())
         if is_download:
-            return min(total_chunks, max(n_pairs * 12, 24), MAX_DOWNLOAD_PREFETCH_WINDOW)
+            # Multi-connection downloaders open 4+ concurrent Range requests; keep per-stream window bounded to avoid Telegram DC saturation
+            return min(total_chunks, max(n_pairs * 4, 6), 32)
         return min(total_chunks, max(n_pairs * 8, 12), MAX_PREFETCH_WINDOW)
 
     in_flight: dict[int, asyncio.Task] = {}
@@ -768,7 +769,7 @@ async def media_streamer(
             cur_pairs_now = _current_pairs()
             if len(cur_pairs_now) > 1 and not task.done():
                 try:
-                    data = await asyncio.wait_for(asyncio.shield(task), timeout=1.2)
+                    data = await asyncio.wait_for(asyncio.shield(task), timeout=(3.5 if is_download else 1.5))
                 except asyncio.TimeoutError:
                     hedge_idx = _pick_fastest_pair_idx(cur_pairs_now, offset=(c_idx - first_chunk + 1))
                     hedge_task = asyncio.create_task(

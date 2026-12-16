@@ -953,13 +953,13 @@
       <div class="fd-card" id="fastDownloadCard">
         <div class="fd-head">
           <div class="fd-head-title">⚡ Fast Multi-Stream Download</div>
-          <span class="fd-badge">6× Split Range</span>
+          <span class="fd-badge">4× Split Range</span>
         </div>
         <button id="fdStartBtn" class="fd-main-btn" type="button" onclick="window.fdStart && window.fdStart()">
           <span class="fd-main-ic">⬇</span>
           <span class="fd-main-txt">
             <b id="fdStartTitle">Fast Download</b>
-            <small id="fdStartSub">High-speed 6-connection download with pause &amp; auto-resume</small>
+            <small id="fdStartSub">High-speed 4-stream parallel download with pause &amp; auto-resume</small>
           </span>
         </button>
         <div id="fdPanel" class="fd-panel" hidden>
@@ -3713,10 +3713,10 @@ window.__bootMoviPlayer();
 <script type="text/plain" id="fdWorkerSrc">
 'use strict';
 const MB = 1048576;
-const STALL_MS = 15000;
-const QUICK_MS = 8000;
-const HEADER_MS = 25000;
-const MIN_SPLIT = 8 * MB;
+const STALL_MS = 25000;
+const QUICK_MS = 15000;
+const HEADER_MS = 30000;
+const MIN_SPLIT = 4 * MB;
 
 let cfg = null;
 let handle = null;
@@ -3848,18 +3848,48 @@ async function runPart(part, first) {
             last = Date.now();
             limit = STALL_MS;
             const reader = res.body.getReader();
-            while (!stopped) {
-                const got = await reader.read();
-                if (got.done) break;
-                last = Date.now();
-                lastAny = last;
-                const room = part.e - part.p;
-                if (room <= 0) break;
-                const chunk = got.value.byteLength > room ? got.value.subarray(0, room) : got.value;
-                writeAt(chunk, part.p);
-                part.p += chunk.byteLength;
-                wrote += chunk.byteLength;
-                if (part.p >= part.e) break;
+            const FLUSH_SZ = 524288;
+            let buf = new Uint8Array(FLUSH_SZ);
+            let bufLen = 0;
+            const flushBuf = () => {
+                if (bufLen <= 0) return;
+                writeAt(buf.subarray(0, bufLen), part.p);
+                part.p += bufLen;
+                wrote += bufLen;
+                bufLen = 0;
+            };
+            try {
+                while (!stopped) {
+                    const got = await reader.read();
+                    if (got.done) break;
+                    last = Date.now();
+                    lastAny = last;
+                    const room = part.e - (part.p + bufLen);
+                    if (room <= 0) break;
+                    const chunk = got.value.byteLength > room ? got.value.subarray(0, room) : got.value;
+                    if (bufLen === 0 && chunk.byteLength >= FLUSH_SZ) {
+                        writeAt(chunk, part.p);
+                        part.p += chunk.byteLength;
+                        wrote += chunk.byteLength;
+                    } else if (bufLen + chunk.byteLength <= FLUSH_SZ) {
+                        buf.set(chunk, bufLen);
+                        bufLen += chunk.byteLength;
+                        if (bufLen >= FLUSH_SZ) flushBuf();
+                    } else {
+                        flushBuf();
+                        if (chunk.byteLength >= FLUSH_SZ) {
+                            writeAt(chunk, part.p);
+                            part.p += chunk.byteLength;
+                            wrote += chunk.byteLength;
+                        } else {
+                            buf.set(chunk, 0);
+                            bufLen = chunk.byteLength;
+                        }
+                    }
+                    if (part.p + bufLen >= part.e) break;
+                }
+            } finally {
+                flushBuf();
             }
             if (!stopped && part.p < part.e && wrote === 0) throw new Error('no data');
             fails = 0;
@@ -3982,7 +4012,7 @@ async function start(msg) {
 
     const tick = setInterval(() => {
         post('progress', { done: doneBytes(), total: total, active: busyCount(), reconnects: reconnects });
-    }, 500);
+    }, 250);
     const save = setInterval(() => {
         try { if (handle) handle.flush(); } catch (_) {}
         post('state', { parts: snapshot() });
@@ -4045,7 +4075,7 @@ self.onmessage = e => {
 /* FAST_DOWNLOAD_CONTROLLER_V165 */
 (function initFastDownloader() {
   if (!DOWNLOADS_ENABLED) return;
-  const FD_CONNS = 6;
+  const FD_CONNS = 4;
   const FD_STORAGE_RETRIES = 3;
   const FD_LOCK = 'stream-fast-download';
   const fdChannel = ('BroadcastChannel' in window) ? new BroadcastChannel('stream-fast-download') : null;
@@ -4180,7 +4210,7 @@ self.onmessage = e => {
       sub.textContent = pct.toFixed(0) + '% done · ' + fdBytes(fdDoneOf(fdState)) + ' of ' + fdBytes(fdState.total);
     } else {
       title.textContent = 'Fast Download';
-      sub.textContent = 'High-speed 6-connection download with pause & auto-resume';
+      sub.textContent = 'High-speed 4-stream parallel download with pause & auto-resume';
     }
   }
   function fdShow(mode, status) {
