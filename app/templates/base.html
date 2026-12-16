@@ -78,8 +78,13 @@ body {
   touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
   -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
+img, video, movi-player, custom-player, a { -webkit-user-drag: none; -webkit-touch-callout: none; }
+input, textarea, select, [contenteditable="true"] { -webkit-user-select: text !important; user-select: text !important; -webkit-touch-callout: default !important; }
 
 /* Futuristic Cyber-Mesh & Dual-Energy Ambient Glow */
 body::before {
@@ -1436,6 +1441,35 @@ body.is-watch-view .side-browse { display: none; }
   }
   document.addEventListener('pointerenter', onLinkHover, true);
   document.addEventListener('touchstart', onLinkHover, { passive: true, capture: true });
+})();
+</script>
+<script>
+/* APP_COPY_GUARD_V163 */
+(function(){
+  const isEditable = (el) => {
+    if (!el || !el.tagName) return false;
+    const t = el.tagName.toLowerCase();
+    return t === 'input' || t === 'textarea' || t === 'select' || !!el.isContentEditable;
+  };
+  ['contextmenu', 'copy', 'cut', 'selectstart', 'dragstart'].forEach((ev) => {
+    document.addEventListener(ev, (e) => {
+      if (isEditable(e.target)) return;
+      e.preventDefault();
+    }, { passive: false });
+  });
+  document.addEventListener('keydown', (e) => {
+    if (isEditable(e.target)) return;
+    const k = String(e.key || '').toLowerCase();
+    const mod = e.ctrlKey || e.metaKey;
+    if (
+      k === 'f12' ||
+      (mod && e.shiftKey && (k === 'i' || k === 'j' || k === 'c' || k === 'k')) ||
+      (mod && (k === 'u' || k === 's' || k === 'p' || k === 'c' || k === 'x' || k === 'a'))
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
 })();
 </script>
 </body>

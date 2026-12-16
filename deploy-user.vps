@@ -18,18 +18,18 @@ PROJECT_SLUG="${PROJECT_SLUG:-app}"
 mkdir -p "$HOME/.local/bin" "$SCRIPT_DIR/logs"
 export PATH="$HOME/.local/bin:$PATH"
 
-# 0. Stop any previous user-local instance FIRST so its port is freed before port selection
+# 0. Keep any running user-local instance ONLINE while preparing dependencies & new build
 PID_FILE="$SCRIPT_DIR/.user-bot.pid"
 LOG_FILE="$SCRIPT_DIR/logs/user-bot.log"
+OLD_PID=""
 if [ -f "$PID_FILE" ]; then
-  OLD_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
-  if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
-    info "Stopping previous user-local instance (PID $OLD_PID)..."
-    kill "$OLD_PID" 2>/dev/null || true
-    sleep 2
-    kill -9 "$OLD_PID" 2>/dev/null || true
+  _CAND_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
+  if [ -n "$_CAND_PID" ] && kill -0 "$_CAND_PID" 2>/dev/null; then
+    OLD_PID="$_CAND_PID"
+    info "Keeping live instance (PID $OLD_PID) online during dependency/build update..."
+  else
+    rm -f "$PID_FILE"
   fi
-  rm -f "$PID_FILE"
 fi
 
 # 1. Auto-create minimal config.py if missing
@@ -306,12 +306,22 @@ elif [ -f "$SCRIPT_DIR/.env" ]; then
 fi
 # shellcheck disable=SC1091
 source "$SCRIPT_DIR/venv/bin/activate"
-exec python -m uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-${BASE_URL_PORT:-8000}}"
+exec python -m uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-${BASE_URL_PORT:-8000}}" --backlog 4096 --timeout-keep-alive 120 --loop auto --http auto
 EOF_RUN
 chmod +x "$SCRIPT_DIR/run-user.sh"
 
-# 6. Start in background with nohup + PID/log tracking
-info "Starting application in background via ./run-user.sh ..."
+# 6. Swap live process only after all dependencies & scripts are ready
+if [ -n "${OLD_PID:-}" ] && kill -0 "$OLD_PID" 2>/dev/null; then
+  info "Gracefully swapping previous instance (PID $OLD_PID)..."
+  kill "$OLD_PID" 2>/dev/null || true
+  for _ in 1 2 3 4 5; do
+    kill -0 "$OLD_PID" 2>/dev/null || break
+    sleep 1
+  done
+  kill -9 "$OLD_PID" 2>/dev/null || true
+  rm -f "$PID_FILE"
+fi
+info "Starting updated application in background via ./run-user.sh ..."
 nohup bash "$SCRIPT_DIR/run-user.sh" > "$LOG_FILE" 2>&1 &
 NEW_PID="$!"
 echo "$NEW_PID" > "$PID_FILE"

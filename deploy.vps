@@ -263,8 +263,39 @@ PY
 
 info "Validating Docker Compose configuration (project=${COMPOSE_PROJECT_NAME})..."
 "${COMPOSE[@]}" config --quiet || die "Compose configuration is invalid. Check .env and docker-compose.yml."
-info "Building and starting HITLER YT..."
-"${COMPOSE[@]}" up -d --build --remove-orphans
+info "Pre-building updated image while live site stays online..."
+"${COMPOSE[@]}" build
+
+# Zero-downtime blue/green swap when Caddy & a live web container are already serving
+_CUR_WEB_ID="$("${COMPOSE[@]}" ps -q web 2>/dev/null | head -n1 || true)"
+_CADDY_CONF="/etc/caddy/conf.d/${PROJECT_SLUG}.caddy"
+_STAGED_NEXT=""
+if [ -n "$_CUR_WEB_ID" ] && [ -f "$_CADDY_CONF" ] && command -v caddy >/dev/null 2>&1 && systemctl is-active --quiet caddy 2>/dev/null; then
+  _LIVE_PORT="$(grep -Eo '127\.0\.0\.1:[0-9]+' "$_CADDY_CONF" | head -n1 | cut -d: -f2 || echo 8000)"
+  _STAGE_PORT=$((_LIVE_PORT + 1))
+  _IMG_NAME="$("${DOCKER[@]}" inspect -f '{{.Config.Image}}' "$_CUR_WEB_ID" 2>/dev/null || true)"
+  if [ -n "$_IMG_NAME" ]; then
+    info "Staging zero-downtime instance on 127.0.0.1:${_STAGE_PORT} while users stay online..."
+    _STAGED_NEXT="${PROJECT_SLUG}-web-next"
+    "${DOCKER[@]}" rm -f "$_STAGED_NEXT" >/dev/null 2>&1 || true
+    if "${DOCKER[@]}" run -d --name "$_STAGED_NEXT" --env-file .env -p "127.0.0.1:${_STAGE_PORT}:${_LIVE_PORT}" "$_IMG_NAME" >/dev/null 2>&1; then
+      for _ in $(seq 1 45); do
+        if curl -fsS --max-time 2 "http://127.0.0.1:${_STAGE_PORT}/health" >/dev/null 2>&1; then
+          sed -i -E "s/127\.0\.0\.1:[0-9]+/127.0.0.1:${_STAGE_PORT}/g" "$_CADDY_CONF"
+          run_root systemctl reload caddy >/dev/null 2>&1 || true
+          info "Traffic seamlessly shifted to staging port ${_STAGE_PORT}; swapping primary container..."
+          break
+        fi
+        sleep 2
+      done
+    else
+      _STAGED_NEXT=""
+    fi
+  fi
+fi
+
+info "Updating live container with zero build downtime..."
+"${COMPOSE[@]}" up -d --no-build --remove-orphans
 
 eval "$(python3 - <<'PY'
 import json, pathlib, shlex
@@ -287,6 +318,12 @@ PROVIDER="${TUNNEL_PROVIDER:-${PROVIDER:-cloudflare}}"
 info "Waiting up to 180 seconds for http://127.0.0.1:${PORT_VALUE}/health ..."
 for _ in $(seq 1 90); do
   if curl -fsS "http://127.0.0.1:${PORT_VALUE}/health" >/dev/null 2>&1; then
+    if [ -n "${_STAGED_NEXT:-}" ] && [ -f "${_CADDY_CONF:-}" ]; then
+      sed -i -E "s/127\.0\.0\.1:[0-9]+/127.0.0.1:${PORT_VALUE}/g" "$_CADDY_CONF"
+      run_root systemctl reload caddy >/dev/null 2>&1 || true
+      "${DOCKER[@]}" rm -f "$_STAGED_NEXT" >/dev/null 2>&1 || true
+      info "Traffic restored to primary port ${PORT_VALUE} with zero downtime."
+    fi
     info "Web health check passed on port ${PORT_VALUE} (DNS_PROVIDER=${DNS_MODE})."
     info "Admin dashboard: /panel (username: admin; password stored in .env as ADMIN_PANEL_TOKEN)."
     "${COMPOSE[@]}" ps
@@ -408,18 +445,35 @@ PY_DYN6
         if [ ! -f /etc/caddy/Caddyfile ] || ! grep -q 'conf\.d/\*\.caddy' /etc/caddy/Caddyfile 2>/dev/null; then
           printf "import /etc/caddy/conf.d/*.caddy\n" | run_root tee /etc/caddy/Caddyfile >/dev/null
         fi
+        # High-speed TCP BBR & socket buffer tuning
+        if [ -w /proc/sys/net/ipv4/tcp_congestion_control ] || command -v sysctl >/dev/null 2>&1; then
+          cat << 'SYSCTL_EOF' | run_root tee /etc/sysctl.d/99-stream-bbr.conf >/dev/null 2>&1 || true
+net.core.default_qdisc = fq
+net.ipv4.tcp_congestion_control = bbr
+net.ipv4.tcp_fastopen = 3
+net.ipv4.tcp_slow_start_after_idle = 0
+net.core.rmem_max = 16777216
+net.core.wmem_max = 16777216
+net.ipv4.tcp_rmem = 4096 87380 16777216
+net.ipv4.tcp_wmem = 4096 65536 16777216
+net.core.somaxconn = 8192
+net.core.netdev_max_backlog = 16384
+fs.file-max = 2097152
+SYSCTL_EOF
+          run_root sysctl --system >/dev/null 2>&1 || true
+        fi
         SITE_CONF=""
         if [ -n "$DUCK_DOM" ] && [ -n "$DUCK_TOK" ]; then
           info "Configuring Caddy (/etc/caddy/conf.d/${PROJECT_SLUG}.caddy): ${DUCK_DOM}.duckdns.org -> 127.0.0.1:${PORT_VALUE}"
-          SITE_CONF+="${DUCK_DOM}.duckdns.org {\n    encode zstd gzip\n    reverse_proxy 127.0.0.1:${PORT_VALUE} {\n        flush_interval -1\n    }\n}\n\n"
+          SITE_CONF+="${DUCK_DOM}.duckdns.org {\n    reverse_proxy 127.0.0.1:${PORT_VALUE} {\n        flush_interval -1\n        transport http {\n            keepalive 120s\n            keepalive_idle_conns 256\n            read_buffer 65536\n            write_buffer 65536\n            dial_timeout 5s\n        }\n    }\n}\n\n"
         fi
         if [ -n "$DYNU_HOST" ]; then
           info "Configuring Caddy (/etc/caddy/conf.d/${PROJECT_SLUG}.caddy): ${DYNU_HOST} -> 127.0.0.1:${PORT_VALUE}"
-          SITE_CONF+="${DYNU_HOST} {\n    encode zstd gzip\n    reverse_proxy 127.0.0.1:${PORT_VALUE} {\n        flush_interval -1\n    }\n}\n\n"
+          SITE_CONF+="${DYNU_HOST} {\n    reverse_proxy 127.0.0.1:${PORT_VALUE} {\n        flush_interval -1\n        transport http {\n            keepalive 120s\n            keepalive_idle_conns 256\n            read_buffer 65536\n            write_buffer 65536\n            dial_timeout 5s\n        }\n    }\n}\n\n"
         fi
         if [ -n "$DYN6_ZONE" ] && [ -n "$DYN6_TOK" ]; then
           info "Configuring Caddy (/etc/caddy/conf.d/${PROJECT_SLUG}.caddy): ${DYN6_ZONE} -> 127.0.0.1:${PORT_VALUE}"
-          SITE_CONF+="${DYN6_ZONE} {\n    encode zstd gzip\n    reverse_proxy 127.0.0.1:${PORT_VALUE} {\n        flush_interval -1\n    }\n}\n\n"
+          SITE_CONF+="${DYN6_ZONE} {\n    reverse_proxy 127.0.0.1:${PORT_VALUE} {\n        flush_interval -1\n        transport http {\n            keepalive 120s\n            keepalive_idle_conns 256\n            read_buffer 65536\n            write_buffer 65536\n            dial_timeout 5s\n        }\n    }\n}\n\n"
         fi
         printf "%b" "$SITE_CONF" | run_root tee "/etc/caddy/conf.d/${PROJECT_SLUG}.caddy" >/dev/null
         run_root systemctl enable --now caddy >/dev/null 2>&1 || true

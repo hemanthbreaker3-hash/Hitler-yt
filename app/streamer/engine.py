@@ -25,9 +25,9 @@ logger = logging.getLogger(__name__)
 
 TG_CHUNK = 1024 * 1024
 DEFAULT_CHUNK = 4 * TG_CHUNK
-MAX_CONCURRENT_PER_CLIENT = 192
-MAX_PREFETCH_WINDOW = 48
-MAX_DOWNLOAD_PREFETCH_WINDOW = 96
+MAX_CONCURRENT_PER_CLIENT = 256
+MAX_PREFETCH_WINDOW = 64
+MAX_DOWNLOAD_PREFETCH_WINDOW = 128
 MEDIA_TARGET_CACHE_TTL = 1800
 
 # Maps (target_chat, target_msg, file_id) -> (list[(Client, msg)], expires_at, live_client_count)
@@ -37,7 +37,7 @@ _resolved_media_lock = asyncio.Lock()
 _resolution_locks: dict[tuple, asyncio.Lock] = {}
 
 # Short-lived in-memory LRU+TTL cache for 1 MiB Telegram chunks (accelerates 1DM/IDM overlapping ranges & video seeks)
-_HOT_CHUNK_MAX_ITEMS = 256
+_HOT_CHUNK_MAX_ITEMS = 384
 _HOT_CHUNK_TTL = 180.0
 _hot_chunk_cache: OrderedDict[tuple, tuple[bytes, float]] = OrderedDict()
 _hot_chunk_lock = asyncio.Lock()
@@ -702,14 +702,14 @@ async def media_streamer(
         last_c = end // TG_CHUNK
         try:
             cur_pairs = _current_pairs()
-            # Background-prefetch next 4 chunks across fastest helper bots so movi-player sequential ranges hit RAM in <1ms
-            if not is_download:
-                for p_off in range(1, 5):
-                    p_idx = last_c + p_off
-                    p_best = _pick_fastest_pair_idx(cur_pairs, offset=p_off)
-                    asyncio.create_task(
-                        _fetch_chunk_resilient(cur_pairs, p_idx, p_best, expected_full=False)
-                    )
+            # Background-prefetch next chunks across fastest helper bots so sequential/multi-conn ranges hit RAM in <1ms
+            prefetch_cnt = 7 if is_download else 5
+            for p_off in range(1, prefetch_cnt):
+                p_idx = last_c + p_off
+                p_best = _pick_fastest_pair_idx(cur_pairs, offset=p_off)
+                asyncio.create_task(
+                    _fetch_chunk_resilient(cur_pairs, p_idx, p_best, expected_full=False)
+                )
             for c_idx in range(first_c, last_c + 1):
                 cur_pairs = _current_pairs()
                 best_idx = _pick_fastest_pair_idx(cur_pairs, offset=(c_idx - first_c))
@@ -768,7 +768,7 @@ async def media_streamer(
             cur_pairs_now = _current_pairs()
             if len(cur_pairs_now) > 1 and not task.done():
                 try:
-                    data = await asyncio.wait_for(asyncio.shield(task), timeout=3.0)
+                    data = await asyncio.wait_for(asyncio.shield(task), timeout=1.2)
                 except asyncio.TimeoutError:
                     hedge_idx = _pick_fastest_pair_idx(cur_pairs_now, offset=(c_idx - first_chunk + 1))
                     hedge_task = asyncio.create_task(
@@ -881,7 +881,7 @@ async def get_streaming_response(
     content_length = end - start + 1
     # Streams: no-store so proxies/players do not cache partial ranges incorrectly.
     # Full downloads may be briefly cached.
-    if is_download and not partial:
+    if is_download:
         cache_control = "public, max-age=3600, no-transform"
     else:
         cache_control = "no-store, no-transform, must-revalidate"
@@ -900,6 +900,8 @@ async def get_streaming_response(
         "X-Content-Type-Options": "nosniff",
         "X-Accel-Buffering": "no",
         "X-Download-Options": "noopen",
+        "Vary": "Range",
+        "Timing-Allow-Origin": "*",
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
         "Access-Control-Allow-Headers": "Range, Content-Type, Accept, Origin",
