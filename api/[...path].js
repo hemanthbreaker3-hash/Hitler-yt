@@ -4680,7 +4680,7 @@ document.getElementById('pcRetryBtn')?.addEventListener('click', (e) => {
   stallRetries = 0;
   recoveryInFlight = false;
   clearStallWatch();
-  if (!customElements.get('custom-player')) {
+  if (!window.cxPlayer) {
     try {
       const params = new URLSearchParams(location.search);
       const explicitB = params.get('b');
@@ -5812,7 +5812,8 @@ window.__bootCxPlayer = async function bootCxPlayer() {
     const onReady = () => { if (!gotMeta) { gotMeta = true; hideLoading(); } };
     ['loadedmetadata', 'loadeddata', 'canplay', 'playing'].forEach((ev) => videoEl.addEventListener(ev, onReady, { once: true }));
     videoEl.addEventListener('timeupdate', () => { if (!gotMeta && Number(videoEl.currentTime || 0) > 0.05) onReady(); });
-    window.cxPlayer.load(STREAM_URL, { play: true, title: FILE_NAME || 'Video', fileKey: SHORT_CODE });
+    try { window.dispatchEvent(new Event('cxplayer-ready')); sessionStorage.removeItem('cxRepair'); } catch (_) {}
+      window.cxPlayer.load(STREAM_URL, { play: true, title: FILE_NAME || 'Video', fileKey: SHORT_CODE });
     setTimeout(() => { if (!gotMeta) hideLoading(); }, 18000);
   } catch (_) {
     hideLoading();

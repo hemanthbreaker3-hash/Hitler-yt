@@ -1837,7 +1837,7 @@ document.getElementById('pcFitBtn')?.addEventListener('click', (e) => {
 document.getElementById('pcRetryBtn')?.addEventListener('click', (e) => {
   e.stopPropagation(); closeAllPlayerPops();
   stallRetries = 0; recoveryInFlight = false; clearStallWatch();
-  if (!customElements.get('custom-player')) {
+  if (!window.cxPlayer) {
     if (typeof window.__bootMoviPlayer === 'function') window.__bootMoviPlayer();
     else showToast('HITLER YT Player is still loading — please wait a moment');
     return;
@@ -3246,6 +3246,7 @@ function loadScript(src) {
         if (typeof window.__onMediaEnded === 'function') window.__onMediaEnded();
       });
 
+      try { window.dispatchEvent(new Event('cxplayer-ready')); sessionStorage.removeItem('cxRepair'); } catch (_) {}
       window.cxPlayer.load(STREAM_URL, { play: true, title: FILE_NAME || 'Video', fileKey: SHORT_CODE });
       setTimeout(() => { if (!gotMeta) hideLoading(); }, 18000);
     } catch (e) {
