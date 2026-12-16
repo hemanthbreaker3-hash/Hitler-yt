@@ -608,6 +608,62 @@ async def _fetch_chunk_resilient(
     raise err
 
 
+
+async def _fetch_chunk_block_resilient(
+    pairs: list[tuple[Client, object]],
+    start_chunk: int,
+    chunk_count: int,
+    preferred_idx: int,
+) -> list[bytes]:
+    """Fetch `chunk_count` consecutive 1 MiB Telegram chunks in one pipelined stream_media call (no RAM cache bloat)."""
+    num_pairs = len(pairs)
+    max_attempts = max(num_pairs + 2, 4)
+    block_timeout = max(16.0, chunk_count * 6.0)
+    last_exc: Exception | None = None
+
+    for attempt in range(max_attempts):
+        client, target = pairs[(preferred_idx + attempt) % num_pairs]
+        if not getattr(client, "is_connected", True):
+            continue
+        _t0 = time.monotonic()
+        async with _work_lock:
+            _work_loads[_cid(client)] = _work_loads.get(_cid(client), 0) + 1
+        try:
+            async def _read_block() -> list[bytes]:
+                out: list[bytes] = []
+                buf = bytearray()
+                async for raw in client.stream_media(target, offset=start_chunk, limit=chunk_count):
+                    if not raw:
+                        continue
+                    buf.extend(raw)
+                    while len(buf) >= TG_CHUNK:
+                        out.append(bytes(buf[:TG_CHUNK]))
+                        del buf[:TG_CHUNK]
+                if buf:
+                    out.append(bytes(buf))
+                return out
+
+            chunks = await asyncio.wait_for(_read_block(), timeout=block_timeout)
+            if not chunks:
+                raise IOError(f"Empty block at chunk {start_chunk}")
+            _record_client_latency(client, (time.monotonic() - _t0) * 1000.0 / max(len(chunks), 1), failed=False)
+            return chunks
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            _record_client_latency(client, (time.monotonic() - _t0) * 1000.0, failed=True)
+            last_exc = exc
+            is_flood = "flood" in type(exc).__name__.lower() or "flood_wait" in str(exc).lower()
+            if is_flood and attempt + 1 < max_attempts:
+                continue
+            if attempt + 1 < max_attempts:
+                await asyncio.sleep(min(0.25 * (attempt + 1), 2.0))
+        finally:
+            await _release_client(client)
+
+    raise IOError(f"Failed to fetch block at chunk {start_chunk} across {num_pairs} clients: {last_exc}")
+
+
 async def _download_byte_range(client: Client, media_target, start: int, end: int, retry_limit: int = 6):
     """Yield an exact byte range and resume Telegram reads after transient interruptions."""
     if end < start:
@@ -724,6 +780,62 @@ async def media_streamer(
                 if len(raw) < TG_CHUNK:
                     break
         finally:
+            await _release_client(primary_client)
+        return
+
+    # Fast sustained multi-stream download path: pipeline 4 MiB blocks with bounded lookahead & zero RAM cache bloat
+    if is_download:
+        first_chunk = start // TG_CHUNK
+        last_chunk = end // TG_CHUNK
+        BLOCK_CHUNKS = 4
+        blocks: list[tuple[int, int]] = []
+        c = first_chunk
+        while c <= last_chunk:
+            cnt = min(BLOCK_CHUNKS, last_chunk - c + 1)
+            blocks.append((c, cnt))
+            c += cnt
+
+        lookahead = min(len(blocks), max(len(_current_pairs()) * 2, 2), 4)
+        in_flight_blk: dict[int, asyncio.Task] = {}
+        next_blk = 0
+
+        def _sched_blk(b_i: int) -> None:
+            sc, cnt = blocks[b_i]
+            cp = _current_pairs()
+            p_idx = _pick_fastest_pair_idx(cp, offset=b_i)
+            in_flight_blk[b_i] = asyncio.create_task(
+                _fetch_chunk_block_resilient(cp, sc, cnt, p_idx)
+            )
+
+        try:
+            while next_blk < len(blocks) and len(in_flight_blk) < lookahead:
+                _sched_blk(next_blk)
+                next_blk += 1
+
+            for b_i, (sc, cnt) in enumerate(blocks):
+                task = in_flight_blk.pop(b_i)
+                while next_blk < len(blocks) and len(in_flight_blk) < lookahead:
+                    _sched_blk(next_blk)
+                    next_blk += 1
+                chunk_list = await task
+                for off_i, data in enumerate(chunk_list):
+                    c_idx = sc + off_i
+                    s_off = (start - c_idx * TG_CHUNK) if c_idx == first_chunk else 0
+                    e_off = (end - c_idx * TG_CHUNK + 1) if c_idx == last_chunk else len(data)
+                    piece = data[s_off:e_off]
+                    if piece:
+                        yield piece
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.error("Error during fast download transfer: %s", exc)
+            raise
+        finally:
+            if in_flight_blk:
+                for t in in_flight_blk.values():
+                    if not t.done():
+                        t.cancel()
+                await asyncio.gather(*in_flight_blk.values(), return_exceptions=True)
             await _release_client(primary_client)
         return
 
