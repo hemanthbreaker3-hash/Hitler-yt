@@ -3358,12 +3358,24 @@ function loadScript(src) {
         'trackschange', 'audiotrackchange', 'subtitletrackchange',
         'loadStart', 'loadEnd', 'bufferUpdate'
       ];
+      this._lastAdvTime = -1;
       forward.forEach((evt) => {
         v.addEventListener(evt, () => {
-          if (evt === 'waiting' || evt === 'stalled' || evt === 'seeking' || evt === 'loadStart') this._spin.classList.add('on');
+          const curNow = Number(v.currentTime || 0);
+          if (evt === 'waiting' || evt === 'stalled' || evt === 'seeking') {
+            this._spin.classList.add('on');
+          } else if (evt === 'loadStart' && (v.paused || curNow <= 0.05)) {
+            this._spin.classList.add('on');
+          }
           if (evt === 'playing' || evt === 'canplay' || evt === 'loadeddata' || evt === 'loadEnd') this._pendingSeekTime = null;
-          if (evt === 'playing' || evt === 'canplay' || evt === 'seeked' || evt === 'pause' || evt === 'ended' || evt === 'loadEnd') {
+          if (evt === 'playing' || evt === 'canplay' || evt === 'canplaythrough' || evt === 'loadeddata' || evt === 'seeked' || evt === 'pause' || evt === 'ended' || evt === 'loadEnd') {
             this._spin.classList.remove('on');
+          }
+          if (evt === 'timeupdate') {
+            if (Math.abs(curNow - (this._lastAdvTime || 0)) > 0.05) {
+              this._lastAdvTime = curNow;
+              this._spin.classList.remove('on');
+            }
           }
           if ((evt === 'loadStart' || evt === 'loadedmetadata') && v.player && typeof v.player.setMaxBufferSize === 'function') {
             try { v.player.setMaxBufferSize(96); } catch (_) {}
@@ -4734,6 +4746,8 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
     mp.addEventListener('loadedmetadata', onReady, { once: true });
     mp.addEventListener('loadeddata', onReady, { once: true });
     mp.addEventListener('canplay', onReady, { once: true });
+    mp.addEventListener('playing', onReady, { once: true });
+    mp.addEventListener('timeupdate', () => { if (!gotMeta && Number(mp.currentTime || 0) > 0.05) onReady(); });
     let initialSrc = STREAM_URL;
 
     /* MOVI_V157 */
