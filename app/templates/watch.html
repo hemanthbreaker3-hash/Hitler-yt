@@ -3338,6 +3338,13 @@ function loadScript(src) {
         });
       });
 
+      try {
+        if (v.player && typeof v.player.on === 'function') {
+          v.player.on('tracksChange', () => this._syncNativeTracks());
+          v.player.on('audioTrackChange', () => this._syncNativeTracks());
+          v.player.on('subtitleTrackChange', () => this._syncNativeTracks());
+        }
+      } catch (_) {}
       /* STRICT_MOVI_V152 */
       v.addEventListener('error', () => {
         this._spin.classList.remove('on');
@@ -4511,10 +4518,18 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
     mp.addEventListener('canplay', onReady, { once: true });
     let initialSrc = STREAM_URL;
 
+    /* MOVI_V157 */
     if (mp.src !== initialSrc) mp.src = initialSrc;
+    if (typeof mp.load === 'function') { try { mp.load(); } catch (_) {} }
+    setTimeout(() => {
+      if (!gotMeta) {
+        syncPlayUI();
+        showToast('Still buffering stream…');
+      }
+    }, 12000);
     setTimeout(() => {
       if (!gotMeta) { hideLoading(); syncPlayUI(); }
-    }, 6000);
+    }, 25000);
     (typeof mp.play === 'function' ? mp.play() : null)?.catch(() => {
       try {
         mp.muted = true;

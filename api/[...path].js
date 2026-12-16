@@ -5394,6 +5394,13 @@ function loadScript(src) { return new Promise((res, rej) => { const s = document
         });
       });
 
+      try {
+        if (v.player && typeof v.player.on === 'function') {
+          v.player.on('tracksChange', () => this._syncNativeTracks());
+          v.player.on('audioTrackChange', () => this._syncNativeTracks());
+          v.player.on('subtitleTrackChange', () => this._syncNativeTracks());
+        }
+      } catch (_) {}
       /* STRICT_MOVI_V152 */
       v.addEventListener('error', () => {
         this._spin.classList.remove('on');
@@ -6562,10 +6569,18 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
     mp.addEventListener('canplay', onReady, { once: true });
     let initialSrc = STREAM_URL;
 
+    /* MOVI_V157 */
     if (mp.src !== initialSrc) mp.src = initialSrc;
+    if (typeof mp.load === 'function') { try { mp.load(); } catch (_) {} }
+    setTimeout(() => {
+      if (!gotMeta) {
+        syncPlayUI();
+        showToast('Still buffering stream…');
+      }
+    }, 12000);
     setTimeout(() => {
       if (!gotMeta) { hideLoading(); syncPlayUI(); }
-    }, 6000);
+    }, 25000);
     (typeof mp.play === 'function' ? mp.play() : null)?.catch(() => {
       try {
         mp.muted = true;
@@ -8158,7 +8173,22 @@ export default async function handler(req, res) {
           'x-forwarded-proto': 'https',
           'ngrok-skip-browser-warning': '1',
         };
-        if (req.headers.range) headers.range = req.headers.range;
+        if (pathname.startsWith('/stream/') && req.method === 'GET') {
+          const rawR = String(req.headers.range || '').trim();
+          const mR = rawR.match(/^bytes=(\d+)-(\d*)$/i);
+          if (mR) {
+            const rStart = parseInt(mR[1], 10);
+            const rEnd = mR[2] ? parseInt(mR[2], 10) : -1;
+            const maxEnd = rStart + (2 * 1024 * 1024) - 1;
+            headers.range = 'bytes=' + rStart + '-' + ((rEnd >= rStart && rEnd <= maxEnd) ? rEnd : maxEnd);
+          } else if (!rawR) {
+            headers.range = 'bytes=0-' + ((2 * 1024 * 1024) - 1);
+          } else {
+            headers.range = rawR;
+          }
+        } else if (req.headers.range) {
+          headers.range = req.headers.range;
+        }
         if (req.headers['if-range']) headers['if-range'] = req.headers['if-range'];
         if (req.headers['content-type']) headers['content-type'] = req.headers['content-type'];
 
@@ -8208,7 +8238,7 @@ export default async function handler(req, res) {
               backendRes.resume();
               return;
             }
-            try { clientReq.setTimeout(0); } catch (_) {}
+            try { clientReq.setTimeout(0); if (res.socket) res.socket.setNoDelay(true); } catch (_) {}
             backendRes.pipe(res);
           }
         );

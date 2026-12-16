@@ -696,15 +696,15 @@ async def media_streamer(
     total = end - start + 1
     active_pairs = _current_pairs()
 
-    # MOVI_PROXY_HOT_RANGE_V156: serve <=1 MiB Range requests from 1 MiB hot RAM cache + background prefetch ahead
-    if total <= TG_CHUNK:
+    # MOVI_PROXY_2MB_HOT_V157: serve <=2 MiB Range requests from 1 MiB hot RAM cache + 4-chunk background prefetch
+    if total <= 2 * TG_CHUNK:
         first_c = start // TG_CHUNK
         last_c = end // TG_CHUNK
         try:
             cur_pairs = _current_pairs()
-            # Background-prefetch next 3 chunks across fastest helper bots so movi-player sequential ranges hit RAM in <1ms
+            # Background-prefetch next 4 chunks across fastest helper bots so movi-player sequential ranges hit RAM in <1ms
             if not is_download:
-                for p_off in range(1, 4):
+                for p_off in range(1, 5):
                     p_idx = last_c + p_off
                     p_best = _pick_fastest_pair_idx(cur_pairs, offset=p_off)
                     asyncio.create_task(
