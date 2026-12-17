@@ -789,9 +789,21 @@
     .watch-tools .btn { font-size: 12.5px; padding: 10px 10px; }
   }
 
-  .p4u-loading,.p4u-spinner,.p4u-center-play,.p4u-center-cluster{display:none!important;opacity:0!important;pointer-events:none!important}
+  .p4u-loading,.p4u-spinner{display:none!important;opacity:0!important;pointer-events:none!important}
   movi-player#moviPlayer{width:100%;height:100%;display:block;background:#000;object-fit:contain}
   movi-player#moviPlayer::part(controls){opacity:1;pointer-events:auto}
+
+  /* v173: Restored & Fixed Controls + Unobstructed Native Movi Player */
+  .p4u-backdrop,.p4u-frame-preview{pointer-events:none!important}
+  .p4u-top{pointer-events:none!important;z-index:25!important}
+  .p4u-top a,.p4u-top button,.p4u-top-actions button,.p4u-back-btn,.p4u-circle-btn{pointer-events:auto!important}
+  .p4u-stage{position:relative;overflow:hidden;background:#000}
+  .p4u-stage movi-player#moviPlayer{position:relative;z-index:10;width:100%;height:100%;display:block;background:#000;pointer-events:auto!important}
+  movi-player#moviPlayer::part(controls){display:flex!important;opacity:1!important;visibility:visible!important;pointer-events:auto!important;z-index:20!important}
+  .p4u-below-bar,.p4u-ep-nav-row,.watch-tools{position:relative;z-index:15;pointer-events:auto!important}
+  .p4u-below-bar button,.watch-tools a,.watch-tools button{pointer-events:auto!important}
+  .p4u-stage.is-paused-preview .p4u-frame-preview{opacity:0!important;display:none!important}
+
 </style>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
@@ -814,7 +826,7 @@
 {% set _cur_btn_name = (_wg[_gi].buttons[_bi].name if (_wg and _gi < (_wg|length) and _wg[_gi].buttons and _bi < (_wg[_gi].buttons|length)) else 'Auto') %}
 
 <div class="p4u-stage-outer">
-  <div class="p4u-stage controls-hidden" id="playerWrapper">
+  <div class="p4u-stage" id="playerWrapper">
       {% if _bg %}<div class="p4u-backdrop" style="background-image:url('{{ _bg }}')"></div>{% endif %}
       <img id="p4uFramePreview" class="p4u-frame-preview" src="{{ _bg or '/static/images/poster.jpg' }}" alt="" aria-hidden="true">
 
@@ -5577,6 +5589,34 @@ window.__bootMoviPlayer();
       }
     }
   });
+})();
+</script>
+
+
+<script>
+(function() {
+  window.__v173RestoreControls = function() {
+    const wrap = document.getElementById('playerWrapper');
+    if (wrap) wrap.classList.remove('controls-hidden', 'is-idle', 'is-paused-preview');
+    const mpEl = document.getElementById('moviPlayer');
+    if (mpEl) {
+      try {
+        mpEl.setAttribute('controls', '');
+        mpEl.setAttribute('autoplay', '');
+        mpEl.setAttribute('fastseek', '');
+        mpEl.setAttribute('preload', 'auto');
+        if (typeof mpEl.play === 'function' && mpEl.paused) {
+          const p = mpEl.play();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        }
+      } catch (_) {}
+    }
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', window.__v173RestoreControls);
+  } else {
+    window.__v173RestoreControls();
+  }
 })();
 </script>
 
