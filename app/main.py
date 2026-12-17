@@ -51,6 +51,9 @@ from app.server_downloads import (
     get_server_download_status,
     serve_server_download_file,
     confirm_server_download,
+    pause_server_download,
+    resume_server_download,
+    cancel_server_download,
     start_server_download_cleanup,
     stop_server_download_cleanup,
 )
@@ -1180,6 +1183,21 @@ async def api_server_download_file(request: Request, job_id: str):
 @app.post("/api/server-download/confirm/{job_id}")
 async def api_server_download_confirm(request: Request, job_id: str):
     return await confirm_server_download(db, request, job_id)
+
+
+@app.post("/api/server-download/pause/{job_id}")
+async def api_server_download_pause(request: Request, job_id: str):
+    return await pause_server_download(db, request, job_id)
+
+
+@app.post("/api/server-download/resume/{job_id}")
+async def api_server_download_resume(request: Request, job_id: str):
+    return await resume_server_download(db, request, job_id)
+
+
+@app.post("/api/server-download/cancel/{job_id}")
+async def api_server_download_cancel(request: Request, job_id: str):
+    return await cancel_server_download(db, request, job_id)
 
 
 if __name__ == "__main__":

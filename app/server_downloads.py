@@ -62,6 +62,18 @@ _JOBS: dict[str, dict[str, Any]] = {}
 _JOBS_LOCK = asyncio.Lock()
 _CLEANUP_TASK: asyncio.Task | None = None
 _ACTIVE_TASKS: set[asyncio.Task] = set()
+_JOB_TASKS: dict[str, asyncio.Task] = {}
+_JOB_CTRL: dict[str, dict[str, Any]] = {}
+
+
+def _get_or_init_ctrl(job_id: str) -> dict[str, Any]:
+    ctrl = _JOB_CTRL.get(job_id)
+    if ctrl is None:
+        ev = asyncio.Event()
+        ev.set()
+        ctrl = {"paused": False, "cancelled": False, "pause_event": ev}
+        _JOB_CTRL[job_id] = ctrl
+    return ctrl
 
 COOKIE_OWNER_NAME = "sdl_owner"
 
@@ -106,6 +118,7 @@ def _public_job_view(job: dict[str, Any]) -> dict[str, Any]:
         "short_code": job.get("short_code"),
         "filename": job.get("filename"),
         "status": job.get("status"),
+        "paused": job.get("status") == "paused",
         "bytes_downloaded": downloaded,
         "total_bytes": total,
         "progress": round(progress, 1),
@@ -216,9 +229,29 @@ async def _run_download_job(
     part_path = safe_resolve_within(TEMP_DOWNLOAD_DIR, jid, f"{safe_name}.part")
     final_path = safe_resolve_within(TEMP_DOWNLOAD_DIR, jid, safe_name)
 
+    ctrl = _get_or_init_ctrl(jid)
     hasher = hashlib.sha256()
     downloaded = 0
     started = _now_ts()
+    paused_total = 0.0
+
+    async def _check_ctrl() -> None:
+        nonlocal paused_total
+        if ctrl["cancelled"]:
+            raise asyncio.CancelledError("Cancelled by user")
+        if ctrl["paused"]:
+            p_start = _now_ts()
+            job["status"] = "paused"
+            job["speed_bps"] = 0.0
+            job["updated_at"] = p_start
+            await _persist_job(db, job)
+            await ctrl["pause_event"].wait()
+            paused_total += max(0.0, _now_ts() - p_start)
+            if ctrl["cancelled"]:
+                raise asyncio.CancelledError("Cancelled by user")
+            job["status"] = "downloading"
+            job["updated_at"] = _now_ts()
+            await _persist_job(db, job)
 
     async with _DOWNLOAD_SEM:
         job["status"] = "downloading"
@@ -239,6 +272,7 @@ async def _run_download_job(
                             job["total_bytes"] = int(cl)
                         with open(part_path, "wb") as out_f:
                             async for chunk in resp.aiter_bytes(chunk_size=_TRANSFER_CHUNK):
+                                await _check_ctrl()
                                 if not chunk:
                                     continue
                                 out_f.write(chunk)
@@ -246,7 +280,7 @@ async def _run_download_job(
                                 downloaded += len(chunk)
                                 now = _now_ts()
                                 job["bytes_downloaded"] = downloaded
-                                job["speed_bps"] = downloaded / max(0.05, now - started)
+                                job["speed_bps"] = downloaded / max(0.05, now - started - paused_total)
                                 job["updated_at"] = now
             else:
                 from app.streamer.engine import _acquire_media_target, media_streamer
@@ -275,6 +309,7 @@ async def _run_download_job(
                 )
                 with open(part_path, "wb") as out_f:
                     async for chunk in tg_iter:
+                        await _check_ctrl()
                         if not chunk:
                             continue
                         out_f.write(chunk)
@@ -282,7 +317,7 @@ async def _run_download_job(
                         downloaded += len(chunk)
                         now = _now_ts()
                         job["bytes_downloaded"] = downloaded
-                        job["speed_bps"] = downloaded / max(0.05, now - started)
+                        job["speed_bps"] = downloaded / max(0.05, now - started - paused_total)
                         job["updated_at"] = now
 
             if downloaded <= 0:
@@ -304,6 +339,15 @@ async def _run_download_job(
             job["expires_at"] = now + _READY_TTL_SECONDS
             await _persist_job(db, job)
             logger.info("Server download ready: job=%s file=%s bytes=%d", jid, safe_name, downloaded)
+        except asyncio.CancelledError:
+            _delete_job_dir(jid)
+            now = _now_ts()
+            job["status"] = "cancelled"
+            job["speed_bps"] = 0.0
+            job["temp_deleted"] = True
+            job["updated_at"] = now
+            await _persist_job(db, job)
+            logger.info("Server download cancelled & temp cleaned: job=%s", jid)
         except Exception as exc:
             # IMPORTANT: Retain the temporary .part file on failure/interruption for safe later cleanup
             now = _now_ts()
@@ -366,8 +410,14 @@ async def start_server_download(
             chunk_size=chunk_size,
         )
     )
+    _get_or_init_ctrl(job_id)
+    _JOB_TASKS[job_id] = task
     _ACTIVE_TASKS.add(task)
-    task.add_done_callback(_ACTIVE_TASKS.discard)
+    def _cleanup_task(t, _jid=job_id):
+        _ACTIVE_TASKS.discard(t)
+        _JOB_TASKS.pop(_jid, None)
+        _JOB_CTRL.pop(_jid, None)
+    task.add_done_callback(_cleanup_task)
 
     from fastapi.responses import JSONResponse
 
@@ -397,6 +447,56 @@ async def start_server_download(
 
 async def get_server_download_status(db, request: Request, job_id: str) -> dict[str, Any]:
     job = await _get_authorized_job(db, request, job_id)
+    return _public_job_view(job)
+
+
+async def pause_server_download(db, request: Request, job_id: str) -> dict[str, Any]:
+    job = await _get_authorized_job(db, request, job_id)
+    st = job.get("status")
+    if st not in ("queued", "downloading"):
+        return _public_job_view(job)
+    ctrl = _get_or_init_ctrl(job["job_id"])
+    ctrl["paused"] = True
+    ctrl["pause_event"].clear()
+    job["status"] = "paused"
+    job["speed_bps"] = 0.0
+    job["updated_at"] = _now_ts()
+    await _persist_job(db, job)
+    return _public_job_view(job)
+
+
+async def resume_server_download(db, request: Request, job_id: str) -> dict[str, Any]:
+    job = await _get_authorized_job(db, request, job_id)
+    if job.get("status") != "paused":
+        return _public_job_view(job)
+    ctrl = _get_or_init_ctrl(job["job_id"])
+    ctrl["paused"] = False
+    ctrl["pause_event"].set()
+    job["status"] = "downloading"
+    job["updated_at"] = _now_ts()
+    await _persist_job(db, job)
+    return _public_job_view(job)
+
+
+async def cancel_server_download(db, request: Request, job_id: str) -> dict[str, Any]:
+    job = await _get_authorized_job(db, request, job_id)
+    jid = job["job_id"]
+    if job.get("status") in ("completed", "cancelled"):
+        return _public_job_view(job)
+    ctrl = _get_or_init_ctrl(jid)
+    ctrl["cancelled"] = True
+    ctrl["paused"] = False
+    ctrl["pause_event"].set()
+    task = _JOB_TASKS.get(jid)
+    if task and not task.done():
+        task.cancel()
+    else:
+        _delete_job_dir(jid)
+    job["status"] = "cancelled"
+    job["speed_bps"] = 0.0
+    job["temp_deleted"] = True
+    job["updated_at"] = _now_ts()
+    await _persist_job(db, job)
     return _public_job_view(job)
 
 

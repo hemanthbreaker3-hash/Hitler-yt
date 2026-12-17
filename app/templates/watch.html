@@ -814,13 +814,7 @@
     background:#000!important;
     overflow:hidden!important;
   }
-  .p4u-stage .p4u-top,
-  .p4u-stage.controls-hidden .p4u-top{
-    opacity:1!important;
-    visibility:visible!important;
-    transform:none!important;
-    display:flex!important;
-  }
+
   .p4u-stage movi-player#moviPlayer{
     position:absolute!important;
     inset:0!important;
@@ -1109,6 +1103,236 @@
     border-radius:0!important;
   }
 
+
+  /* v182: Boost & Audio/Video Enhancement Studio */
+  .v182-boost-pop{
+    min-width:255px;
+    max-width:min(320px,calc(100% - 20px));
+    padding:10px 12px;
+  }
+  .v182-slider-row{
+    display:flex;
+    flex-direction:column;
+    gap:4px;
+    margin:8px 0;
+  }
+  .v182-slider-head{
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    font:600 12px/1.2 'Rajdhani',system-ui,sans-serif;
+    letter-spacing:.03em;
+    color:#e5e7eb;
+  }
+  .v182-slider-val{
+    color:#ffb366;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+    font-size:11.5px;
+  }
+  .v182-range{
+    width:100%;
+    height:5px;
+    accent-color:#ff7a00;
+    cursor:pointer;
+  }
+  .v182-toggle-grid{
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:6px;
+    margin-top:8px;
+  }
+  .v182-chip-toggle{
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    gap:5px;
+    padding:7px 8px;
+    border-radius:8px;
+    border:1px solid rgba(255,255,255,.16);
+    background:rgba(255,255,255,.06);
+    color:#e5e7eb;
+    font:600 11.5px/1.1 'Rajdhani',system-ui,sans-serif;
+    letter-spacing:.02em;
+    cursor:pointer;
+    transition:background .15s ease,border-color .15s ease,color .15s ease;
+  }
+  .v182-chip-toggle:hover{background:rgba(255,255,255,.12)}
+  .v182-chip-toggle.is-on{
+    background:rgba(255,122,0,.24);
+    border-color:rgba(255,122,0,.78);
+    color:#fff;
+    box-shadow:0 0 10px rgba(255,122,0,.22);
+  }
+  .v182-reset-btn{
+    width:100%;
+    margin-top:8px;
+    padding:6px 10px;
+    border-radius:8px;
+    border:1px solid rgba(255,255,255,.16);
+    background:transparent;
+    color:rgba(255,255,255,.78);
+    font:600 11.5px/1.2 'Rajdhani',system-ui,sans-serif;
+    cursor:pointer;
+  }
+  .v182-reset-btn:hover{background:rgba(255,255,255,.1);color:#fff}
+  .v175-btn.v182-boost-active{
+    border-color:rgba(255,122,0,.75)!important;
+    color:#ffb366!important;
+    background:rgba(255,122,0,.16)!important;
+  }
+
+
+  /* v183: Unified Tap-to-Hide / Tap-to-Show for ALL overlay controls */
+  .p4u-stage .p4u-top,
+  .p4u-stage .v175-custom-bar{
+    transition:opacity .2s ease, transform .2s ease, visibility .2s ease!important;
+  }
+  .p4u-stage.controls-hidden .p4u-top{
+    opacity:0!important;
+    visibility:hidden!important;
+    pointer-events:none!important;
+    transform:translateY(-10px)!important;
+  }
+  .p4u-stage.controls-hidden .v175-custom-bar{
+    opacity:0!important;
+    visibility:hidden!important;
+    pointer-events:none!important;
+    transform:translateY(12px)!important;
+  }
+  .p4u-stage.controls-hidden .v175-pop{
+    display:none!important;
+  }
+  .p4u-stage:not(.controls-hidden) .p4u-top{
+    opacity:1!important;
+    visibility:visible!important;
+    transform:none!important;
+    display:flex!important;
+  }
+  .p4u-stage:not(.controls-hidden) .v175-custom-bar{
+    opacity:1!important;
+    visibility:visible!important;
+    transform:none!important;
+    pointer-events:auto!important;
+    display:flex!important;
+  }
+
+
+  /* v184: Premium Glassmorphic Controls Polish, Clean Emojis & Micro-Effects */
+  .v175-custom-bar{
+    padding:34px 14px 12px!important;
+    background:linear-gradient(to top, rgba(4,6,12,.96) 0%, rgba(4,6,12,.72) 52%, rgba(4,6,12,0) 100%)!important;
+    backdrop-filter:blur(4px);
+    -webkit-backdrop-filter:blur(4px);
+  }
+  .v175-seek-track{
+    height:4px!important;
+    background:rgba(255,255,255,.18)!important;
+    box-shadow:inset 0 1px 2px rgba(0,0,0,.45);
+  }
+  .v175-seek-wrap:hover .v175-seek-track,
+  .v175-seek-wrap:active .v175-seek-track{
+    height:6px!important;
+  }
+  .v175-seek-fill{
+    background:linear-gradient(90deg,#ff6a00 0%,#ff9a2e 65%,#ffd07a 100%)!important;
+    box-shadow:0 0 10px rgba(255,122,0,.48);
+  }
+  .v175-seek-thumb{
+    width:13px!important;
+    height:13px!important;
+    background:radial-gradient(circle at 35% 35%,#fff 0%,#ff9a2e 55%,#ff6a00 100%)!important;
+    border:2px solid rgba(255,255,255,.95)!important;
+    box-shadow:0 0 0 3px rgba(255,122,0,.22), 0 0 14px rgba(255,122,0,.75)!important;
+    transition:transform .16s cubic-bezier(.2,.9,.3,1.2), box-shadow .16s ease!important;
+  }
+  .v175-seek-wrap:hover .v175-seek-thumb,
+  .v175-seek-wrap:active .v175-seek-thumb{
+    transform:translate(-50%,-50%) scale(1.22)!important;
+    box-shadow:0 0 0 5px rgba(255,122,0,.28), 0 0 18px rgba(255,122,0,.95)!important;
+  }
+  .v175-btn{
+    border-radius:10px!important;
+    border:1px solid rgba(255,255,255,.08)!important;
+    background:rgba(255,255,255,.045)!important;
+    backdrop-filter:blur(10px);
+    -webkit-backdrop-filter:blur(10px);
+    transition:transform .15s cubic-bezier(.2,.8,.2,1), background .18s ease, border-color .18s ease, box-shadow .18s ease, color .18s ease!important;
+  }
+  .v175-btn:hover{
+    transform:translateY(-1px)!important;
+    background:rgba(255,255,255,.12)!important;
+    border-color:rgba(255,255,255,.24)!important;
+    box-shadow:0 4px 14px rgba(0,0,0,.35), 0 0 10px rgba(255,122,0,.18)!important;
+    color:#fff!important;
+  }
+  .v175-btn:active{
+    transform:translateY(0) scale(.94)!important;
+  }
+  .v175-btn.v175-play-btn{
+    background:linear-gradient(135deg,rgba(255,122,0,.92),rgba(255,162,56,.92))!important;
+    border-color:rgba(255,205,140,.55)!important;
+    color:#0b0e14!important;
+    box-shadow:0 4px 16px rgba(255,122,0,.38)!important;
+  }
+  .v175-btn.v175-play-btn:hover{
+    background:linear-gradient(135deg,#ff8519,#ffb347)!important;
+    box-shadow:0 6px 22px rgba(255,122,0,.55)!important;
+  }
+  .v175-btn.v175-chip{
+    background:rgba(15,19,30,.72)!important;
+    border:1px solid rgba(255,255,255,.14)!important;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.06);
+  }
+  .v175-btn.v175-chip:hover{
+    background:rgba(255,122,0,.20)!important;
+    border-color:rgba(255,154,46,.68)!important;
+    box-shadow:0 0 14px rgba(255,122,0,.28)!important;
+  }
+  .v175-time{
+    padding:4px 8px!important;
+    border-radius:8px;
+    background:rgba(0,0,0,.38);
+    border:1px solid rgba(255,255,255,.08);
+    font-variant-numeric:tabular-nums;
+  }
+  @keyframes v184PopIn{
+    from{opacity:0;transform:translateY(8px) scale(.97)}
+    to{opacity:1;transform:translateY(0) scale(1)}
+  }
+  .v175-pop.open{
+    animation:v184PopIn .18s cubic-bezier(.2,.9,.3,1) both!important;
+    background:linear-gradient(180deg,rgba(14,18,28,.96),rgba(8,10,16,.97))!important;
+    border:1px solid rgba(255,255,255,.15)!important;
+    box-shadow:0 16px 40px rgba(0,0,0,.68), 0 0 0 1px rgba(255,122,0,.12)!important;
+  }
+  .v175-pop-item{
+    transition:background .14s ease, transform .14s ease, color .14s ease!important;
+  }
+  .v175-pop-item:hover{
+    transform:translateX(2px);
+  }
+  .v175-pop-item.is-active{
+    background:linear-gradient(90deg,rgba(255,122,0,.26),rgba(255,122,0,.08))!important;
+    border:1px solid rgba(255,122,0,.42)!important;
+    box-shadow:inset 3px 0 0 #ff7a00;
+  }
+  .v182-chip-toggle{
+    transition:transform .14s ease, background .16s ease, border-color .16s ease, box-shadow .16s ease!important;
+  }
+  .v182-chip-toggle:active{transform:scale(.96)}
+  .p4u-circle-btn{
+    transition:transform .15s ease, background .18s ease, box-shadow .18s ease!important;
+  }
+  .p4u-circle-btn:hover{
+    transform:translateY(-1px) scale(1.04)!important;
+    box-shadow:0 4px 14px rgba(0,0,0,.4), 0 0 10px rgba(255,122,0,.22)!important;
+  }
+  @media (prefers-reduced-motion: reduce){
+    .v175-btn,.v175-pop.open,.v175-seek-thumb,.v175-pop-item,.p4u-circle-btn{
+      transition:none!important;animation:none!important;
+    }
+  }
+
 </style>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
@@ -1185,18 +1409,44 @@
 
 
       <div class="v175-pop" id="v175AudioPop" role="menu">
-        <div class="v175-pop-title">Audio Track</div>
+        <div class="v175-pop-title">🎧 Audio Track</div>
         <div id="v175AudioPopList"></div>
       </div>
       <div class="v175-pop" id="v175SubPop" role="menu">
-        <div class="v175-pop-title">Subtitles</div>
+        <div class="v175-pop-title">💬 Subtitles</div>
         <div id="v175SubPopList"></div>
       </div>
       <div class="v175-pop" id="v175SpeedPop" role="menu">
-        <div class="v175-pop-title">Playback Speed</div>
+        <div class="v175-pop-title">⏱ Playback Speed</div>
         <div id="v175SpeedPopList"></div>
       </div>
 
+      <div class="v175-pop v182-boost-pop" id="v182BoostPop" role="menu">
+        <div class="v175-pop-title">⚡ Audio &amp; Video Boost</div>
+        <div class="v182-slider-row">
+          <div class="v182-slider-head"><span>🔊 Volume Boost</span><span class="v182-slider-val" id="v182VolVal">100%</span></div>
+          <input type="range" class="v182-range" id="v182VolBoost" min="100" max="300" step="10" value="100">
+        </div>
+        <div class="v182-slider-row">
+          <div class="v182-slider-head"><span>☀️ Brightness</span><span class="v182-slider-val" id="v182BriVal">100%</span></div>
+          <input type="range" class="v182-range" id="v182BriBoost" min="50" max="200" step="5" value="100">
+        </div>
+        <div class="v182-slider-row">
+          <div class="v182-slider-head"><span>🎨 Contrast</span><span class="v182-slider-val" id="v182ConVal">100%</span></div>
+          <input type="range" class="v182-range" id="v182ConBoost" min="75" max="150" step="5" value="100">
+        </div>
+        <div class="v182-slider-row">
+          <div class="v182-slider-head"><span>🌈 Vivid / Saturation</span><span class="v182-slider-val" id="v182SatVal">100%</span></div>
+          <input type="range" class="v182-range" id="v182SatBoost" min="60" max="160" step="5" value="100">
+        </div>
+        <div class="v182-toggle-grid">
+          <button type="button" class="v182-chip-toggle" id="v182DialogueBtn">🎙️ Dialogue</button>
+          <button type="button" class="v182-chip-toggle" id="v182NoiseBtn">🤫 Denoise</button>
+          <button type="button" class="v182-chip-toggle" id="v182BassBtn">🔊 Bass</button>
+          <button type="button" class="v182-chip-toggle" id="v182NightBtn">🌙 Night</button>
+        </div>
+        <button type="button" class="v182-reset-btn" id="v182ResetBtn">↺ Reset All Enhancements</button>
+      </div>
       <div class="v175-custom-bar" id="v175CustomBar" aria-label="Player Controls">
         <div class="v175-seek-wrap" id="v175SeekWrap" role="slider" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
           <div class="v175-seek-track">
@@ -1210,8 +1460,8 @@
             <button type="button" class="v175-btn v175-play-btn" id="v175PlayBtn" title="Play / Pause" aria-label="Play or Pause">
               <svg id="v175PlayIcon" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
             </button>
-            <button type="button" class="v175-btn v175-hide-xs" id="v175Back10Btn" title="Back 10s" aria-label="Rewind 10 seconds">-10s</button>
-            <button type="button" class="v175-btn v175-hide-xs" id="v175Fwd10Btn" title="Forward 10s" aria-label="Forward 10 seconds">+10s</button>
+            <button type="button" class="v175-btn v175-hide-xs" id="v175Back10Btn" title="Back 10s" aria-label="Rewind 10 seconds">⏪<span class="v175-lbl-desktop"> 10s</span></button>
+            <button type="button" class="v175-btn v175-hide-xs" id="v175Fwd10Btn" title="Forward 10s" aria-label="Forward 10 seconds">⏩<span class="v175-lbl-desktop"> 10s</span></button>
             <div class="v175-vol-wrap">
               <button type="button" class="v175-btn" id="v175MuteBtn" title="Mute / Unmute" aria-label="Mute">
                 <svg id="v175VolIcon" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
@@ -1222,11 +1472,12 @@
           </div>
           <div class="v175-right">
             <button type="button" class="v175-btn v175-chip" id="v175AudioBtn" title="Audio Tracks" aria-label="Audio Tracks">🎧<span class="v175-lbl-desktop"> Audio</span></button>
-            <button type="button" class="v175-btn v175-chip" id="v175SubBtn" title="Subtitles" aria-label="Subtitles">CC</button>
+            <button type="button" class="v175-btn v175-chip" id="v175SubBtn" title="Subtitles" aria-label="Subtitles">💬<span class="v175-lbl-desktop"> Subs</span></button>
             <button type="button" class="v175-btn v175-chip" id="v175QualityBtn" title="Switch Quality" aria-label="Quality">{{ _cur_btn_name }}</button>
             <button type="button" class="v175-btn v175-hide-xs" id="v175SpeedBtn" title="Playback Speed" aria-label="Speed">1×</button>
-            <button type="button" class="v175-btn v175-hide-xs" id="v175AspectBtn" title="Aspect Fit / Cover" aria-label="Aspect Ratio">Fit</button>
-            <button type="button" class="v175-btn v175-hide-xs" id="v175PipBtn" title="Picture in Picture" aria-label="PiP">PiP</button>
+            <button type="button" class="v175-btn v175-chip" id="v182BoostBtn" title="Volume, Brightness, Dialogue Boost &amp; Noise Removal" aria-label="Enhancements">✨<span class="v175-lbl-desktop"> Boost</span></button>
+            <button type="button" class="v175-btn v175-hide-xs" id="v175AspectBtn" title="Aspect Fit / Cover" aria-label="Aspect Ratio">📐<span class="v175-lbl-desktop"> Fit</span></button>
+            <button type="button" class="v175-btn v175-hide-xs" id="v175PipBtn" title="Picture in Picture" aria-label="PiP">🪟<span class="v175-lbl-desktop"> PiP</span></button>
             <button type="button" class="v175-btn" id="v175FsBtn" title="Fullscreen" aria-label="Fullscreen">
               <svg viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
             </button>
@@ -1300,8 +1551,10 @@
           <span id="sdlEta">ETA: —</span>
         </div>
         <div class="sdl-actions" id="sdlActions" hidden>
-          <a class="btn btn-green" id="sdlSaveNowBtn" href="#" download>💾 Save File</a>
-          <button type="button" class="btn" id="sdlConfirmBtn">✓ Done Saving (Cleanup)</button>
+          <button type="button" class="btn" id="sdlPauseBtn" hidden>⏸ Pause</button>
+          <button type="button" class="btn" id="sdlCancelBtn" hidden style="border-color:rgba(239,68,68,.55);color:#fca5a5">✕ Cancel</button>
+          <a class="btn btn-green" id="sdlSaveNowBtn" href="#" download hidden>💾 Save File</a>
+          <button type="button" class="btn" id="sdlConfirmBtn" hidden>✓ Done Saving (Cleanup)</button>
           <button type="button" class="btn" id="sdlRetryBtn" hidden>↻ Retry</button>
         </div>
       </div>
@@ -5771,6 +6024,9 @@ window.__bootMoviPlayer();
   const saveNowBtn = document.getElementById('sdlSaveNowBtn');
   const confirmBtn = document.getElementById('sdlConfirmBtn');
   const retryBtn = document.getElementById('sdlRetryBtn');
+  const pauseBtn = document.getElementById('sdlPauseBtn');
+  const cancelBtn = document.getElementById('sdlCancelBtn');
+  let isPausedState = false;
   if (!btn || !panel) return;
 
   let activeJobId = null;
@@ -5849,16 +6105,49 @@ window.__bootMoviPlayer();
       etaEl.textContent = fmtEta(data.eta_sec);
 
       if (data.status === 'queued') {
+        isPausedState = false;
         setState('Queued on server…', 2, '');
+        if (pauseBtn) { pauseBtn.hidden = false; pauseBtn.textContent = '⏸ Pause'; }
+        if (cancelBtn) cancelBtn.hidden = false;
+        saveNowBtn.hidden = true; confirmBtn.hidden = true; retryBtn.hidden = true;
+        actionsEl.hidden = false;
         pollTimer = setTimeout(poll, 1000);
       } else if (data.status === 'downloading') {
+        isPausedState = false;
         setState('Downloading to server…', data.progress || 5, '');
+        if (pauseBtn) { pauseBtn.hidden = false; pauseBtn.textContent = '⏸ Pause'; }
+        if (cancelBtn) cancelBtn.hidden = false;
+        saveNowBtn.hidden = true; confirmBtn.hidden = true; retryBtn.hidden = true;
+        actionsEl.hidden = false;
         pollTimer = setTimeout(poll, 850);
+      } else if (data.status === 'paused') {
+        isPausedState = true;
+        setState('⏸ Paused', data.progress || 0, '');
+        speedEl.textContent = 'Paused';
+        etaEl.textContent = 'ETA: —';
+        if (pauseBtn) { pauseBtn.hidden = false; pauseBtn.textContent = '▶ Resume'; }
+        if (cancelBtn) cancelBtn.hidden = false;
+        saveNowBtn.hidden = true; confirmBtn.hidden = true; retryBtn.hidden = true;
+        actionsEl.hidden = false;
+        pollTimer = setTimeout(poll, 1500);
+      } else if (data.status === 'cancelled') {
+        isPausedState = false;
+        setState('✕ Download cancelled', 0, 'is-err');
+        speedEl.textContent = '—';
+        etaEl.textContent = 'Cancelled';
+        if (pauseBtn) pauseBtn.hidden = true;
+        if (cancelBtn) cancelBtn.hidden = true;
+        saveNowBtn.hidden = true; confirmBtn.hidden = true; retryBtn.hidden = false;
+        actionsEl.hidden = false;
+        btn.disabled = false;
       } else if (data.status === 'ready') {
+        isPausedState = false;
         setState('Ready! Starting save dialog…', 100, 'is-done');
         const dlUrl = '/api/server-download/file/' + encodeURIComponent(activeJobId) + (activeToken ? ('?token=' + encodeURIComponent(activeToken)) : '');
         saveNowBtn.href = dlUrl;
         saveNowBtn.download = data.filename || FILE_NAME || 'download';
+        if (pauseBtn) pauseBtn.hidden = true;
+        if (cancelBtn) cancelBtn.hidden = true;
         saveNowBtn.hidden = false;
         confirmBtn.hidden = false;
         retryBtn.hidden = true;
@@ -5867,11 +6156,15 @@ window.__bootMoviPlayer();
         showToast('Save dialog triggered! Click "Done Saving" once finished.');
         btn.disabled = false;
       } else if (data.status === 'completed') {
+        isPausedState = false;
         setState('Download completed ✓', 100, 'is-done');
         actionsEl.hidden = true;
         btn.disabled = false;
       } else if (data.status === 'failed' || data.status === 'expired') {
+        isPausedState = false;
         setState('Server download failed: ' + (data.error || data.status), data.progress || 0, 'is-err');
+        if (pauseBtn) pauseBtn.hidden = true;
+        if (cancelBtn) cancelBtn.hidden = true;
         saveNowBtn.hidden = true;
         confirmBtn.hidden = true;
         retryBtn.hidden = false;
@@ -5922,9 +6215,60 @@ window.__bootMoviPlayer();
     }
   }
 
+  async function togglePause() {
+    if (!activeJobId) return;
+    const action = isPausedState ? 'resume' : 'pause';
+    if (pauseBtn) pauseBtn.disabled = true;
+    try {
+      const r = await fetch('/api/server-download/' + action + '/' + encodeURIComponent(activeJobId), {
+        method: 'POST',
+        headers: activeToken ? { 'X-DL-Token': activeToken } : {},
+      });
+      if (r.ok) {
+        const data = await r.json();
+        isPausedState = (data.status === 'paused');
+        if (pauseBtn) pauseBtn.textContent = isPausedState ? '▶ Resume' : '⏸ Pause';
+        showToast(isPausedState ? 'Server download paused' : 'Server download resumed');
+        clearTimeout(pollTimer);
+        poll();
+      }
+    } catch (_) {
+      showToast('Failed to ' + action + ' download');
+    } finally {
+      if (pauseBtn) pauseBtn.disabled = false;
+    }
+  }
+  async function cancelDownload() {
+    if (!activeJobId) return;
+    clearTimeout(pollTimer);
+    if (cancelBtn) cancelBtn.disabled = true;
+    if (pauseBtn) pauseBtn.hidden = true;
+    try {
+      await fetch('/api/server-download/cancel/' + encodeURIComponent(activeJobId), {
+        method: 'POST',
+        headers: activeToken ? { 'X-DL-Token': activeToken } : {},
+      });
+      isPausedState = false;
+      setState('✕ Download cancelled', 0, 'is-err');
+      speedEl.textContent = '—';
+      etaEl.textContent = 'Cancelled';
+      if (cancelBtn) cancelBtn.hidden = true;
+      retryBtn.hidden = false;
+      actionsEl.hidden = false;
+      btn.disabled = false;
+      showToast('Server download cancelled');
+    } catch (_) {
+      showToast('Failed to cancel download');
+    } finally {
+      if (cancelBtn) cancelBtn.disabled = false;
+    }
+  }
+
   btn.addEventListener('click', start);
   retryBtn.addEventListener('click', start);
   confirmBtn.addEventListener('click', confirmCleanup);
+  pauseBtn?.addEventListener('click', togglePause);
+  cancelBtn?.addEventListener('click', cancelDownload);
 })();
 </script>
 
@@ -6048,7 +6392,7 @@ window.__bootMoviPlayer();
   } else {
     forceVisibleControls();
   }
-  setTimeout(forceVisibleControls, 250);
+  /* v183: do not override user tap-to-hide after boot */
   setTimeout(syncSwitchLabel, 800);
 })();
 </script>
@@ -6704,7 +7048,7 @@ window.__bootMoviPlayer();
         });
       } catch (_) {}
     }
-    aspectBtn.textContent = isCover ? 'Fill' : 'Fit';
+    aspectBtn.innerHTML = isCover ? '🔲<span class="v175-lbl-desktop"> Fill</span>' : '📐<span class="v175-lbl-desktop"> Fit</span>';
   });
   pipBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -6820,6 +7164,350 @@ window.__bootMoviPlayer();
       if (audioPop?.classList.contains('open')) renderAudioMenu();
     }
   });
+})();
+</script>
+
+
+<script>
+(function initV182BoostAndPip() {
+  const BOOST_KEY = 'ddstream:boost_v1';
+  const DEFAULTS = {
+    volBoost: 100,
+    brightness: 100,
+    contrast: 100,
+    saturate: 100,
+    dialogue: false,
+    noise: false,
+    bass: false,
+    night: false,
+  };
+  let state = Object.assign({}, DEFAULTS);
+  try {
+    const saved = JSON.parse(localStorage.getItem(BOOST_KEY) || '{}');
+    if (saved && typeof saved === 'object') state = Object.assign({}, DEFAULTS, saved);
+  } catch (_) {}
+
+  const boostBtn = document.getElementById('v182BoostBtn');
+  const boostPop = document.getElementById('v182BoostPop');
+  const volRange = document.getElementById('v182VolBoost');
+  const volVal = document.getElementById('v182VolVal');
+  const briRange = document.getElementById('v182BriBoost');
+  const briVal = document.getElementById('v182BriVal');
+  const conRange = document.getElementById('v182ConBoost');
+  const conVal = document.getElementById('v182ConVal');
+  const satRange = document.getElementById('v182SatBoost');
+  const satVal = document.getElementById('v182SatVal');
+  const dlgBtn = document.getElementById('v182DialogueBtn');
+  const noiseBtn = document.getElementById('v182NoiseBtn');
+  const bassBtn = document.getElementById('v182BassBtn');
+  const nightBtn = document.getElementById('v182NightBtn');
+  const resetBtn = document.getElementById('v182ResetBtn');
+  const pipBtn = document.getElementById('v175PipBtn');
+
+  const getMp = () => document.getElementById('moviPlayer');
+  const getInnerMedia = () => {
+    const mpEl = getMp();
+    try {
+      if (mpEl && mpEl.shadowRoot) {
+        return mpEl.shadowRoot.querySelector('video,audio') || null;
+      }
+    } catch (_) {}
+    return null;
+  };
+
+  // ── Web Audio API Enhancement Chain (Volume Boost, Dialogue Boost, Noise Removal, Bass, Night Mode) ──
+  let audioCtx = null;
+  let sourceNode = null;
+  let connectedMediaEl = null;
+  let highpass = null;
+  let lowpass = null;
+  let bassFilter = null;
+  let dialogueFilter = null;
+  let compressor = null;
+  let gainNode = null;
+
+  function ensureAudioGraph() {
+    const media = getInnerMedia();
+    if (!media) return false;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return false;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      if (sourceNode && connectedMediaEl === media) return true;
+      if (sourceNode) {
+        try { sourceNode.disconnect(); } catch (_) {}
+      }
+      sourceNode = audioCtx.createMediaElementSource(media);
+      connectedMediaEl = media;
+
+      highpass = audioCtx.createBiquadFilter();
+      highpass.type = 'highpass';
+      highpass.frequency.value = 20;
+
+      lowpass = audioCtx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.value = 20000;
+
+      bassFilter = audioCtx.createBiquadFilter();
+      bassFilter.type = 'lowshelf';
+      bassFilter.frequency.value = 110;
+      bassFilter.gain.value = 0;
+
+      dialogueFilter = audioCtx.createBiquadFilter();
+      dialogueFilter.type = 'peaking';
+      dialogueFilter.frequency.value = 2200;
+      dialogueFilter.Q.value = 1.15;
+      dialogueFilter.gain.value = 0;
+
+      compressor = audioCtx.createDynamicsCompressor();
+      compressor.threshold.value = -10;
+      compressor.knee.value = 18;
+      compressor.ratio.value = 1;
+      compressor.attack.value = 0.005;
+      compressor.release.value = 0.25;
+
+      gainNode = audioCtx.createGain();
+      gainNode.gain.value = 1.0;
+
+      sourceNode.connect(highpass);
+      highpass.connect(lowpass);
+      lowpass.connect(bassFilter);
+      bassFilter.connect(dialogueFilter);
+      dialogueFilter.connect(compressor);
+      compressor.connect(gainNode);
+      gainNode.connect(audioCtx.destination);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function applyVisualFilters() {
+    const mpEl = getMp();
+    if (!mpEl) return;
+    const bri = (Number(state.brightness) || 100) / 100;
+    const con = (Number(state.contrast) || 100) / 100;
+    const sat = (Number(state.saturate) || 100) / 100;
+    const isDefault = Math.abs(bri - 1) < 0.01 && Math.abs(con - 1) < 0.01 && Math.abs(sat - 1) < 0.01;
+    const fStr = isDefault ? '' : `brightness(${bri.toFixed(2)}) contrast(${con.toFixed(2)}) saturate(${sat.toFixed(2)})`;
+    mpEl.style.filter = fStr;
+    try {
+      mpEl.shadowRoot?.querySelectorAll('video,canvas').forEach(el => {
+        el.style.setProperty('filter', fStr || 'none', 'important');
+      });
+    } catch (_) {}
+  }
+
+  function applyAudioFilters() {
+    const wantAudio = (state.volBoost > 100) || state.dialogue || state.noise || state.bass || state.night;
+    if (wantAudio) ensureAudioGraph();
+    if (highpass && lowpass && bassFilter && dialogueFilter && compressor && gainNode) {
+      // Noise removal: cut low rumble (<95Hz) + high hiss (>12kHz) + smooth spikes
+      if (state.noise) {
+        highpass.frequency.value = state.dialogue ? 120 : 95;
+        lowpass.frequency.value = 12000;
+      } else {
+        highpass.frequency.value = state.dialogue ? 115 : 20;
+        lowpass.frequency.value = 20000;
+      }
+      // Bass boost
+      bassFilter.gain.value = state.bass ? 7.5 : 0;
+      // Dialogue / Voice Clarity boost (2.2 kHz peaking EQ)
+      dialogueFilter.gain.value = state.dialogue ? 8.5 : 0;
+      // Night Mode / Noise smoothing compressor
+      if (state.night) {
+        compressor.threshold.value = -26;
+        compressor.ratio.value = 8;
+        compressor.knee.value = 20;
+      } else if (state.noise) {
+        compressor.threshold.value = -18;
+        compressor.ratio.value = 3.5;
+        compressor.knee.value = 15;
+      } else {
+        compressor.threshold.value = -6;
+        compressor.ratio.value = 1;
+      }
+      // Real gain boost (1.0 - 3.0)
+      gainNode.gain.value = Math.max(0.5, Math.min(3.0, (Number(state.volBoost) || 100) / 100));
+    } else if (state.volBoost > 100) {
+      // Fallback: ensure base volume is maxed if Web Audio graph is waiting on media element
+      const mpEl = getMp();
+      try {
+        if (mpEl && typeof mpEl.setVolume === 'function') mpEl.setVolume(1);
+        else if (mpEl) mpEl.volume = 1;
+      } catch (_) {}
+    }
+  }
+
+  function hasAnyEnhancement() {
+    return state.volBoost !== 100 || state.brightness !== 100 || state.contrast !== 100 || state.saturate !== 100
+      || state.dialogue || state.noise || state.bass || state.night;
+  }
+
+  function syncUI() {
+    if (volRange) volRange.value = String(state.volBoost);
+    if (volVal) volVal.textContent = state.volBoost + '%';
+    if (briRange) briRange.value = String(state.brightness);
+    if (briVal) briVal.textContent = state.brightness + '%';
+    if (conRange) conRange.value = String(state.contrast);
+    if (conVal) conVal.textContent = state.contrast + '%';
+    if (satRange) satRange.value = String(state.saturate);
+    if (satVal) satVal.textContent = state.saturate + '%';
+    dlgBtn?.classList.toggle('is-on', !!state.dialogue);
+    noiseBtn?.classList.toggle('is-on', !!state.noise);
+    bassBtn?.classList.toggle('is-on', !!state.bass);
+    nightBtn?.classList.toggle('is-on', !!state.night);
+    boostBtn?.classList.toggle('v182-boost-active', hasAnyEnhancement());
+  }
+
+  function saveAndApply() {
+    try { localStorage.setItem(BOOST_KEY, JSON.stringify(state)); } catch (_) {}
+    syncUI();
+    applyVisualFilters();
+    applyAudioFilters();
+  }
+
+  boostBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const willOpen = !boostPop?.classList.contains('open');
+    ['v175AudioPop', 'v175SubPop', 'v175SpeedPop', 'switchPop', 'laptopPop'].forEach(id => {
+      document.getElementById(id)?.classList.remove('open');
+    });
+    boostPop?.classList.toggle('open', willOpen);
+    if (willOpen) syncUI();
+  });
+  volRange?.addEventListener('input', () => { state.volBoost = Number(volRange.value) || 100; saveAndApply(); });
+  briRange?.addEventListener('input', () => { state.brightness = Number(briRange.value) || 100; saveAndApply(); });
+  conRange?.addEventListener('input', () => { state.contrast = Number(conRange.value) || 100; saveAndApply(); });
+  satRange?.addEventListener('input', () => { state.saturate = Number(satRange.value) || 100; saveAndApply(); });
+  dlgBtn?.addEventListener('click', (e) => { e.stopPropagation(); state.dialogue = !state.dialogue; saveAndApply(); if (typeof showToast === 'function') showToast('Dialogue Boost: ' + (state.dialogue ? 'ON' : 'OFF')); });
+  noiseBtn?.addEventListener('click', (e) => { e.stopPropagation(); state.noise = !state.noise; saveAndApply(); if (typeof showToast === 'function') showToast('Noise Removal: ' + (state.noise ? 'ON' : 'OFF')); });
+  bassBtn?.addEventListener('click', (e) => { e.stopPropagation(); state.bass = !state.bass; saveAndApply(); if (typeof showToast === 'function') showToast('Bass Boost: ' + (state.bass ? 'ON' : 'OFF')); });
+  nightBtn?.addEventListener('click', (e) => { e.stopPropagation(); state.night = !state.night; saveAndApply(); if (typeof showToast === 'function') showToast('Night Mode: ' + (state.night ? 'ON' : 'OFF')); });
+  resetBtn?.addEventListener('click', (e) => { e.stopPropagation(); state = Object.assign({}, DEFAULTS); saveAndApply(); if (typeof showToast === 'function') showToast('Enhancements reset'); });
+
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#v182BoostPop') && !e.target.closest('#v182BoostBtn')) {
+      boostPop?.classList.remove('open');
+    }
+  });
+
+  // ── Fixed Multi-Layer Picture-in-Picture (handles Movi Document PiP, inner <video>, & canvas captureStream fallback) ──
+  let pipProxyVideo = null;
+  async function smartTogglePiP(e) {
+    if (e) e.stopPropagation();
+    const mpEl = getMp();
+    if (!mpEl) return;
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+        return;
+      }
+    } catch (_) {}
+
+    // 1. Try Movi Player native togglePiP (supports Document PiP + native video PiP)
+    try {
+      if (typeof mpEl.togglePiP === 'function') {
+        await mpEl.togglePiP();
+        return;
+      }
+    } catch (_) {}
+
+    // 2. Fallback: inner <video> element PiP
+    try {
+      const vid = mpEl.shadowRoot && mpEl.shadowRoot.querySelector('video');
+      if (vid && vid.readyState >= 1 && typeof vid.requestPictureInPicture === 'function') {
+        await vid.requestPictureInPicture();
+        return;
+      }
+    } catch (_) {}
+
+    // 3. Fallback: WebCodecs <canvas> captureStream -> proxy <video> -> PiP
+    try {
+      const cvs = mpEl.shadowRoot && mpEl.shadowRoot.querySelector('canvas');
+      if (cvs && typeof cvs.captureStream === 'function') {
+        if (!pipProxyVideo) {
+          pipProxyVideo = document.createElement('video');
+          pipProxyVideo.muted = true;
+          pipProxyVideo.playsInline = true;
+          pipProxyVideo.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;bottom:0;right:0;';
+          document.body.appendChild(pipProxyVideo);
+        }
+        pipProxyVideo.srcObject = cvs.captureStream(30);
+        await pipProxyVideo.play();
+        if (typeof pipProxyVideo.requestPictureInPicture === 'function') {
+          await pipProxyVideo.requestPictureInPicture();
+          return;
+        }
+      }
+    } catch (_) {}
+
+    if (typeof showToast === 'function') showToast('Picture-in-Picture is not supported in this browser');
+  }
+
+  if (pipBtn) {
+    // Replace existing click listener cleanly by cloning node
+    const freshPip = pipBtn.cloneNode(true);
+    pipBtn.parentNode.replaceChild(freshPip, pipBtn);
+    freshPip.addEventListener('click', smartTogglePiP);
+  }
+
+  // Apply saved visual/audio enhancements on load and when media initializes
+  syncUI();
+  setTimeout(() => { applyVisualFilters(); if (hasAnyEnhancement()) applyAudioFilters(); }, 600);
+  setInterval(() => { applyVisualFilters(); }, 2500);
+})();
+</script>
+
+
+<script>
+(function initV183TapToggleControls() {
+  const stage = document.getElementById('playerWrapper');
+  if (!stage) return;
+
+  function setControlsVisible(visible) {
+    stage.classList.toggle('controls-hidden', !visible);
+    stage.classList.remove('is-idle');
+    if (!visible) {
+      ['v175AudioPop', 'v175SubPop', 'v175SpeedPop', 'v182BoostPop', 'switchPop', 'laptopPop'].forEach(id => {
+        document.getElementById(id)?.classList.remove('open');
+      });
+    }
+  }
+  window.__v183SetControlsVisible = setControlsVisible;
+
+  let downX = 0, downY = 0, downTime = 0, moved = false;
+
+  stage.addEventListener('pointerdown', (e) => {
+    downX = e.clientX;
+    downY = e.clientY;
+    downTime = Date.now();
+    moved = false;
+  }, { passive: true, capture: true });
+
+  stage.addEventListener('pointermove', (e) => {
+    if (Math.abs(e.clientX - downX) > 12 || Math.abs(e.clientY - downY) > 12) moved = true;
+  }, { passive: true, capture: true });
+
+  stage.addEventListener('click', (e) => {
+    if (moved || (Date.now() - downTime) > 550) return;
+    const t = e.target;
+    if (!t) return;
+    // Ignore clicks on actual interactive UI controls or open popups
+    if (t.closest(
+      '.v175-custom-bar, .v175-pop, .p4u-top a, .p4u-top button, .p4u-pop, ' +
+      '.p4u-upnext-overlay, .p4u-unmute-pill, button, a, input, select, [role="slider"], [role="menu"]'
+    )) return;
+    const isHidden = stage.classList.contains('controls-hidden');
+    // If a popup is open while controls are visible, close popups first on outside tap
+    const anyOpenPop = stage.querySelector('.v175-pop.open, .p4u-pop.open');
+    if (!isHidden && anyOpenPop) {
+      anyOpenPop.classList.remove('open');
+      return;
+    }
+    setControlsVisible(isHidden);
+  }, true);
 })();
 </script>
 

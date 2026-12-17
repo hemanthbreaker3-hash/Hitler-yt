@@ -1167,9 +1167,24 @@ body.is-watch-view .side-browse { display: none; }
     const sbBtn = document.getElementById('sidebarToggleBtn');
     const mobBtn = document.getElementById('mobileMenuBtn');
     const backdrop = document.getElementById('mobileBackdrop');
-    sbBtn?.addEventListener('click', () => document.body.classList.toggle('sidebar-expanded'));
-    mobBtn?.addEventListener('click', () => document.body.classList.toggle('mobile-drawer-open'));
-    backdrop?.addEventListener('click', () => document.body.classList.remove('mobile-drawer-open'));
+    const closeMobileNav = () => document.body.classList.remove('mobile-nav-open', 'mobile-drawer-open');
+    const toggleMobileNav = () => {
+      const open = !document.body.classList.contains('mobile-nav-open');
+      document.body.classList.toggle('mobile-nav-open', open);
+      document.body.classList.remove('mobile-drawer-open');
+    };
+    sbBtn?.addEventListener('click', () => {
+      if (window.innerWidth <= 960) toggleMobileNav();
+      else document.body.classList.toggle('sidebar-expanded');
+    });
+    mobBtn?.addEventListener('click', toggleMobileNav);
+    backdrop?.addEventListener('click', closeMobileNav);
+    document.querySelectorAll('#sidebar a').forEach(a => {
+      a.addEventListener('click', () => { if (window.innerWidth <= 960) closeMobileNav(); });
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeMobileNav();
+    });
 
     const sInput = document.getElementById('searchInput');
     const sForm = document.getElementById('searchForm');
