@@ -2350,7 +2350,7 @@ document.addEventListener('click', (e) => {
       }
     } catch (_) {}
   };
-  setInterval(scrub, 800);
+  setInterval(scrub, 2500);
   const attachObs = setInterval(() => {
     try {
       const sr = mp && mp.shadowRoot;
@@ -2754,7 +2754,7 @@ document.addEventListener('click', (e) => {
     if (!SHORT_CODE || SHORT_CODE.startsWith('ext_') || __serverTracksCache[SHORT_CODE]) return;
     __serverTracksCache[SHORT_CODE] = { pending: true };
     try {
-      const r = await fetch('/api/tracks/' + encodeURIComponent(SHORT_CODE));
+      const r = await (window.__fetchTracksCached ? window.__fetchTracksCached('/api/tracks/' + encodeURIComponent(SHORT_CODE)) : fetch('/api/tracks/' + encodeURIComponent(SHORT_CODE)));
       if (r.ok) {
         const d = await r.json();
         __serverTracksCache[SHORT_CODE] = d || {};
@@ -4050,7 +4050,10 @@ function loadScript(src) {
         this._syncMediaPosition();
       }
       const aLbl = this._audBtn.querySelector('.cp-lbl');
-      if (aLbl) aLbl.textContent = this._audioTracks.length > 1 ? ('Audio (' + this._audioTracks.length + ')') : 'Audio';
+      const _visAud = (typeof filterAudioTracksByPref === 'function')
+        ? filterAudioTracksByPref(this._audioTracks, (this._prefs && this._prefs.defaultLang) || 'auto')
+        : this._audioTracks;
+      if (aLbl) aLbl.textContent = _visAud.length > 1 ? ('Audio (' + _visAud.length + ')') : 'Audio';
       const sLbl = this._subBtn.querySelector('.cp-lbl');
       if (sLbl) sLbl.textContent = this._subTracks.length > 0 ? ('Sub (' + this._subTracks.length + ')') : 'Sub';
 
@@ -4098,7 +4101,9 @@ function loadScript(src) {
     }
 
     _renderAudPop() {
-      const tracks = this.getAudioTracks();
+      const _allAud = this.getAudioTracks();
+      const _prefL = (this._prefs && this._prefs.defaultLang) || (typeof getAppDefaultLang === 'function' ? getAppDefaultLang() : 'auto');
+      const tracks = (typeof filterAudioTracksByPref === 'function') ? filterAudioTracksByPref(_allAud, _prefL) : _allAud;
       this._audPop.innerHTML = '<div class="cp-pop-title"><span>Audio Tracks</span>' +
         (this._audioDelay ? '<span style="color:#ffb26b">' + (this._audioDelay > 0 ? '+' : '') + this._audioDelay.toFixed(1) + 's</span>' : '') +
         '</div>';
@@ -4960,7 +4965,7 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
   ['timeupdate', 'loadedmetadata', 'durationchange', 'seeked', 'playing'].forEach((ev) => {
     mp.addEventListener(ev, sync);
   });
-  setInterval(sync, 500);
+  setInterval(sync, 1000);
 })();
 (function setupFsBottomControls(){
   const fsPlay = document.getElementById('fsPlayBtn');
@@ -5067,7 +5072,7 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
       draggingFs = false;
     });
     ['timeupdate', 'loadedmetadata', 'durationchange', 'seeked', 'playing'].forEach((ev) => mp.addEventListener(ev, syncFs));
-    setInterval(syncFs, 500);
+    setInterval(syncFs, 1000);
   }
 })();
 
@@ -5526,23 +5531,49 @@ window.__bootMoviPlayer();
     const btns = (g && Array.isArray(g.buttons)) ? g.buttons : [];
     if (btns.length <= 1) return;
     const filtered = (typeof filterButtonsByQualityPref === 'function') ? filterButtonsByQualityPref(btns, prefQ) : [];
-    // Only auto-switch when preferred quality actually exists in this group
+    // Only auto-switch when preferred quality actually exists in this group (no full page reload)
     if (filtered.length > 0 && filtered.length < btns.length) {
       const targetIdx = filtered[0].idx;
       if (targetIdx !== BUTTON_INDEX && typeof goToGroupButton === 'function') {
-        const currentUrl = new URL(window.location.href);
-        if (currentUrl.searchParams.get('pq_applied') !== '1') {
-          currentUrl.searchParams.set('b', String(targetIdx));
-          currentUrl.searchParams.set('pq_applied', '1');
-          const nextHref = (typeof watchHrefFor === 'function') ? watchHrefFor(GROUP_INDEX, targetIdx) : '';
-          if (nextHref) {
-            const sep = nextHref.includes('?') ? '&' : '?';
-            window.location.replace(nextHref + sep + 'pq_applied=1');
-          }
-        }
+        goToGroupButton(GROUP_INDEX, targetIdx);
       }
     }
   } catch (_) {}
+})();
+</script>
+
+
+<script>
+(function initTracksCacheAndPrefSync() {
+  const _cache = new Map();
+  window.__fetchTracksCached = function(url) {
+    const key = String(url || '');
+    const hit = _cache.get(key);
+    if (hit && (Date.now() - hit.ts) < 300000) return hit.promise.then(r => r.clone());
+    const p = fetch(key).then(res => {
+      if (!res.ok) _cache.delete(key);
+      return res;
+    }).catch(err => {
+      _cache.delete(key);
+      throw err;
+    });
+    _cache.set(key, { ts: Date.now(), promise: p });
+    return p.then(r => r.clone());
+  };
+
+  window.addEventListener('storage', function(e) {
+    if (e.key === 'cp_prefs_v1' || e.key === 'ddstream:pref_quality') {
+      if (typeof renderSwitchMenu === 'function') renderSwitchMenu();
+      if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
+      const mpEl = document.getElementById('moviPlayer');
+      if (mpEl && typeof mpEl._renderAudPop === 'function') {
+        try {
+          if (mpEl._audPop && mpEl._audPop.classList.contains('open')) mpEl._renderAudPop();
+          if (typeof mpEl._syncBarUI === 'function') mpEl._syncBarUI();
+        } catch (_) {}
+      }
+    }
+  });
 })();
 </script>
 
