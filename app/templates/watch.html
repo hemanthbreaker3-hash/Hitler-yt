@@ -791,7 +791,7 @@
 
   .p4u-loading,.p4u-spinner{display:none!important;opacity:0!important;pointer-events:none!important}
   movi-player#moviPlayer{width:100%;height:100%;display:block;background:#000;object-fit:contain}
-  movi-player#moviPlayer::part(controls){opacity:1;pointer-events:auto}
+  movi-player#moviPlayer::part(controls-bar){opacity:1;pointer-events:auto}
 
   /* v173: Restored & Fixed Controls + Unobstructed Native Movi Player */
   .p4u-backdrop,.p4u-frame-preview{pointer-events:none!important}
@@ -799,7 +799,7 @@
   .p4u-top a,.p4u-top button,.p4u-top-actions button,.p4u-back-btn,.p4u-circle-btn{pointer-events:auto!important}
   .p4u-stage{position:relative;overflow:hidden;background:#000}
   .p4u-stage movi-player#moviPlayer{position:relative;z-index:10;width:100%;height:100%;display:block;background:#000;pointer-events:auto!important}
-  movi-player#moviPlayer::part(controls){display:flex!important;opacity:1!important;visibility:visible!important;pointer-events:auto!important;z-index:20!important}
+  movi-player#moviPlayer::part(controls-bar){display:flex!important;opacity:1!important;visibility:visible!important;pointer-events:auto!important;z-index:20!important}
   .p4u-below-bar,.p4u-ep-nav-row,.watch-tools{position:relative;z-index:15;pointer-events:auto!important}
   .p4u-below-bar button,.watch-tools a,.watch-tools button{pointer-events:auto!important}
   .p4u-stage.is-paused-preview .p4u-frame-preview{opacity:0!important;display:none!important}
@@ -839,6 +839,275 @@
     z-index:50!important;
   }
 
+
+  /* v175: Dual Controls System (Custom Controls default + Fixed Movi Built-in Controls toggle) */
+  movi-player#moviPlayer::part(controls-bar){
+    pointer-events:auto!important;
+    opacity:1!important;
+    visibility:visible!important;
+    z-index:20!important;
+  }
+  .p4u-stage.v175-mode-custom movi-player#moviPlayer{
+    pointer-events:auto!important;
+  }
+  .p4u-stage.v175-mode-movi .v175-custom-bar{
+    display:none!important;
+  }
+  .p4u-stage.v175-mode-custom .v175-back-custom-pill{
+    display:none!important;
+  }
+  .p4u-stage.v175-mode-movi .v175-back-custom-pill{
+    display:inline-flex!important;
+  }
+  .v175-back-custom-pill{
+    position:absolute;
+    top:10px;
+    right:10px;
+    z-index:60;
+    display:none;
+    align-items:center;
+    gap:6px;
+    padding:7px 12px;
+    border-radius:999px;
+    border:1px solid rgba(255,122,0,.55);
+    background:rgba(10,12,18,.86);
+    color:#fff;
+    font:600 12px/1 'Rajdhani',system-ui,sans-serif;
+    letter-spacing:.03em;
+    cursor:pointer;
+    backdrop-filter:blur(10px);
+    -webkit-backdrop-filter:blur(10px);
+    box-shadow:0 4px 16px rgba(0,0,0,.45);
+    pointer-events:auto!important;
+  }
+  .v175-back-custom-pill:hover{background:rgba(255,122,0,.22);border-color:#ff7a00}
+  .p4u-stage.v175-mode-movi .p4u-top{
+    display:none!important;
+  }
+  .v175-custom-bar{
+    position:absolute;
+    left:0;
+    right:0;
+    bottom:0;
+    z-index:35;
+    display:flex;
+    flex-direction:column;
+    gap:6px;
+    padding:26px 12px 10px;
+    background:linear-gradient(to top, rgba(6,8,14,.94) 0%, rgba(6,8,14,.62) 55%, rgba(6,8,14,0) 100%);
+    pointer-events:auto!important;
+    user-select:none;
+    -webkit-user-select:none;
+    transition:opacity .2s ease;
+  }
+  .v175-seek-wrap{
+    position:relative;
+    width:100%;
+    height:18px;
+    display:flex;
+    align-items:center;
+    cursor:pointer;
+    touch-action:none;
+  }
+  .v175-seek-track{
+    position:relative;
+    width:100%;
+    height:4px;
+    border-radius:999px;
+    background:rgba(255,255,255,.22);
+    overflow:visible;
+    transition:height .14s ease;
+  }
+  .v175-seek-wrap:hover .v175-seek-track{height:6px}
+  .v175-seek-buf{
+    position:absolute;
+    left:0;top:0;bottom:0;
+    width:0%;
+    border-radius:999px;
+    background:rgba(255,255,255,.32);
+    pointer-events:none;
+  }
+  .v175-seek-fill{
+    position:absolute;
+    left:0;top:0;bottom:0;
+    width:0%;
+    border-radius:999px;
+    background:linear-gradient(90deg,#ff7a00,#ffb347);
+    pointer-events:none;
+  }
+  .v175-seek-thumb{
+    position:absolute;
+    top:50%;
+    left:0%;
+    width:13px;
+    height:13px;
+    border-radius:50%;
+    background:#ff7a00;
+    border:2px solid #fff;
+    box-shadow:0 0 8px rgba(255,122,0,.75);
+    transform:translate(-50%,-50%);
+    pointer-events:none;
+  }
+  .v175-row{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:6px;
+    flex-wrap:nowrap;
+    min-width:0;
+  }
+  .v175-left,.v175-right{
+    display:flex;
+    align-items:center;
+    gap:4px;
+    min-width:0;
+  }
+  .v175-btn{
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    gap:4px;
+    height:34px;
+    min-width:34px;
+    padding:0 8px;
+    border:1px solid transparent;
+    border-radius:8px;
+    background:transparent;
+    color:#f3f4f6;
+    font:600 12.5px/1 'Rajdhani',system-ui,sans-serif;
+    letter-spacing:.02em;
+    cursor:pointer;
+    white-space:nowrap;
+    transition:background .15s ease,border-color .15s ease,color .15s ease;
+    pointer-events:auto!important;
+  }
+  .v175-btn:hover{
+    background:rgba(255,255,255,.12);
+    border-color:rgba(255,255,255,.18);
+    color:#fff;
+  }
+  .v175-btn svg{
+    width:18px;
+    height:18px;
+    fill:none;
+    stroke:currentColor;
+    stroke-width:2;
+    stroke-linecap:round;
+    stroke-linejoin:round;
+    flex-shrink:0;
+  }
+  .v175-btn.v175-play-btn svg{fill:currentColor;stroke:none}
+  .v175-btn.v175-chip{
+    background:rgba(255,255,255,.08);
+    border-color:rgba(255,255,255,.16);
+    padding:0 9px;
+    font-size:12px;
+  }
+  .v175-btn.v175-chip:hover{
+    background:rgba(255,122,0,.22);
+    border-color:rgba(255,122,0,.6);
+  }
+  .v175-btn.v175-mode-btn{
+    background:rgba(255,122,0,.16);
+    border-color:rgba(255,122,0,.45);
+    color:#ffb366;
+    padding:0 9px;
+    font-size:11.5px;
+  }
+  .v175-time{
+    font:600 12px/1 ui-monospace,SFMono-Regular,Menlo,monospace;
+    color:rgba(255,255,255,.92);
+    padding:0 4px;
+    white-space:nowrap;
+    letter-spacing:-.01em;
+  }
+  .v175-vol-wrap{
+    display:inline-flex;
+    align-items:center;
+    gap:4px;
+  }
+  .v175-vol{
+    width:62px;
+    height:4px;
+    accent-color:#ff7a00;
+    cursor:pointer;
+  }
+  .v175-pop{
+    position:absolute;
+    right:12px;
+    bottom:66px;
+    z-index:70;
+    min-width:190px;
+    max-width:min(300px,calc(100% - 24px));
+    max-height:240px;
+    overflow-y:auto;
+    padding:8px;
+    border-radius:12px;
+    border:1px solid rgba(255,255,255,.16);
+    background:rgba(10,12,18,.96);
+    color:#fff;
+    box-shadow:0 12px 32px rgba(0,0,0,.6);
+    backdrop-filter:blur(12px);
+    -webkit-backdrop-filter:blur(12px);
+    display:none;
+    pointer-events:auto!important;
+  }
+  .v175-pop.open{display:block!important}
+  .v175-pop-title{
+    font:700 11.5px/1.2 'Rajdhani',system-ui,sans-serif;
+    letter-spacing:.08em;
+    text-transform:uppercase;
+    color:#ffb366;
+    padding:4px 8px 6px;
+    border-bottom:1px solid rgba(255,255,255,.08);
+    margin-bottom:4px;
+  }
+  .v175-pop-item{
+    width:100%;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:8px;
+    padding:8px 10px;
+    border:0;
+    border-radius:8px;
+    background:transparent;
+    color:#e5e7eb;
+    font:500 13px/1.2 system-ui,-apple-system,sans-serif;
+    text-align:left;
+    cursor:pointer;
+  }
+  .v175-pop-item:hover{background:rgba(255,255,255,.1)}
+  .v175-pop-item.is-active{
+    background:rgba(255,122,0,.22);
+    color:#fff;
+    font-weight:700;
+  }
+  .v175-pop-empty{
+    padding:10px;
+    font-size:12.5px;
+    color:rgba(255,255,255,.6);
+  }
+  @media (max-width:720px){
+    .v175-custom-bar{padding:20px 8px 8px;gap:4px}
+    .v175-btn{height:32px;min-width:30px;padding:0 5px;font-size:11.5px}
+    .v175-vol{display:none}
+    .v175-time{font-size:11px;padding:0 2px}
+    .v175-btn .v175-lbl-desktop{display:none}
+    .v175-btn.v175-chip,.v175-btn.v175-mode-btn{padding:0 6px;font-size:11px}
+    .v175-pop{bottom:58px;right:8px}
+  }
+  @media (max-width:460px){
+    .v175-btn.v175-hide-xs{display:none}
+  }
+  .p4u-stage:fullscreen,.p4u-stage:-webkit-full-screen{
+    width:100vw!important;
+    height:100vh!important;
+    max-height:100vh!important;
+    aspect-ratio:auto!important;
+    border-radius:0!important;
+  }
+
 </style>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
@@ -865,7 +1134,7 @@
       {% if _bg %}<div class="p4u-backdrop" style="background-image:url('{{ _bg }}')"></div>{% endif %}
       <img id="p4uFramePreview" class="p4u-frame-preview" src="{{ _bg or '/static/images/poster.jpg' }}" alt="" aria-hidden="true">
 
-      <movi-player id="moviPlayer" {% if _bg %}poster="{{ _bg }}"{% endif %} controls autoplay fastseek playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" theme="dark" themecolor="#ff7a00" tabindex="0"></movi-player>
+      <movi-player id="moviPlayer" {% if _bg %}poster="{{ _bg }}"{% endif %} autoplay fastseek playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" theme="dark" themecolor="#ff7a00" tabindex="0"></movi-player>
 
       <!-- v171: Custom spinner removed; Movi Player handles playback natively -->
 
@@ -911,6 +1180,57 @@
       <div class="p4u-pop external-pop" id="laptopPop" role="menu">
         <div class="pop-title">Open in External Player</div>
         <div id="laptopPopList"></div>
+      </div>
+
+
+      <div class="v175-pop" id="v175AudioPop" role="menu">
+        <div class="v175-pop-title">Audio Track</div>
+        <div id="v175AudioPopList"></div>
+      </div>
+      <div class="v175-pop" id="v175SubPop" role="menu">
+        <div class="v175-pop-title">Subtitles</div>
+        <div id="v175SubPopList"></div>
+      </div>
+      <div class="v175-pop" id="v175SpeedPop" role="menu">
+        <div class="v175-pop-title">Playback Speed</div>
+        <div id="v175SpeedPopList"></div>
+      </div>
+
+      <div class="v175-custom-bar" id="v175CustomBar" aria-label="Player Controls">
+        <div class="v175-seek-wrap" id="v175SeekWrap" role="slider" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+          <div class="v175-seek-track">
+            <div class="v175-seek-buf" id="v175SeekBuf"></div>
+            <div class="v175-seek-fill" id="v175SeekFill"></div>
+            <div class="v175-seek-thumb" id="v175SeekThumb"></div>
+          </div>
+        </div>
+        <div class="v175-row">
+          <div class="v175-left">
+            <button type="button" class="v175-btn v175-play-btn" id="v175PlayBtn" title="Play / Pause" aria-label="Play or Pause">
+              <svg id="v175PlayIcon" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+            </button>
+            <button type="button" class="v175-btn v175-hide-xs" id="v175Back10Btn" title="Back 10s" aria-label="Rewind 10 seconds">-10s</button>
+            <button type="button" class="v175-btn v175-hide-xs" id="v175Fwd10Btn" title="Forward 10s" aria-label="Forward 10 seconds">+10s</button>
+            <div class="v175-vol-wrap">
+              <button type="button" class="v175-btn" id="v175MuteBtn" title="Mute / Unmute" aria-label="Mute">
+                <svg id="v175VolIcon" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+              </button>
+              <input type="range" class="v175-vol" id="v175VolRange" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+            </div>
+            <span class="v175-time" id="v175Time">0:00 / 0:00</span>
+          </div>
+          <div class="v175-right">
+            <button type="button" class="v175-btn v175-chip" id="v175AudioBtn" title="Audio Tracks" aria-label="Audio Tracks">🎧<span class="v175-lbl-desktop"> Audio</span></button>
+            <button type="button" class="v175-btn v175-chip" id="v175SubBtn" title="Subtitles" aria-label="Subtitles">CC</button>
+            <button type="button" class="v175-btn v175-chip" id="v175QualityBtn" title="Switch Quality" aria-label="Quality">{{ _cur_btn_name }}</button>
+            <button type="button" class="v175-btn v175-hide-xs" id="v175SpeedBtn" title="Playback Speed" aria-label="Speed">1×</button>
+            <button type="button" class="v175-btn v175-hide-xs" id="v175AspectBtn" title="Aspect Fit / Cover" aria-label="Aspect Ratio">Fit</button>
+            <button type="button" class="v175-btn v175-hide-xs" id="v175PipBtn" title="Picture in Picture" aria-label="PiP">PiP</button>
+            <button type="button" class="v175-btn" id="v175FsBtn" title="Fullscreen" aria-label="Fullscreen">
+              <svg viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+            </button>
+          </div>
+        </div>
       </div>
 
 </div>
@@ -2387,6 +2707,8 @@ document.addEventListener('click', (e) => {
       const w = document.createTreeWalker(sr, NodeFilter.SHOW_TEXT, null);
       let n;
       while ((n = w.nextNode())) {
+        const pt = n.parentElement && n.parentElement.tagName;
+        if (pt === 'STYLE' || pt === 'SCRIPT') continue;
         const v = n.nodeValue;
         if (!v) continue;
         if (/^\s*Transcript\s*$/i.test(v) || /Search transcript/i.test(v)) {
@@ -3175,7 +3497,7 @@ function loadScript(src) {
         ':host(.cp-fs){touch-action:none}' +
         '.cp-video-wrap{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#000}' +
         '.cp-video-wrap movi-player{width:100%;height:100%;display:block;background:#000}' +
-        '.cp-video-wrap movi-player::part(controls){opacity:1;pointer-events:auto}' +
+        '.cp-video-wrap movi-player::part(controls-bar){opacity:1;pointer-events:auto}' +
         'video{width:100%;height:100%;display:block;background:#000;object-fit:contain;transition:filter .08s linear,transform .22s cubic-bezier(.22,1,.36,1)}' +
         'video::cue{background:var(--cp-sub-bg);color:var(--cp-sub-color);font-size:var(--cp-sub-size);line-height:1.4;text-shadow:0 1px 4px rgba(0,0,0,.95);padding:2px 6px;border-radius:4px}' +
         '.cp-spin{position:absolute;inset:0;display:none;align-items:center;justify-content:center;pointer-events:none;z-index:4}' +
@@ -5644,7 +5966,7 @@ window.__bootMoviPlayer();
     const mpEl = document.getElementById('moviPlayer');
     if (mpEl) {
       try {
-        mpEl.setAttribute('controls', '');
+        if (window.__v175GetControlsMode && window.__v175GetControlsMode() === 'movi') { mpEl.setAttribute('controls', ''); } else { mpEl.removeAttribute('controls'); }
         mpEl.setAttribute('autoplay', '');
         mpEl.setAttribute('fastseek', '');
         mpEl.setAttribute('preload', 'auto');
@@ -5684,7 +6006,7 @@ window.__bootMoviPlayer();
     if (wrap) wrap.classList.remove('controls-hidden', 'is-idle');
     const mpEl = document.getElementById('moviPlayer');
     if (mpEl) {
-      if (!mpEl.hasAttribute('controls')) mpEl.setAttribute('controls', '');
+      if (window.__v175GetControlsMode && window.__v175GetControlsMode() === 'movi') { if (!mpEl.hasAttribute('controls')) mpEl.setAttribute('controls', ''); } else { mpEl.removeAttribute('controls'); }
       mpEl.style.display = 'block';
       mpEl.style.width = '100%';
       mpEl.style.height = '100%';
@@ -5700,6 +6022,579 @@ window.__bootMoviPlayer();
   }
   setTimeout(forceVisibleControls, 250);
   setTimeout(syncSwitchLabel, 800);
+})();
+</script>
+
+
+<script>
+(function initV175DualControls() {
+  const MODE_KEY = 'ddstream:controls_mode';
+  const SHADOW_FORCE_ID = 'v175-movi-controls-style';
+  const LANG_MAP = {
+    te:'Telugu', tel:'Telugu', ta:'Tamil', tam:'Tamil', hi:'Hindi', hin:'Hindi',
+    en:'English', eng:'English', kn:'Kannada', kan:'Kannada', ml:'Malayalam', mal:'Malayalam',
+    mr:'Marathi', mar:'Marathi', bn:'Bengali', ben:'Bengali', gu:'Gujarati', guj:'Gujarati',
+    pa:'Punjabi', pan:'Punjabi', or:'Odia', ori:'Odia', ur:'Urdu', urd:'Urdu',
+    ja:'Japanese', jpn:'Japanese', ko:'Korean', kor:'Korean', zh:'Chinese', zho:'Chinese',
+    es:'Spanish', spa:'Spanish', fr:'French', fra:'French', de:'German', deu:'German',
+    it:'Italian', ita:'Italian', pt:'Portuguese', por:'Portuguese', ru:'Russian', rus:'Russian',
+    ar:'Arabic', ara:'Arabic', id:'Indonesian', ind:'Indonesian', th:'Thai', tha:'Thai',
+    vi:'Vietnamese', vie:'Vietnamese', und:'Default'
+  };
+
+  const stage = document.getElementById('playerWrapper');
+  const getMp = () => document.getElementById('moviPlayer');
+  const playBtn = document.getElementById('v175PlayBtn');
+  const playIcon = document.getElementById('v175PlayIcon');
+  const back10Btn = document.getElementById('v175Back10Btn');
+  const fwd10Btn = document.getElementById('v175Fwd10Btn');
+  const muteBtn = document.getElementById('v175MuteBtn');
+  const volIcon = document.getElementById('v175VolIcon');
+  const volRange = document.getElementById('v175VolRange');
+  const timeEl = document.getElementById('v175Time');
+  const seekWrap = document.getElementById('v175SeekWrap');
+  const seekBuf = document.getElementById('v175SeekBuf');
+  const seekFill = document.getElementById('v175SeekFill');
+  const seekThumb = document.getElementById('v175SeekThumb');
+  const audioBtn = document.getElementById('v175AudioBtn');
+  const audioPop = document.getElementById('v175AudioPop');
+  const audioList = document.getElementById('v175AudioPopList');
+  const subBtn = document.getElementById('v175SubBtn');
+  const subPop = document.getElementById('v175SubPop');
+  const subList = document.getElementById('v175SubPopList');
+  const qualityBtn = document.getElementById('v175QualityBtn');
+  const speedBtn = document.getElementById('v175SpeedBtn');
+  const speedPop = document.getElementById('v175SpeedPop');
+  const speedList = document.getElementById('v175SpeedPopList');
+  const aspectBtn = document.getElementById('v175AspectBtn');
+  const pipBtn = document.getElementById('v175PipBtn');
+  const modeBtn = document.getElementById('v175ModeBtn');
+  const backCustomBtn = document.getElementById('v175BackToCustomBtn');
+  const fsBtn = document.getElementById('v175FsBtn');
+
+  if (!stage) return;
+
+  let controlsMode = 'custom';
+  try { localStorage.removeItem(MODE_KEY); } catch (_) {}
+
+  let isCover = false;
+  let isSeeking = false;
+  let lastDuration = 0;
+
+  function fmtTime(sec) {
+    sec = Number(sec);
+    if (!isFinite(sec) || sec < 0) sec = 0;
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = Math.floor(sec % 60);
+    const ss = s < 10 ? '0' + s : '' + s;
+    if (h > 0) return h + ':' + (m < 10 ? '0' + m : m) + ':' + ss;
+    return m + ':' + ss;
+  }
+
+  function closeAllV175Pops(keep) {
+    [audioPop, subPop, speedPop].forEach(p => { if (p && p !== keep) p.classList.remove('open'); });
+    if (keep !== 'switch') document.getElementById('switchPop')?.classList.remove('open');
+    document.getElementById('laptopPop')?.classList.remove('open');
+  }
+
+  function injectShadowControlsCSS(mode) {
+    const mpEl = getMp();
+    const sr = mpEl && mpEl.shadowRoot;
+    if (!sr) return;
+    let st = sr.getElementById(SHADOW_FORCE_ID);
+    if (!st) {
+      st = document.createElement('style');
+      st.id = SHADOW_FORCE_ID;
+      sr.appendChild(st);
+    }
+    if (mode === 'movi') {
+      st.textContent = `
+        .movi-controls-container{
+          display:block!important;
+          opacity:1!important;
+          visibility:visible!important;
+          transform:none!important;
+          pointer-events:auto!important;
+          z-index:30!important;
+        }
+        .movi-controls-bar,.movi-controls-bar *,button,input{
+          pointer-events:auto!important;
+        }
+      `;
+    } else {
+      st.textContent = `
+        .movi-controls-container{
+          display:none!important;
+          opacity:0!important;
+          pointer-events:none!important;
+        }
+      `;
+    }
+  }
+
+  function applyControlsMode(mode, persist) {
+    controlsMode = 'custom';
+    stage.classList.toggle('v175-mode-custom', controlsMode === 'custom');
+    stage.classList.toggle('v175-mode-movi', controlsMode === 'movi');
+    stage.classList.remove('controls-hidden', 'is-idle');
+    closeAllV175Pops(null);
+    const mpEl = getMp();
+    if (mpEl) {
+      if (controlsMode === 'movi') {
+        mpEl.setAttribute('controls', '');
+        injectShadowControlsCSS('movi');
+        try { if (typeof mpEl.showControls === 'function') mpEl.showControls(); } catch (_) {}
+      } else {
+        mpEl.removeAttribute('controls');
+        injectShadowControlsCSS('custom');
+        try { if (typeof mpEl.hideControls === 'function') mpEl.hideControls(); } catch (_) {}
+      }
+    }
+    if (persist) {
+      try { localStorage.setItem(MODE_KEY, controlsMode); } catch (_) {}
+    }
+    syncQualityLabels();
+  }
+
+  window.__v175GetControlsMode = () => controlsMode;
+  window.__v175SetControlsMode = (m) => applyControlsMode(m, true);
+
+  function syncQualityLabels() {
+    try {
+      const g = (typeof WATCH_GROUPS !== 'undefined') ? WATCH_GROUPS[GROUP_INDEX] : null;
+      const btns = (g && Array.isArray(g.buttons)) ? g.buttons : [];
+      const cur = btns[BUTTON_INDEX];
+      const name = (cur && cur.name) ? String(cur.name).trim() : '';
+      if (!name) return;
+      if (qualityBtn) qualityBtn.textContent = name;
+      const sw = document.getElementById('pcSwitchBtn');
+      if (sw) sw.textContent = '⇄ Switch (' + name + ')';
+      const ls = document.querySelector('.p4u-sub .p4u-lang');
+      if (ls) ls.textContent = name;
+      if (typeof renderSwitchMenu === 'function') renderSwitchMenu();
+    } catch (_) {}
+  }
+
+  function getInnerMedia() {
+    const mpEl = getMp();
+    try {
+      if (mpEl && mpEl.shadowRoot) {
+        const v = mpEl.shadowRoot.querySelector('video,audio');
+        if (v) return v;
+      }
+    } catch (_) {}
+    return mpEl;
+  }
+
+  function isPaused() {
+    const mpEl = getMp();
+    if (!mpEl) return true;
+    if (typeof mpEl.paused === 'boolean') return mpEl.paused;
+    const m = getInnerMedia();
+    return m ? !!m.paused : true;
+  }
+
+  function syncPlayState() {
+    const paused = isPaused();
+    if (playIcon) {
+      playIcon.innerHTML = paused
+        ? '<path d="M8 5v14l11-7z"/>'
+        : '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>';
+    }
+    if (playBtn) playBtn.setAttribute('aria-label', paused ? 'Play' : 'Pause');
+  }
+
+  function syncVolumeState() {
+    const mpEl = getMp();
+    const m = getInnerMedia();
+    const muted = (mpEl && typeof mpEl.muted === 'boolean') ? mpEl.muted : !!(m && m.muted);
+    const vol = (mpEl && typeof mpEl.volume === 'number') ? mpEl.volume : ((m && typeof m.volume === 'number') ? m.volume : 1);
+    if (volRange && !Number.isNaN(vol)) volRange.value = String(muted ? 0 : vol);
+    if (volIcon) {
+      volIcon.innerHTML = (muted || vol === 0)
+        ? '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>'
+        : '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>';
+    }
+  }
+
+  function syncProgress() {
+    const mpEl = getMp();
+    const m = getInnerMedia();
+    const cur = Number((mpEl && mpEl.currentTime) || (m && m.currentTime) || 0);
+    const dur = Number((mpEl && mpEl.duration) || (m && m.duration) || 0);
+    if (isFinite(dur) && dur > 0) lastDuration = dur;
+    const total = lastDuration || 0;
+    if (timeEl) timeEl.textContent = fmtTime(cur) + ' / ' + fmtTime(total);
+    if (!isSeeking && total > 0) {
+      const pct = Math.max(0, Math.min(100, (cur / total) * 100));
+      if (seekFill) seekFill.style.width = pct + '%';
+      if (seekThumb) seekThumb.style.left = pct + '%';
+      if (seekWrap) seekWrap.setAttribute('aria-valuenow', String(Math.round(pct)));
+    }
+    try {
+      const b = (mpEl && mpEl.buffered) || (m && m.buffered);
+      if (b && b.length > 0 && total > 0 && seekBuf) {
+        const end = b.end(b.length - 1);
+        seekBuf.style.width = Math.max(0, Math.min(100, (end / total) * 100)) + '%';
+      }
+    } catch (_) {}
+    syncPlayState();
+  }
+
+  function seekToSec(target) {
+    const mpEl = getMp();
+    if (!mpEl || !isFinite(target)) return;
+    target = Math.max(0, lastDuration ? Math.min(lastDuration, target) : target);
+    try {
+      if (typeof mpEl.seek === 'function') mpEl.seek(target);
+      else mpEl.currentTime = target;
+    } catch (_) {
+      try { mpEl.currentTime = target; } catch (__) {}
+    }
+    const pct = lastDuration > 0 ? Math.max(0, Math.min(100, (target / lastDuration) * 100)) : 0;
+    if (seekFill) seekFill.style.width = pct + '%';
+    if (seekThumb) seekThumb.style.left = pct + '%';
+    if (timeEl) timeEl.textContent = fmtTime(target) + ' / ' + fmtTime(lastDuration);
+  }
+
+  function seekByClientX(clientX) {
+    if (!seekWrap || !lastDuration) return;
+    const rect = seekWrap.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    seekToSec(ratio * lastDuration);
+  }
+
+  function labelForTrack(t, idx, kind) {
+    if (!t) return (kind === 'sub' ? 'Subtitle ' : 'Track ') + (idx + 1);
+    const code = String(t.language || t.lang || '').trim().toLowerCase();
+    const mapped = LANG_MAP[code] || '';
+    const title = String(t.title || t.label || t.name || '').trim();
+    if (title && mapped && title.toLowerCase() !== mapped.toLowerCase() && !title.toLowerCase().includes(mapped.toLowerCase())) {
+      return mapped + ' · ' + title;
+    }
+    return title || mapped || (code ? code.toUpperCase() : ((kind === 'sub' ? 'Subtitle ' : 'Audio ') + (idx + 1)));
+  }
+
+  function renderAudioMenu() {
+    if (!audioList) return;
+    const mpEl = getMp();
+    let tracks = [];
+    try {
+      if (mpEl && typeof mpEl.getAudioTracks === 'function') tracks = mpEl.getAudioTracks() || [];
+    } catch (_) {}
+    if (!Array.isArray(tracks) || !tracks.length) {
+      audioList.innerHTML = '<div class="v175-pop-empty">Loading audio tracks…</div>';
+      if (typeof window.__fetchTracksCached === 'function' && typeof SHORT_CODE !== 'undefined') {
+        window.__fetchTracksCached(SHORT_CODE).then(r => r.json()).then(d => {
+          const list = Array.isArray(d && d.audio) ? d.audio : [];
+          if (!list.length) {
+            audioList.innerHTML = '<div class="v175-pop-empty">Single / default audio track</div>';
+            return;
+          }
+          renderAudioItems(list);
+        }).catch(() => {
+          audioList.innerHTML = '<div class="v175-pop-empty">No alternate audio tracks</div>';
+        });
+      }
+      return;
+    }
+    renderAudioItems(tracks);
+  }
+
+  function renderAudioItems(rawTracks) {
+    let tracks = rawTracks.slice();
+    if (typeof filterAudioTracksByPref === 'function' && typeof getAppDefaultLang === 'function') {
+      const pref = getAppDefaultLang();
+      if (pref && pref !== 'auto') {
+        const filtered = filterAudioTracksByPref(tracks, pref);
+        if (filtered && filtered.length) tracks = filtered;
+      }
+    }
+    audioList.innerHTML = '';
+    const mpEl = getMp();
+    tracks.forEach((t, i) => {
+      const idx = (t.index !== undefined) ? t.index : ((t.id !== undefined) ? t.id : i);
+      const b = document.createElement('button');
+      b.type = 'button';
+      const active = !!(t.selected || t.active || t.enabled);
+      b.className = 'v175-pop-item' + (active ? ' is-active' : '');
+      b.innerHTML = '<span>' + labelForTrack(t, i, 'audio') + '</span>' + (active ? '<span>✓</span>' : '');
+      b.onclick = () => {
+        try {
+          if (mpEl && typeof mpEl.selectAudioTrack === 'function') mpEl.selectAudioTrack(idx);
+          else if (mpEl && typeof mpEl.setAudioTrack === 'function') mpEl.setAudioTrack(idx);
+        } catch (_) {}
+        closeAllV175Pops(null);
+      };
+      audioList.appendChild(b);
+    });
+  }
+
+  function renderSubMenu() {
+    if (!subList) return;
+    const mpEl = getMp();
+    let tracks = [];
+    try {
+      if (mpEl && typeof mpEl.getSubtitleTracks === 'function') tracks = mpEl.getSubtitleTracks() || [];
+    } catch (_) {}
+    subList.innerHTML = '';
+    const offBtn = document.createElement('button');
+    offBtn.type = 'button';
+    const anyActive = tracks.some(t => t && (t.selected || t.active || t.enabled));
+    offBtn.className = 'v175-pop-item' + (!anyActive ? ' is-active' : '');
+    offBtn.innerHTML = '<span>Off</span>' + (!anyActive ? '<span>✓</span>' : '');
+    offBtn.onclick = () => {
+      try {
+        if (mpEl && typeof mpEl.selectSubtitleTrack === 'function') mpEl.selectSubtitleTrack(-1);
+        else if (mpEl && typeof mpEl.setSubtitleTrack === 'function') mpEl.setSubtitleTrack(-1);
+      } catch (_) {}
+      closeAllV175Pops(null);
+    };
+    subList.appendChild(offBtn);
+    if (!tracks.length) {
+      const note = document.createElement('div');
+      note.className = 'v175-pop-empty';
+      note.textContent = 'No embedded subtitles';
+      subList.appendChild(note);
+      return;
+    }
+    tracks.forEach((t, i) => {
+      const idx = (t.index !== undefined) ? t.index : ((t.id !== undefined) ? t.id : i);
+      const b = document.createElement('button');
+      b.type = 'button';
+      const active = !!(t.selected || t.active || t.enabled);
+      b.className = 'v175-pop-item' + (active ? ' is-active' : '');
+      b.innerHTML = '<span>' + labelForTrack(t, i, 'sub') + '</span>' + (active ? '<span>✓</span>' : '');
+      b.onclick = () => {
+        try {
+          if (mpEl && typeof mpEl.selectSubtitleTrack === 'function') mpEl.selectSubtitleTrack(idx);
+          else if (mpEl && typeof mpEl.setSubtitleTrack === 'function') mpEl.setSubtitleTrack(idx);
+        } catch (_) {}
+        closeAllV175Pops(null);
+      };
+      subList.appendChild(b);
+    });
+  }
+
+  function renderSpeedMenu() {
+    if (!speedList) return;
+    const mpEl = getMp();
+    const cur = Number((mpEl && mpEl.playbackRate) || 1);
+    speedList.innerHTML = '';
+    [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].forEach(r => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      const active = Math.abs(cur - r) < 0.01;
+      b.className = 'v175-pop-item' + (active ? ' is-active' : '');
+      b.innerHTML = '<span>' + r + '×</span>' + (active ? '<span>✓</span>' : '');
+      b.onclick = () => {
+        try {
+          if (mpEl && typeof mpEl.setPlaybackRate === 'function') mpEl.setPlaybackRate(r);
+          else if (mpEl) mpEl.playbackRate = r;
+        } catch (_) {}
+        if (speedBtn) speedBtn.textContent = r + '×';
+        closeAllV175Pops(null);
+      };
+      speedList.appendChild(b);
+    });
+  }
+
+  playBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const mpEl = getMp();
+    if (!mpEl) return;
+    if (isPaused()) {
+      const p = mpEl.play && mpEl.play();
+      if (p && p.catch) p.catch(() => {});
+    } else if (mpEl.pause) {
+      mpEl.pause();
+    }
+    setTimeout(syncPlayState, 60);
+  });
+  back10Btn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const mpEl = getMp();
+    seekToSec(Number((mpEl && mpEl.currentTime) || 0) - 10);
+  });
+  fwd10Btn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const mpEl = getMp();
+    seekToSec(Number((mpEl && mpEl.currentTime) || 0) + 10);
+  });
+  muteBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const mpEl = getMp();
+    if (!mpEl) return;
+    const nextMuted = !mpEl.muted;
+    try {
+      if (typeof mpEl.setMuted === 'function') mpEl.setMuted(nextMuted);
+      else mpEl.muted = nextMuted;
+    } catch (_) { mpEl.muted = nextMuted; }
+    syncVolumeState();
+  });
+  volRange?.addEventListener('input', (e) => {
+    e.stopPropagation();
+    const mpEl = getMp();
+    if (!mpEl) return;
+    const v = Math.max(0, Math.min(1, parseFloat(volRange.value) || 0));
+    try {
+      if (typeof mpEl.setVolume === 'function') mpEl.setVolume(v);
+      else mpEl.volume = v;
+      if (typeof mpEl.setMuted === 'function') mpEl.setMuted(v === 0);
+      else mpEl.muted = (v === 0);
+    } catch (_) {}
+    syncVolumeState();
+  });
+
+  if (seekWrap) {
+    seekWrap.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      isSeeking = true;
+      try { seekWrap.setPointerCapture(e.pointerId); } catch (_) {}
+      seekByClientX(e.clientX);
+    });
+    seekWrap.addEventListener('pointermove', (e) => {
+      if (!isSeeking) return;
+      seekByClientX(e.clientX);
+    });
+    const endSeek = (e) => {
+      if (!isSeeking) return;
+      isSeeking = false;
+      try { seekWrap.releasePointerCapture(e.pointerId); } catch (_) {}
+    };
+    seekWrap.addEventListener('pointerup', endSeek);
+    seekWrap.addEventListener('pointercancel', endSeek);
+  }
+
+  audioBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const willOpen = !audioPop?.classList.contains('open');
+    closeAllV175Pops(willOpen ? audioPop : null);
+    if (willOpen) { renderAudioMenu(); audioPop?.classList.add('open'); }
+  });
+  subBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const willOpen = !subPop?.classList.contains('open');
+    closeAllV175Pops(willOpen ? subPop : null);
+    if (willOpen) { renderSubMenu(); subPop?.classList.add('open'); }
+  });
+  speedBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const willOpen = !speedPop?.classList.contains('open');
+    closeAllV175Pops(willOpen ? speedPop : null);
+    if (willOpen) { renderSpeedMenu(); speedPop?.classList.add('open'); }
+  });
+  qualityBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const swPop = document.getElementById('switchPop');
+    const willOpen = !swPop?.classList.contains('open');
+    closeAllV175Pops(willOpen ? 'switch' : null);
+    if (willOpen) {
+      if (typeof renderSwitchMenu === 'function') renderSwitchMenu();
+      swPop?.classList.add('open');
+    }
+  });
+  aspectBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    isCover = !isCover;
+    const mpEl = getMp();
+    if (mpEl) {
+      mpEl.style.objectFit = isCover ? 'cover' : 'contain';
+      try {
+        mpEl.shadowRoot?.querySelectorAll('video,canvas').forEach(el => {
+          el.style.setProperty('object-fit', isCover ? 'cover' : 'contain', 'important');
+        });
+      } catch (_) {}
+    }
+    aspectBtn.textContent = isCover ? 'Fill' : 'Fit';
+  });
+  pipBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const mpEl = getMp();
+    try {
+      if (mpEl && typeof mpEl.togglePiP === 'function') mpEl.togglePiP();
+      else if (mpEl && typeof mpEl.requestPictureInPicture === 'function') mpEl.requestPictureInPicture();
+    } catch (_) {}
+  });
+  modeBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    applyControlsMode('movi', true);
+  });
+  backCustomBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    applyControlsMode('custom', true);
+  });
+  fsBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
+    } else if (stage.requestFullscreen) {
+      stage.requestFullscreen().catch(() => {
+        const mpEl = getMp();
+        if (mpEl && typeof mpEl.toggleFullscreen === 'function') mpEl.toggleFullscreen();
+      });
+    } else if (stage.webkitRequestFullscreen) {
+      stage.webkitRequestFullscreen();
+    } else {
+      const mpEl = getMp();
+      if (mpEl && typeof mpEl.toggleFullscreen === 'function') mpEl.toggleFullscreen();
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.v175-pop') && !e.target.closest('.v175-custom-bar')) {
+      [audioPop, subPop, speedPop].forEach(p => p?.classList.remove('open'));
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    const tag = (e.target && e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || controlsMode !== 'custom') return;
+    const mpEl = getMp();
+    if (!mpEl) return;
+    if (e.code === 'Space' || e.key === 'k' || e.key === 'K') {
+      e.preventDefault();
+      playBtn?.click();
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      back10Btn?.click();
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      fwd10Btn?.click();
+    } else if (e.key === 'm' || e.key === 'M') {
+      muteBtn?.click();
+    } else if (e.key === 'f' || e.key === 'F') {
+      fsBtn?.click();
+    }
+  });
+
+  // Boot & attach observer for movi-player shadowRoot
+  const boot = () => {
+    applyControlsMode(controlsMode, false);
+    syncQualityLabels();
+    syncVolumeState();
+    syncProgress();
+    const attach = setInterval(() => {
+      const mpEl = getMp();
+      if (mpEl && mpEl.shadowRoot) {
+        injectShadowControlsCSS(controlsMode);
+        if (controlsMode === 'movi') {
+          try { if (typeof mpEl.showControls === 'function') mpEl.showControls(); } catch (_) {}
+        }
+        clearInterval(attach);
+      }
+    }, 200);
+    setTimeout(() => clearInterval(attach), 10000);
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+  setInterval(syncProgress, 400);
+  setInterval(syncQualityLabels, 1500);
 })();
 </script>
 
