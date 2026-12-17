@@ -804,6 +804,41 @@
   .p4u-below-bar button,.watch-tools a,.watch-tools button{pointer-events:auto!important}
   .p4u-stage.is-paused-preview .p4u-frame-preview{opacity:0!important;display:none!important}
 
+
+  /* v174: Guaranteed Visible Controls & Stage Dimensions */
+  .p4u-stage{
+    position:relative!important;
+    width:100%!important;
+    aspect-ratio:16/9!important;
+    min-height:220px!important;
+    background:#000!important;
+    overflow:hidden!important;
+  }
+  .p4u-stage .p4u-top,
+  .p4u-stage.controls-hidden .p4u-top{
+    opacity:1!important;
+    visibility:visible!important;
+    transform:none!important;
+    display:flex!important;
+  }
+  .p4u-stage movi-player#moviPlayer{
+    position:absolute!important;
+    inset:0!important;
+    width:100%!important;
+    height:100%!important;
+    display:block!important;
+    visibility:visible!important;
+    opacity:1!important;
+    z-index:10!important;
+    background:#000!important;
+  }
+  .p4u-stage .p4u-pop.open{
+    display:block!important;
+    opacity:1!important;
+    visibility:visible!important;
+    z-index:50!important;
+  }
+
 </style>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
@@ -1208,6 +1243,14 @@ function goToGroupButton(gi, bi) {
   SHORT_CODE = newCode;
   GROUP_INDEX = gi;
   BUTTON_INDEX = bi;
+  try {
+    const _swBtnEl = document.getElementById('pcSwitchBtn');
+    const _curName = (btn && btn.name) ? String(btn.name).trim() : ('Source ' + (bi + 1));
+    if (_swBtnEl) _swBtnEl.textContent = '⇄ Switch (' + _curName + ')';
+    const _langSpan = document.querySelector('.p4u-sub .p4u-lang');
+    if (_langSpan) _langSpan.textContent = _curName;
+    if (typeof renderSwitchMenu === 'function') renderSwitchMenu();
+  } catch (_) {}
   PROXY_STREAM_URL = PLAY_ORIGIN + '/stream/' + SHORT_CODE;
   DIRECT_STREAM_URL = STREAM_ORIGIN + '/stream/' + SHORT_CODE;
   STREAM_URL = PROXY_STREAM_URL;
@@ -5617,6 +5660,46 @@ window.__bootMoviPlayer();
   } else {
     window.__v173RestoreControls();
   }
+})();
+</script>
+
+
+<script>
+(function syncSwitchAndControlsV174() {
+  function syncSwitchLabel() {
+    try {
+      const g = (typeof WATCH_GROUPS !== 'undefined') ? WATCH_GROUPS[GROUP_INDEX] : null;
+      const btns = (g && Array.isArray(g.buttons)) ? g.buttons : [];
+      const cur = btns[BUTTON_INDEX];
+      if (!cur || !cur.name) return;
+      const sw = document.getElementById('pcSwitchBtn');
+      if (sw) sw.textContent = '⇄ Switch (' + String(cur.name).trim() + ')';
+      const ls = document.querySelector('.p4u-sub .p4u-lang');
+      if (ls) ls.textContent = String(cur.name).trim();
+      if (typeof renderSwitchMenu === 'function') renderSwitchMenu();
+    } catch (_) {}
+  }
+  function forceVisibleControls() {
+    const wrap = document.getElementById('playerWrapper');
+    if (wrap) wrap.classList.remove('controls-hidden', 'is-idle');
+    const mpEl = document.getElementById('moviPlayer');
+    if (mpEl) {
+      if (!mpEl.hasAttribute('controls')) mpEl.setAttribute('controls', '');
+      mpEl.style.display = 'block';
+      mpEl.style.width = '100%';
+      mpEl.style.height = '100%';
+      mpEl.style.visibility = 'visible';
+      mpEl.style.opacity = '1';
+    }
+    syncSwitchLabel();
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', forceVisibleControls);
+  } else {
+    forceVisibleControls();
+  }
+  setTimeout(forceVisibleControls, 250);
+  setTimeout(syncSwitchLabel, 800);
 })();
 </script>
 
