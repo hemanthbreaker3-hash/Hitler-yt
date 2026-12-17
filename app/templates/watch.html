@@ -33,7 +33,7 @@
   }
   .p4u-stage.is-playing .p4u-backdrop{opacity:0}
 
-  .p4u-stage custom-player{
+  .p4u-stage movi-player,.p4u-stage custom-player{
     position:relative;z-index:1;width:100%;height:100%;display:block;
     background:transparent;object-fit:contain;
   }
@@ -790,6 +790,8 @@
   }
 
   .p4u-loading,.p4u-spinner,.p4u-center-play,.p4u-center-cluster{display:none!important;opacity:0!important;pointer-events:none!important}
+  movi-player#moviPlayer{width:100%;height:100%;display:block;background:#000;object-fit:contain}
+  movi-player#moviPlayer::part(controls){opacity:1;pointer-events:auto}
 </style>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
@@ -816,7 +818,7 @@
       {% if _bg %}<div class="p4u-backdrop" style="background-image:url('{{ _bg }}')"></div>{% endif %}
       <img id="p4uFramePreview" class="p4u-frame-preview" src="{{ _bg or '/static/images/poster.jpg' }}" alt="" aria-hidden="true">
 
-      <custom-player id="moviPlayer" {% if _bg %}poster="{{ _bg }}"{% endif %} controls playsinline autoplay preload="auto" spinnerdelay="400" fastseek theme="dark" themecolor="#ff7a00" tabindex="0"></custom-player>
+      <movi-player id="moviPlayer" {% if _bg %}poster="{{ _bg }}"{% endif %} controls autoplay fastseek playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" theme="dark" themecolor="#ff7a00" tabindex="0"></movi-player>
 
       <!-- v171: Custom spinner removed; Movi Player handles playback natively -->
 
@@ -2900,7 +2902,7 @@ function loadScript(src) {
 }
 
 (function defineCustomPlayer() {
-  if (customElements.get('custom-player')) return;
+  return; /* v172: pure movi-player only */
 
   const UNSUPPORTED_AUDIO_RE = /^(ac3|eac3|dts|dca|truehd|mlp|mp2|wma)/i;
   const LANG_MAP = {
@@ -4823,7 +4825,7 @@ function loadScript(src) {
 window.__bootMoviPlayer = async function bootMoviPlayer() {
   showLoading();
   try {
-    await Promise.all([customElements.whenDefined('movi-player'), customElements.whenDefined('custom-player')]);
+    await customElements.whenDefined('movi-player');
     mp.muted = false;
     mp.removeAttribute('muted');
     mp.volume = 1;
