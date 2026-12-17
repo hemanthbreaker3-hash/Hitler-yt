@@ -1487,26 +1487,53 @@ function filterButtonsByQualityPref(btns, pref) {
   return matched.length ? matched : indexed;
 }
 function trackMatchesLangPref(tr, prefLang) {
-  const want = String(prefLang || '').trim().toLowerCase();
-  if (!want || want === 'auto') return true;
-  const aliases = {
-    en: ['en', 'eng', 'english'],
-    hi: ['hi', 'hin', 'hindi'],
-    te: ['te', 'tel', 'telugu'],
-    ta: ['ta', 'tam', 'tamil'],
-    ml: ['ml', 'mal', 'malayalam'],
-    kn: ['kn', 'kan', 'kannada'],
-    ja: ['ja', 'jp', 'jpn', 'japanese', 'jap'],
-    ko: ['ko', 'kor', 'korean'],
-    bn: ['bn', 'ben', 'bengali', 'bangla'],
-    mr: ['mr', 'mar', 'marathi'],
-    es: ['es', 'spa', 'spanish'],
-    fr: ['fr', 'fre', 'fra', 'french'],
-    de: ['de', 'ger', 'deu', 'german'],
-    zh: ['zh', 'chi', 'zho', 'chinese', 'mandarin']
-  };
-  const keys = aliases[want] || [want];
-  const hay = [tr && tr.lang, tr && tr.language, tr && tr.label, tr && tr.title]
+  const rawWant = String(prefLang || '').trim().toLowerCase();
+  if (!rawWant || rawWant === 'auto') return true;
+  const wantBase = rawWant.split(/[-_\s]/)[0];
+  const groups = [
+    ['en', 'eng', 'english'],
+    ['hi', 'hin', 'hindi'],
+    ['te', 'tel', 'telugu'],
+    ['ta', 'tam', 'tamil'],
+    ['ml', 'mal', 'malayalam'],
+    ['kn', 'kan', 'kannada'],
+    ['bn', 'ben', 'bengali', 'bangla'],
+    ['mr', 'mar', 'marathi'],
+    ['gu', 'guj', 'gujarati'],
+    ['pa', 'pan', 'pun', 'punjabi'],
+    ['or', 'ori', 'ory', 'odia', 'oriya'],
+    ['ur', 'urd', 'urdu'],
+    ['as', 'asm', 'assamese'],
+    ['bho', 'bhojpuri'],
+    ['ja', 'jp', 'jpn', 'japanese', 'jap'],
+    ['ko', 'kor', 'korean'],
+    ['es', 'spa', 'spanish'],
+    ['fr', 'fre', 'fra', 'french'],
+    ['de', 'ger', 'deu', 'german'],
+    ['it', 'ita', 'italian'],
+    ['pt', 'por', 'portuguese'],
+    ['ru', 'rus', 'russian'],
+    ['ar', 'ara', 'arabic'],
+    ['id', 'ind', 'indonesian'],
+    ['th', 'tha', 'thai'],
+    ['vi', 'vie', 'vietnamese'],
+    ['zh', 'chi', 'zho', 'chinese', 'mandarin']
+  ];
+  let keys = [rawWant];
+  for (const g of groups) {
+    if (g.includes(rawWant) || g.includes(wantBase)) {
+      keys = g;
+      break;
+    }
+  }
+  const rawCodes = [tr && tr.lang, tr && tr.language]
+    .filter(Boolean)
+    .map(c => String(c).trim().toLowerCase());
+  for (const code of rawCodes) {
+    const base = code.split(/[-_\s]/)[0];
+    if (keys.includes(code) || keys.includes(base)) return true;
+  }
+  const hay = [tr && tr.lang, tr && tr.language, tr && tr.label, tr && tr.title, tr && tr.name]
     .filter(Boolean).join(' ').toLowerCase();
   if (!hay) return false;
   return keys.some(k => new RegExp('(^|[^a-z])' + k + '([^a-z]|$)', 'i').test(hay));
