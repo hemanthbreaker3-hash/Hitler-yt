@@ -789,6 +789,7 @@
     .watch-tools .btn { font-size: 12.5px; padding: 10px 10px; }
   }
 
+  .p4u-loading,.p4u-spinner,.p4u-center-play,.p4u-center-cluster{display:none!important;opacity:0!important;pointer-events:none!important}
 </style>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
@@ -817,7 +818,7 @@
 
       <custom-player id="moviPlayer" {% if _bg %}poster="{{ _bg }}"{% endif %} controls playsinline autoplay preload="auto" spinnerdelay="400" fastseek theme="dark" themecolor="#ff7a00" tabindex="0"></custom-player>
 
-      <div class="p4u-loading" id="playerLoading"><div class="p4u-spinner"></div></div>
+      <!-- v171: Custom spinner removed; Movi Player handles playback natively -->
 
       <div class="p4u-top">
         <div class="p4u-title-wrap">
@@ -1038,7 +1039,7 @@ function captureVideoFrameSnapshot() {
   return false;
 }
 
-function showLoading() { loadingEl?.classList.add('active'); clearTimeout(showLoading._t); showLoading._t = setTimeout(() => { hideLoading(); }, 25000); }
+function showLoading() { /* v171: delegated to Movi Player */ }
 function hideLoading() { clearTimeout(showLoading._t); loadingEl?.classList.remove('active'); }
 
 function extractWatchCode(url) {
@@ -2804,7 +2805,7 @@ window.addEventListener('beforeunload', savePosition);
 let waitSpinTimer = null;
 function scheduleSpinShow() {
   clearTimeout(waitSpinTimer);
-  waitSpinTimer = setTimeout(() => { if (isBuffering) showLoading(); }, 350);
+  /* v171: custom buffering spinner removed; Movi Player handles buffering UI */
 }
 function cancelSpinShow() {
   clearTimeout(waitSpinTimer);
@@ -3117,7 +3118,7 @@ function loadScript(src) {
         ':host(.cp-fs){touch-action:none}' +
         '.cp-video-wrap{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#000}' +
         '.cp-video-wrap movi-player{width:100%;height:100%;display:block;background:#000}' +
-        '.cp-video-wrap movi-player::part(controls){display:none!important;opacity:0!important;pointer-events:none!important}' +
+        '.cp-video-wrap movi-player::part(controls){opacity:1;pointer-events:auto}' +
         'video{width:100%;height:100%;display:block;background:#000;object-fit:contain;transition:filter .08s linear,transform .22s cubic-bezier(.22,1,.36,1)}' +
         'video::cue{background:var(--cp-sub-bg);color:var(--cp-sub-color);font-size:var(--cp-sub-size);line-height:1.4;text-shadow:0 1px 4px rgba(0,0,0,.95);padding:2px 6px;border-radius:4px}' +
         '.cp-spin{position:absolute;inset:0;display:none;align-items:center;justify-content:center;pointer-events:none;z-index:4}' +
@@ -3182,7 +3183,7 @@ function loadScript(src) {
         '@media(max-width:540px){.cp-bar{padding:24px 10px max(8px,env(safe-area-inset-bottom)) 10px;gap:4px}.cp-row{flex-wrap:wrap;gap:4px}.cp-grp{width:100%;justify-content:space-between}.cp-btn{height:32px;min-width:32px;padding:0 5px}.cp-btn svg{width:17px;height:17px}.cp-time{font-size:11px;margin-left:auto}.cp-pop{position:fixed;left:10px;right:10px;bottom:86px;max-width:none;min-width:0}}' +
         '@media(max-height:460px){.cp-bar{padding:20px max(14px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));gap:4px}.cp-pop{max-height:62vh}}' +
         '</style>' +
-        '<div class="cp-video-wrap"><movi-player part="video" playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" noerrorscreen nohotkeys theme="dark" themecolor="#ff7a00"></movi-player></div>' +
+        '<div class="cp-video-wrap"><movi-player part="video" controls autoplay fastseek playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" theme="dark" themecolor="#ff7a00"></movi-player></div>' +
         '<div class="cp-spin" part="spinner"><div class="cp-spin-ring"></div></div>' +
         '<button type="button" class="cp-center-play" aria-label="Play">' + ICO.play + '</button>' +
         '<div class="cp-hud"></div>' +
