@@ -7475,9 +7475,51 @@ window.__bootMoviPlayer();
       });
     }
   }
+  let lastToggleAt = 0;
   window.__v183SetControlsVisible = setControlsVisible;
+  // Sync legacy togglePlayerControls with unified tap-toggle & prevent double-toggle in the same tap
+  window.togglePlayerControls = function(force) {
+    const now = Date.now();
+    if (now - lastToggleAt < 280) return;
+    lastToggleAt = now;
+    const isHidden = stage.classList.contains('controls-hidden');
+    const nextVisible = (typeof force === 'boolean') ? force : isHidden;
+    setControlsVisible(nextVisible);
+  };
+
+  const INTERACTIVE_SEL =
+    '.v175-custom-bar, .v175-pop, .p4u-top a, .p4u-top button, .p4u-pop, ' +
+    '.p4u-upnext-overlay, .p4u-unmute-pill, button, a, input, select, [role="slider"], [role="menu"]';
+
+  function isInteractiveEvent(e) {
+    const path = (typeof e.composedPath === 'function') ? e.composedPath() : [e.target];
+    for (const node of path) {
+      if (!node || node === stage || node === document || node === window) break;
+      if (node.nodeType !== 1) continue;
+      if (node.matches && node.matches(INTERACTIVE_SEL)) return true;
+    }
+    return false;
+  }
 
   let downX = 0, downY = 0, downTime = 0, moved = false;
+
+  function handleTap(e) {
+    const now = Date.now();
+    // Prevent double-toggle when both pointerup and click fire for the same tap
+    if (now - lastToggleAt < 260) return;
+    if (moved) return;
+    if (downTime > 0 && (now - downTime) > 650) return;
+    if (isInteractiveEvent(e)) return;
+
+    const isHidden = stage.classList.contains('controls-hidden');
+    const anyOpenPop = stage.querySelector('.v175-pop.open, .p4u-pop.open');
+    lastToggleAt = now;
+    if (!isHidden && anyOpenPop) {
+      anyOpenPop.classList.remove('open');
+      return;
+    }
+    setControlsVisible(isHidden);
+  }
 
   stage.addEventListener('pointerdown', (e) => {
     downX = e.clientX;
@@ -7487,27 +7529,13 @@ window.__bootMoviPlayer();
   }, { passive: true, capture: true });
 
   stage.addEventListener('pointermove', (e) => {
-    if (Math.abs(e.clientX - downX) > 12 || Math.abs(e.clientY - downY) > 12) moved = true;
+    if (downTime > 0 && (Math.abs(e.clientX - downX) > 14 || Math.abs(e.clientY - downY) > 14)) {
+      moved = true;
+    }
   }, { passive: true, capture: true });
 
-  stage.addEventListener('click', (e) => {
-    if (moved || (Date.now() - downTime) > 550) return;
-    const t = e.target;
-    if (!t) return;
-    // Ignore clicks on actual interactive UI controls or open popups
-    if (t.closest(
-      '.v175-custom-bar, .v175-pop, .p4u-top a, .p4u-top button, .p4u-pop, ' +
-      '.p4u-upnext-overlay, .p4u-unmute-pill, button, a, input, select, [role="slider"], [role="menu"]'
-    )) return;
-    const isHidden = stage.classList.contains('controls-hidden');
-    // If a popup is open while controls are visible, close popups first on outside tap
-    const anyOpenPop = stage.querySelector('.v175-pop.open, .p4u-pop.open');
-    if (!isHidden && anyOpenPop) {
-      anyOpenPop.classList.remove('open');
-      return;
-    }
-    setControlsVisible(isHidden);
-  }, true);
+  stage.addEventListener('pointerup', handleTap, { passive: true, capture: true });
+  stage.addEventListener('click', handleTap, true);
 })();
 </script>
 
