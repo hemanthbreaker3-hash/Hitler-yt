@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     LOGO_URL: str = ""
     STREAM_CHUNK_SIZE: int = 4194304
     DNS_PROVIDER: str = "auto"
+    APK_PATH: str = ""
+    APK_URL: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=True)
 
@@ -135,6 +137,22 @@ async def create_indexes() -> None:
     # Page-scoped shortener lookups and expiry checks.
     await db.access_keys.create_index("token", unique=True)
     await db.access_keys.create_index([("key", 1), ("target", 1), ("expires_at", 1)])
+    # Playback views deduplication (moved out of hot request handler)
+    try:
+        await db.playback_views.create_index([("short_code", 1), ("visitor_token", 1)], unique=True)
+    except Exception as exc:
+        logger.debug("playback_views index note: %s", exc)
+    # Real traffic analytics & server download indexes
+    try:
+        await db.traffic_daily.create_index("date", unique=True)
+        await db.traffic_visitors.create_index([("date", 1), ("visitor_id", 1)], unique=True)
+        await db.traffic_visitors.create_index("date")
+        await db.server_downloads.create_index("job_id", unique=True)
+        await db.server_downloads.create_index("status")
+        await db.server_downloads.create_index("expires_at")
+        await db.app_users.create_index("user_id", sparse=True)
+    except Exception as exc:
+        logger.debug("analytics/download index note: %s", exc)
 
 
 def _valid_public_candidate(value: str | None) -> str | None:

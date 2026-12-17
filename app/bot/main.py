@@ -2544,10 +2544,11 @@ async def setup_bot_commands(bot):
             BotCommand("fspanel", "FileStore panel: admins, fsub, auto-delete (admin)"),
             BotCommand("genlink", "Reply to file/message for deep link (admin)"),
             BotCommand("stats", "FileStore & bot statistics (admin)"),
+            BotCommand("traffic", "Real-time traffic & usage dashboard (admin)"),
+            BotCommand("apk", "Send latest app APK to admin (admin)"),
             BotCommand("categories", "Manage categories (admin)"),
             BotCommand("edit", "Open page editor (admin)"),
             BotCommand("search", "Search catalog (admin)"),
-            BotCommand("stats", "Bot statistics (admin)"),
             BotCommand("broadcast", "Broadcast message (admin)"),
             BotCommand("ban", "Ban a user (admin)"),
             BotCommand("unban", "Unban a user (admin)"),
@@ -6028,6 +6029,267 @@ def register_handlers(bot):
             return await message.reply(f"✅ FileStore auto-delete set to **{seconds} seconds**.")
 
     
+    def _build_traffic_keyboard(current_page: int):
+        from app.analytics import TRAFFIC_TOTAL_PAGES
+        p = max(1, min(TRAFFIC_TOTAL_PAGES, int(current_page or 1)))
+        prev_p = TRAFFIC_TOTAL_PAGES if p <= 1 else p - 1
+        next_p = 1 if p >= TRAFFIC_TOTAL_PAGES else p + 1
+        return InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton("• Overview •" if p == 1 else "Overview", callback_data="traffic:1"),
+                InlineKeyboardButton("• Traffic •" if p == 2 else "Traffic", callback_data="traffic:2"),
+            ],
+            [
+                InlineKeyboardButton("• System •" if p == 3 else "System", callback_data="traffic:3"),
+                InlineKeyboardButton("• Database •" if p == 4 else "Database", callback_data="traffic:4"),
+            ],
+            [
+                InlineKeyboardButton("◀ Prev", callback_data=f"traffic:{prev_p}"),
+                InlineKeyboardButton(f"{p}/{TRAFFIC_TOTAL_PAGES}", callback_data=f"traffic:{p}"),
+                InlineKeyboardButton("Next ▶", callback_data=f"traffic:{next_p}"),
+            ],
+            [
+                InlineKeyboardButton("🔄 Refresh", callback_data=f"traffic:{p}:refresh"),
+            ],
+        ])
+
+    @bot.on_message(filters.command("traffic"))
+    async def traffic_handler(client, message: Message):
+        user = message.from_user
+        if not user or user.is_bot or not _is_admin_user(user.id):
+            if message.chat and message.chat.type == enums.ChatType.PRIVATE:
+                await message.reply("⛔ <b>Access Denied:</b> This command is restricted to authorized administrators.", parse_mode=ParseMode.HTML)
+            return
+        from app.analytics import collect_traffic_snapshot, render_traffic_page
+        status_msg = await message.reply("⏳ <i>Collecting real-time traffic, system &amp; database statistics...</i>", parse_mode=ParseMode.HTML)
+        try:
+            snap = await collect_traffic_snapshot(db, active_clients=len(session_manager.get_all_clients()))
+            text, p = render_traffic_page(snap, page=1)
+            await status_msg.edit_text(text, parse_mode=ParseMode.HTML, reply_markup=_build_traffic_keyboard(p))
+        except Exception as exc:
+            logger.exception("/traffic failed")
+            await status_msg.edit_text(f"❌ <b>Failed to load traffic statistics:</b> <code>{html.escape(str(exc)[:200])}</code>", parse_mode=ParseMode.HTML)
+
+    @bot.on_callback_query(filters.regex(r"^traffic:([1-4])(?::refresh)?$"))
+    async def traffic_callback_handler(client, query: CallbackQuery):
+        user = query.from_user
+        if not user or user.is_bot or not _is_admin_user(user.id):
+            await query.answer("⛔ Administrators only.", show_alert=True)
+            return
+        page = int(query.matches[0].group(1))
+        from app.analytics import collect_traffic_snapshot, render_traffic_page
+        await query.answer("Refreshing..." if "refresh" in (query.data or "") else f"Page {page}")
+        try:
+            snap = await collect_traffic_snapshot(db, active_clients=len(session_manager.get_all_clients()))
+            text, p = render_traffic_page(snap, page=page)
+            await query.message.edit_text(text, parse_mode=ParseMode.HTML, reply_markup=_build_traffic_keyboard(p))
+        except Exception as exc:
+            if "MESSAGE_NOT_MODIFIED" not in str(exc).upper():
+                logger.warning("traffic callback error: %s", exc)
+
+    def _resolve_latest_apk_path(configured_path: str = "") -> tuple[str | None, str]:
+        """Locate and validate the latest readable APK file from configured release/build paths."""
+        import glob as _glob
+        candidates: list[str] = []
+        if configured_path:
+            candidates.append(configured_path.strip())
+        env_apk = (os.environ.get("APK_PATH") or getattr(settings, "APK_PATH", "") or "").strip()
+        if env_apk:
+            candidates.append(env_apk)
+
+        # Standard release/build directories
+        search_dirs = [
+            "/app/releases",
+            "/app/apk",
+            str(Path.cwd() / "releases"),
+            str(Path.cwd() / "apk"),
+            str(Path.cwd() / "build" / "outputs" / "apk" / "release"),
+        ]
+        found_files: list[str] = []
+        for c in candidates:
+            if c.startswith(("http://", "https://")):
+                continue
+            p = Path(c).expanduser()
+            if p.is_file():
+                found_files.append(str(p.resolve()))
+            elif p.is_dir():
+                for f in _glob.glob(str(p / "*.apk")):
+                    if Path(f).is_file():
+                        found_files.append(str(Path(f).resolve()))
+
+        if not found_files:
+            for d in search_dirs:
+                pd = Path(d)
+                if pd.is_dir():
+                    for f in _glob.glob(str(pd / "*.apk")):
+                        if Path(f).is_file():
+                            found_files.append(str(Path(f).resolve()))
+
+        if not found_files:
+            return None, "No built .apk file found in releases/ or the configured APK_PATH/APK_URL location."
+
+        # Pick newest valid APK by modification time
+        unique_files = sorted(set(found_files), key=lambda x: os.path.getmtime(x), reverse=True)
+        for fp in unique_files:
+            if not fp.lower().endswith(".apk"):
+                continue
+            if not os.access(fp, os.R_OK):
+                continue
+            try:
+                sz = os.path.getsize(fp)
+                if sz <= 1024:
+                    continue
+                with open(fp, "rb") as fh:
+                    magic = fh.read(4)
+                if magic[:2] != b"PK":
+                    continue
+                return fp, ""
+            except Exception:
+                continue
+        return None, "Found candidate APK file(s), but none were valid readable APK archives."
+
+    @bot.on_message(filters.command("apk"))
+    async def apk_handler(client, message: Message):
+        user = message.from_user
+        if not user or user.is_bot or not _is_admin_user(user.id):
+            if message.chat and message.chat.type == enums.ChatType.PRIVATE:
+                await message.reply("⛔ <b>Access Denied:</b> Only authorized administrators can use /apk.", parse_mode=ParseMode.HTML)
+            return
+
+        status_msg = await message.reply("🔍 <i>Preparing the latest app APK to send...</i>", parse_mode=ParseMode.HTML)
+        try:
+            rt = await db.site_settings.find_one({"_id": "runtime"}) or {}
+        except Exception:
+            rt = {}
+        cfg_path = str(rt.get("apk_path") or "").strip()
+        cfg_url = str(rt.get("apk_url") or os.environ.get("APK_URL") or getattr(settings, "APK_URL", "") or "").strip()
+
+        # 1. Check configured path / standard release directories for an existing valid APK
+        apk_path, err = _resolve_latest_apk_path(cfg_path)
+
+        # 2. If no pre-built APK exists, try automatic local build script if Android build tools exist
+        if not apk_path:
+            build_script = Path.cwd() / "scripts" / "build_apk.sh"
+            has_builder = bool(shutil.which("bubblewrap") or (shutil.which("npx") and shutil.which("java") and os.environ.get("ANDROID_HOME")))
+            if build_script.is_file() and has_builder:
+                try:
+                    live_url = (await get_active_website_url()) or getattr(settings, "WEBSITE_URL", "") or getattr(settings, "BASE_URL", "")
+                    if live_url and live_url.startswith(("http://", "https://")):
+                        await status_msg.edit_text("⚙️ <i>No pre-built APK found. Building latest app APK now...</i>", parse_mode=ParseMode.HTML)
+                        proc = await asyncio.create_subprocess_exec(
+                            "bash", str(build_script), str(live_url).rstrip("/"), str(getattr(settings, "BRANDING", "App")),
+                            stdout=asyncio.subprocess.PIPE,
+                            stderr=asyncio.subprocess.PIPE,
+                        )
+                        try:
+                            await asyncio.wait_for(proc.communicate(), timeout=300.0)
+                        except asyncio.TimeoutError:
+                            proc.kill()
+                            err = "Automatic APK build timed out after 5 minutes."
+                        apk_path, _ = _resolve_latest_apk_path(cfg_path)
+                except Exception as b_exc:
+                    err = f"Automatic APK build failed: {type(b_exc).__name__}: {b_exc}"
+
+        # 3. Send the local APK directly in Telegram
+        if apk_path:
+            import hashlib as _hashlib
+            size_bytes = os.path.getsize(apk_path)
+            size_mb = size_bytes / (1024 * 1024)
+            max_tg_mb = 2000.0
+            if size_mb > max_tg_mb:
+                await status_msg.edit_text(
+                    f"⚠️ <b>APK exceeds Telegram upload limit ({size_mb:.1f} MB &gt; {max_tg_mb:.0f} MB).</b>\n"
+                    f"File: <code>{html.escape(os.path.basename(apk_path))}</code>",
+                    parse_mode=ParseMode.HTML,
+                )
+                return
+            h = _hashlib.sha256()
+            with open(apk_path, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                    h.update(chunk)
+            sha_short = h.hexdigest()[:16]
+            mtime_str = datetime.fromtimestamp(os.path.getmtime(apk_path), tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            await status_msg.edit_text(f"📤 <i>Sending <b>{html.escape(os.path.basename(apk_path))}</b> ({size_mb:.2f} MB)...</i>", parse_mode=ParseMode.HTML)
+            await message.reply_document(
+                document=apk_path,
+                file_name=os.path.basename(apk_path),
+                caption=(
+                    f"📱 <b>{html.escape(str(getattr(settings, 'BRANDING', 'App')))} APK</b>\n"
+                    f"📦 <b>File:</b> <code>{html.escape(os.path.basename(apk_path))}</code>\n"
+                    f"📏 <b>Size:</b> <code>{size_mb:.2f} MB</code>\n"
+                    f"🔐 <b>SHA256:</b> <code>{sha_short}…</code>\n"
+                    f"🕒 <b>Updated:</b> <code>{mtime_str}</code>"
+                ),
+                parse_mode=ParseMode.HTML,
+            )
+            await status_msg.delete()
+            return
+
+        # 4. If APK_URL is configured, download & send the real APK file directly in Telegram
+        if cfg_url and cfg_url.startswith(("http://", "https://")):
+            import tempfile as _tempfile
+            from app.security import validate_external_media_url
+            try:
+                safe_url = validate_external_media_url(cfg_url)
+            except Exception as sec_exc:
+                await status_msg.edit_text(f"⛔ <b>Blocked APK URL:</b> <code>{html.escape(str(sec_exc))}</code>", parse_mode=ParseMode.HTML)
+                return
+            tmp_apk = None
+            try:
+                await status_msg.edit_text("⬇️ <i>Fetching latest APK to send...</i>", parse_mode=ParseMode.HTML)
+                async with httpx.AsyncClient(follow_redirects=True, timeout=120.0) as hclient:
+                    async with hclient.stream("GET", safe_url) as resp:
+                        if resp.status_code >= 400:
+                            await status_msg.edit_text(
+                                f"❌ <b>APK download failed (HTTP {resp.status_code}).</b>",
+                                parse_mode=ParseMode.HTML,
+                            )
+                            return
+                        fd, tmp_apk = _tempfile.mkstemp(suffix=".apk")
+                        total = 0
+                        with os.fdopen(fd, "wb") as out_f:
+                            async for chunk in resp.aiter_bytes(chunk_size=1024 * 1024):
+                                out_f.write(chunk)
+                                total += len(chunk)
+                with open(tmp_apk, "rb") as fh:
+                    if total <= 1024 or fh.read(2) != b"PK":
+                        await status_msg.edit_text("❌ <b>Fetched file is not a valid APK archive.</b>", parse_mode=ParseMode.HTML)
+                        return
+                size_mb = total / (1024 * 1024)
+                await message.reply_document(
+                    document=tmp_apk,
+                    file_name=os.path.basename(cfg_url.split("?")[0]) or "app-release.apk",
+                    caption=(
+                        f"📱 <b>{html.escape(str(getattr(settings, 'BRANDING', 'App')))} APK</b>\n"
+                        f"📏 <b>Size:</b> <code>{size_mb:.2f} MB</code>"
+                    ),
+                    parse_mode=ParseMode.HTML,
+                )
+                await status_msg.delete()
+                return
+            except Exception as exc:
+                await status_msg.edit_text(
+                    f"❌ <b>Failed to fetch APK:</b> <code>{html.escape(str(exc)[:220])}</code>",
+                    parse_mode=ParseMode.HTML,
+                )
+                return
+            finally:
+                if tmp_apk and os.path.exists(tmp_apk):
+                    try:
+                        os.remove(tmp_apk)
+                    except OSError:
+                        pass
+
+        # 5. Clear honest error when no APK file exists yet on the server
+        await status_msg.edit_text(
+            f"❌ <b>APK Not Available Yet</b>\n\n{html.escape(err)}\n\n"
+            f"<i>Place your built <code>.apk</code> file inside <code>releases/</code> on the server "
+            f"(or set <code>APK_PATH</code> / <code>APK_URL</code> in <code>.env</code>), "
+            f"or build it once with:</i>\n"
+            f"<code>bash scripts/build_apk.sh https://your-domain.com</code>",
+            parse_mode=ParseMode.HTML,
+        )
+
     @bot.on_message(filters.command("stats"))
     async def stats_handler(client, message: Message):
         user = message.from_user

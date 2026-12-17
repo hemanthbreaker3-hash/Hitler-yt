@@ -775,6 +775,20 @@
     .p4u-hide-btn{grid-column:span 1!important}
     #pcShareBtn{display:inline-flex!important}
   }
+
+  /* v165 Responsive Portrait/Landscape/Vertical Playback Safety */
+  .p4u-stage {
+    max-height: 82dvh;
+    touch-action: manipulation;
+  }
+  @media (orientation: landscape) and (max-height: 540px) {
+    .p4u-stage { max-height: 96dvh; border-radius: 0; }
+  }
+  @media (max-width: 640px) {
+    .watch-tools { display: grid !important; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .watch-tools .btn { font-size: 12.5px; padding: 10px 10px; }
+  }
+
 </style>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
@@ -797,7 +811,7 @@
 {% set _cur_btn_name = (_wg[_gi].buttons[_bi].name if (_wg and _gi < (_wg|length) and _wg[_gi].buttons and _bi < (_wg[_gi].buttons|length)) else 'Auto') %}
 
 <div class="p4u-stage-outer">
-  <div class="p4u-stage" id="playerWrapper">
+  <div class="p4u-stage controls-hidden" id="playerWrapper">
       {% if _bg %}<div class="p4u-backdrop" style="background-image:url('{{ _bg }}')"></div>{% endif %}
       <img id="p4uFramePreview" class="p4u-frame-preview" src="{{ _bg or '/static/images/poster.jpg' }}" alt="" aria-hidden="true">
 
@@ -895,12 +909,30 @@
       <div class="watch-tools">
         {% if player_settings.downloads_enabled %}
         <a class="btn btn-green" id="infoDlBtn" href="{{ effective_stream_base }}/dl/{{ file.short_code }}" download>⬇ Fast Download</a>
+        <button type="button" class="btn btn-server-dl" id="serverDlBtn" title="Download via server with progress & auto cleanup">🖴 Server Download</button>
         {% endif %}
         {% if _fs %}
         <a class="btn" id="tgBotBtn" href="https://t.me/{{ _fs }}?start=file_{{ file.short_code }}" target="_blank" rel="noopener" style="background:linear-gradient(135deg,#0ea5e9,#2563eb);color:#fff;border:0">✈ Get in Telegram</a>
         {% endif %}
         <button type="button" class="btn" id="copyWatchLinkBtn">Copy Watch Link</button>
         <button type="button" class="btn" id="copyStreamUrlBtn">Copy Stream URL</button>
+      </div>
+      <div class="sdl-panel" id="serverDlPanel" hidden>
+        <div class="sdl-head">
+          <span class="sdl-status" id="sdlStatus">Preparing server download…</span>
+          <span id="sdlPct">0%</span>
+        </div>
+        <div class="sdl-bar-track"><div class="sdl-bar-fill" id="sdlBarFill"></div></div>
+        <div class="sdl-meta">
+          <span id="sdlBytes">0 MB / 0 MB</span>
+          <span id="sdlSpeed">—</span>
+          <span id="sdlEta">ETA: —</span>
+        </div>
+        <div class="sdl-actions" id="sdlActions" hidden>
+          <a class="btn btn-green" id="sdlSaveNowBtn" href="#" download>💾 Save File</a>
+          <button type="button" class="btn" id="sdlConfirmBtn">✓ Done Saving (Cleanup)</button>
+          <button type="button" class="btn" id="sdlRetryBtn" hidden>↻ Retry</button>
+        </div>
       </div>
     </div>
   </div>
@@ -5244,4 +5276,176 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
 
 window.__bootMoviPlayer();
 </script>
+
+<script>
+(function initServerDownload() {
+  const btn = document.getElementById('serverDlBtn');
+  const panel = document.getElementById('serverDlPanel');
+  const statusEl = document.getElementById('sdlStatus');
+  const pctEl = document.getElementById('sdlPct');
+  const fillEl = document.getElementById('sdlBarFill');
+  const bytesEl = document.getElementById('sdlBytes');
+  const speedEl = document.getElementById('sdlSpeed');
+  const etaEl = document.getElementById('sdlEta');
+  const actionsEl = document.getElementById('sdlActions');
+  const saveNowBtn = document.getElementById('sdlSaveNowBtn');
+  const confirmBtn = document.getElementById('sdlConfirmBtn');
+  const retryBtn = document.getElementById('sdlRetryBtn');
+  if (!btn || !panel) return;
+
+  let activeJobId = null;
+  let activeToken = '';
+  let pollTimer = null;
+
+  function fmtBytes(b) {
+    const n = Math.max(0, Number(b) || 0);
+    if (n < 1024) return n + ' B';
+    if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+    if (n < 1073741824) return (n / 1048576).toFixed(2) + ' MB';
+    return (n / 1073741824).toFixed(2) + ' GB';
+  }
+  function fmtEta(sec) {
+    if (sec === null || sec === undefined || !isFinite(sec) || sec < 0) return 'ETA: —';
+    const s = Math.round(sec);
+    if (s < 60) return 'ETA: ' + s + 's';
+    const m = Math.floor(s / 60);
+    return 'ETA: ' + m + 'm ' + (s % 60) + 's';
+  }
+  function setState(label, pct, cls) {
+    statusEl.textContent = label;
+    statusEl.className = 'sdl-status' + (cls ? ' ' + cls : '');
+    pctEl.textContent = Math.max(0, Math.min(100, Number(pct) || 0)).toFixed(1) + '%';
+    fillEl.style.width = Math.max(0, Math.min(100, Number(pct) || 0)) + '%';
+    fillEl.className = 'sdl-bar-fill' + (cls ? ' ' + cls : '');
+  }
+  function triggerNativeSave(url, filename) {
+    const a = document.createElement('a');
+    a.href = url;
+    if (filename) a.download = filename;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => a.remove(), 1500);
+  }
+  async function confirmCleanup() {
+    if (!activeJobId) return;
+    try {
+      const r = await fetch('/api/server-download/confirm/' + encodeURIComponent(activeJobId), {
+        method: 'POST',
+        headers: activeToken ? { 'X-DL-Token': activeToken } : {},
+      });
+      const data = await r.json();
+      if (r.ok && data.ok) {
+        setState('Download completed & temp file cleaned up ✓', 100, 'is-done');
+        speedEl.textContent = 'Verified';
+        etaEl.textContent = 'Server clean';
+        actionsEl.hidden = true;
+        btn.disabled = false;
+        showToast('Download complete!');
+      } else {
+        setState(data.detail || 'Could not confirm transfer yet.', 100, '');
+      }
+    } catch (_) {
+      setState('Network error confirming download. Temp file kept safely.', 100, 'is-err');
+    }
+  }
+  async function poll() {
+    if (!activeJobId) return;
+    try {
+      const r = await fetch('/api/server-download/status/' + encodeURIComponent(activeJobId), {
+        headers: activeToken ? { 'X-DL-Token': activeToken } : {},
+        cache: 'no-store',
+      });
+      const data = await r.json();
+      if (!r.ok) {
+        setState(data.detail || 'Download status unavailable', 0, 'is-err');
+        btn.disabled = false;
+        retryBtn.hidden = false;
+        actionsEl.hidden = false;
+        return;
+      }
+      bytesEl.textContent = fmtBytes(data.bytes_downloaded) + ' / ' + (data.total_bytes ? fmtBytes(data.total_bytes) : '…');
+      speedEl.textContent = data.speed_bps ? (fmtBytes(data.speed_bps) + '/s') : '—';
+      etaEl.textContent = fmtEta(data.eta_sec);
+
+      if (data.status === 'queued') {
+        setState('Queued on server…', 2, '');
+        pollTimer = setTimeout(poll, 1000);
+      } else if (data.status === 'downloading') {
+        setState('Downloading to server…', data.progress || 5, '');
+        pollTimer = setTimeout(poll, 850);
+      } else if (data.status === 'ready') {
+        setState('Ready! Starting save dialog…', 100, 'is-done');
+        const dlUrl = '/api/server-download/file/' + encodeURIComponent(activeJobId) + (activeToken ? ('?token=' + encodeURIComponent(activeToken)) : '');
+        saveNowBtn.href = dlUrl;
+        saveNowBtn.download = data.filename || FILE_NAME || 'download';
+        saveNowBtn.hidden = false;
+        confirmBtn.hidden = false;
+        retryBtn.hidden = true;
+        actionsEl.hidden = false;
+        triggerNativeSave(dlUrl, data.filename || FILE_NAME);
+        showToast('Save dialog triggered! Click "Done Saving" once finished.');
+        btn.disabled = false;
+      } else if (data.status === 'completed') {
+        setState('Download completed ✓', 100, 'is-done');
+        actionsEl.hidden = true;
+        btn.disabled = false;
+      } else if (data.status === 'failed' || data.status === 'expired') {
+        setState('Server download failed: ' + (data.error || data.status), data.progress || 0, 'is-err');
+        saveNowBtn.hidden = true;
+        confirmBtn.hidden = true;
+        retryBtn.hidden = false;
+        actionsEl.hidden = false;
+        btn.disabled = false;
+      } else {
+        pollTimer = setTimeout(poll, 1200);
+      }
+    } catch (_) {
+      pollTimer = setTimeout(poll, 1800);
+    }
+  }
+  async function start() {
+    clearTimeout(pollTimer);
+    panel.hidden = false;
+    actionsEl.hidden = true;
+    btn.disabled = true;
+    setState('Starting server-side download…', 1, '');
+    bytesEl.textContent = '0 MB / …';
+    speedEl.textContent = '—';
+    etaEl.textContent = 'ETA: —';
+    try {
+      const r = await fetch('/api/server-download/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ short_code: SHORT_CODE }),
+      });
+      const data = await r.json();
+      if (!r.ok) {
+        setState(data.detail || 'Could not start server download', 0, 'is-err');
+        retryBtn.hidden = false;
+        saveNowBtn.hidden = true;
+        confirmBtn.hidden = true;
+        actionsEl.hidden = false;
+        btn.disabled = false;
+        return;
+      }
+      activeJobId = data.job_id;
+      activeToken = data.token || '';
+      poll();
+    } catch (err) {
+      setState('Network error starting server download', 0, 'is-err');
+      retryBtn.hidden = false;
+      saveNowBtn.hidden = true;
+      confirmBtn.hidden = true;
+      actionsEl.hidden = false;
+      btn.disabled = false;
+    }
+  }
+
+  btn.addEventListener('click', start);
+  retryBtn.addEventListener('click', start);
+  confirmBtn.addEventListener('click', confirmCleanup);
+})();
+</script>
+
 {% endblock %}

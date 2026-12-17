@@ -15,7 +15,7 @@
   <title>{% block title %}{{ BRANDING or 'HiTLER YT' }}{% endblock %}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700;800;900&family=Space+Grotesk:wght@500;600;700&family=Sora:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700;800;900&family=Rajdhani:wght@600;700&family=Space+Grotesk:wght@500;600;700&family=Sora:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" media="print" onload="this.media='all'" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
@@ -955,6 +955,101 @@ body.is-watch-view .side-browse { display: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }
+
+/* ── v165 Futuristic OTT Polish & Responsive Safety ── */
+@keyframes uiPulseGlow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.25); }
+  50% { box-shadow: 0 0 22px 2px rgba(56, 189, 248, 0.18); }
+}
+@keyframes uiFadeSlide {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.brand-name, .section-head h2, .hero-title, h1 {
+  font-family: "Orbitron", "Rajdhani", "Space Grotesk", sans-serif;
+  letter-spacing: 0.02em;
+}
+.btn {
+  transition: transform 0.16s ease, box-shadow 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+}
+.btn:active { transform: translateY(0) scale(0.98); }
+.card, .media-card, .watch-info-card, .watch-side-card {
+  transition: transform 0.2s cubic-bezier(.2,.8,.2,1), border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.btn-server-dl {
+  background: linear-gradient(135deg, #0ea5e9 0%, #6366f1 100%);
+  color: #fff;
+  border: 1px solid rgba(99, 102, 241, 0.45);
+  box-shadow: 0 6px 20px rgba(14, 165, 233, 0.24);
+}
+.btn-server-dl:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 26px rgba(99, 102, 241, 0.36);
+}
+.btn-server-dl:disabled { opacity: 0.65; cursor: not-allowed; }
+.sdl-panel {
+  margin-top: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: rgba(9, 15, 28, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
+  animation: uiFadeSlide 0.22s ease;
+}
+.sdl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.sdl-status {
+  color: #38bdf8;
+  font-family: "Rajdhani", "Space Grotesk", sans-serif;
+  font-size: 15px;
+  letter-spacing: 0.03em;
+}
+.sdl-status.is-done { color: #34d399; }
+.sdl-status.is-err { color: #f87171; }
+.sdl-bar-track {
+  width: 100%;
+  height: 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  border: 1px solid rgba(56, 189, 248, 0.16);
+}
+.sdl-bar-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0ea5e9, #38bdf8, #818cf8);
+  transition: width 0.28s ease;
+}
+.sdl-bar-fill.is-done { background: linear-gradient(90deg, #10b981, #34d399); }
+.sdl-bar-fill.is-err { background: linear-gradient(90deg, #ef4444, #f87171); }
+.sdl-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.sdl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.sdl-actions .btn { padding: 7px 12px; font-size: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
 </style>
   {% block head %}{% endblock %}
 </head>

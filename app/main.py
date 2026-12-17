@@ -30,6 +30,30 @@ from app.utils.ngrok_tunnel import (
     stop_cloudflare_auto_tunnel,
 )
 from app.utils.helpers import is_trycloudflare_url
+from app.security import (
+    security_and_rate_limit_middleware,
+    validate_short_code,
+    validate_external_media_url,
+    is_loopback_or_internal,
+    get_client_ip,
+    hash_visitor_id,
+)
+from app.analytics import (
+    is_trackable_pageview,
+    record_pageview,
+    record_stream_request,
+    record_download_request,
+    start_analytics_flusher,
+    stop_analytics_flusher,
+)
+from app.server_downloads import (
+    start_server_download,
+    get_server_download_status,
+    serve_server_download_file,
+    confirm_server_download,
+    start_server_download_cleanup,
+    stop_server_download_cleanup,
+)
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 import asyncio
@@ -59,6 +83,8 @@ async def lifespan(app: FastAPI):
         await create_indexes()
         await load_custom_settings()
         await seed_categories()
+        start_analytics_flusher(db)
+        start_server_download_cleanup(db)
         # Background: fill landscape backdrops for existing catalog pages from TMDB
         async def _bg_backfill():
             try:
@@ -168,6 +194,8 @@ async def lifespan(app: FastAPI):
         await stop_dynu_updater()
         await stop_dynv6_updater()
         await stop_cloudflare_auto_tunnel()
+        await stop_server_download_cleanup()
+        await stop_analytics_flusher(db)
         await session_manager.stop()
         mongo_client.close()
         logger.info("HITLER YT service stopped")
@@ -210,6 +238,18 @@ async def auto_cloudflare_and_vercel_routing_middleware(request: Request, call_n
 
 
 # Include Routers
+@app.middleware("http")
+async def _security_and_analytics_mw(request: Request, call_next):
+    path = request.url.path or "/"
+    if is_trackable_pageview(path, request.method):
+        ip = get_client_ip(request)
+        ua = request.headers.get("user-agent") or ""
+        vh = hash_visitor_id(ip, ua, datetime.utcnow().strftime("%Y-%m-%d"))
+        ptag = "app" if request.headers.get("x-app-client") else "web"
+        record_pageview(vh, ptag)
+    return await security_and_rate_limit_middleware(request, call_next)
+
+
 app.include_router(admin_router)
 app.include_router(cms_router)
 
@@ -728,7 +768,7 @@ async def register_view(short_code: str, request: Request):
         raise HTTPException(status_code=404, detail="File not found")
     views_col = db.playback_views
     try:
-        await views_col.create_index([("short_code", 1), ("visitor_token", 1)], unique=True)
+        # Index created at startup in create_indexes()
         await views_col.insert_one({"short_code": short_code, "visitor_token": token, "created_at": datetime.utcnow()})
         await files_col.update_one({"short_code": short_code}, {"$inc": {"access_count": 1}})
     except Exception as exc:
@@ -784,10 +824,20 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
     if request.url.path.startswith("/stream/") and runtime.get("streaming_enabled") is False:
         raise HTTPException(status_code=403, detail="Streaming is currently disabled")
 
+    short_code = validate_short_code(short_code)
     file_data = await _get_file_cached(short_code)
     if not file_data:
         raise HTTPException(status_code=404, detail="File not found")
+    # Track real stream/download request counts for /traffic
+    _ip = get_client_ip(request)
+    _vh = hash_visitor_id(_ip, request.headers.get("user-agent") or "", datetime.utcnow().strftime("%Y-%m-%d"))
+    if request.url.path.startswith("/dl/"):
+        record_download_request(_vh, bytes_sent=0)
+    elif request.url.path.startswith("/stream/"):
+        record_stream_request(_vh, bytes_sent=0)
     ext_url = file_data.get("external_url")
+    if ext_url:
+        ext_url = validate_external_media_url(ext_url)
     if ext_url:
         import httpx as _httpx
         from starlette.responses import StreamingResponse
@@ -1040,7 +1090,9 @@ async def subtitle_file(request: Request, short_code: str, track: int = 0):
 
 @app.api_route("/_tgstream/{chat_id}/{message_id}", methods=["GET", "HEAD"])
 async def internal_tg_stream(request: Request, chat_id: int, message_id: int):
-    """Local-only style stream of a Telegram message media for mediainfo/ffmpeg (Range supported)."""
+    """Local-only stream of a Telegram message media for mediainfo/ffmpeg (Range supported)."""
+    if not is_loopback_or_internal(request):
+        raise HTTPException(status_code=403, detail="Forbidden: internal endpoint")
     clients = session_manager.get_all_clients()
     if not clients and session_manager.bot_client is None:
         raise HTTPException(status_code=503, detail="No Telegram sessions")
@@ -1084,6 +1136,50 @@ async def internal_tg_stream(request: Request, chat_id: int, message_id: int):
     except Exception as e:
         logger.exception("internal_tg_stream")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+
+# ── Server-Side Download Endpoints ───────────────────────────────────────
+@app.post("/api/server-download/start")
+async def api_server_download_start(request: Request):
+    runtime = await get_settings()
+    if runtime.get("downloads_enabled") is False:
+        raise HTTPException(status_code=403, detail="Downloads are currently disabled")
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload")
+    short_code = validate_short_code(str(payload.get("short_code") or ""))
+    file_data = await _get_file_cached(short_code)
+    if not file_data:
+        raise HTTPException(status_code=404, detail="File not found")
+    all_clients = session_manager.get_all_clients()
+    if not file_data.get("external_url") and not all_clients and session_manager.bot_client is None:
+        raise HTTPException(status_code=503, detail="Telegram sessions are unavailable")
+    return await start_server_download(
+        request=request,
+        db=db,
+        short_code=short_code,
+        file_data=file_data,
+        clients=all_clients,
+        bot_client=session_manager.bot_client,
+        chunk_size=settings.STREAM_CHUNK_SIZE,
+    )
+
+
+@app.get("/api/server-download/status/{job_id}")
+async def api_server_download_status(request: Request, job_id: str):
+    return await get_server_download_status(db, request, job_id)
+
+
+@app.api_route("/api/server-download/file/{job_id}", methods=["GET", "HEAD"])
+async def api_server_download_file(request: Request, job_id: str):
+    return await serve_server_download_file(db, request, job_id)
+
+
+@app.post("/api/server-download/confirm/{job_id}")
+async def api_server_download_confirm(request: Request, job_id: str):
+    return await confirm_server_download(db, request, job_id)
 
 
 if __name__ == "__main__":
