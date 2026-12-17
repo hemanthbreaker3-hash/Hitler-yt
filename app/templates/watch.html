@@ -6192,7 +6192,8 @@ window.__bootMoviPlayer();
     if (!mpEl) return true;
     if (typeof mpEl.paused === 'boolean') return mpEl.paused;
     const m = getInnerMedia();
-    return m ? !!m.paused : true;
+    if (m && typeof m.paused === 'boolean') return m.paused;
+    return true;
   }
 
   function syncPlayState() {
