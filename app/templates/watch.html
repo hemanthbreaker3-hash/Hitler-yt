@@ -1087,6 +1087,67 @@ function matchQualityIdx(btns, pref) {
   });
   return tok >= 0 ? tok : 0;
 }
+function getAppDefaultLang() {
+  try {
+    const cp = JSON.parse(localStorage.getItem('cp_prefs_v1') || '{}');
+    if (cp && cp.defaultLang && cp.defaultLang !== 'auto') return String(cp.defaultLang).toLowerCase();
+  } catch (_) {}
+  return 'auto';
+}
+function matchesQualityPref(btn, pref) {
+  const q = String(pref || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
+  if (!q || q === 'auto') return true;
+  const raw = String((btn && btn.name) || '').trim().toLowerCase();
+  const norm = raw.replace(/[^a-z0-9]+/g, '');
+  if (norm === q) return true;
+  const num = q.replace(/p$/, '');
+  if (num && new RegExp('(^|[^0-9])' + num + '(p|[^0-9]|$)').test(raw)) return true;
+  if (q === '1080p' && /\bfhd\b|full\s*hd/i.test(raw)) return true;
+  if (q === '720p' && /\bhd\b/i.test(raw) && !/1080|480|360|240|full\s*hd/i.test(raw)) return true;
+  return false;
+}
+function filterButtonsByQualityPref(btns, pref) {
+  if (!Array.isArray(btns) || !btns.length) return [];
+  const q = String(pref || '').trim().toLowerCase();
+  const indexed = btns.map((b, i) => ({ btn: b, idx: i }));
+  if (!q || q === 'auto') return indexed;
+  const matched = indexed.filter(x => matchesQualityPref(x.btn, q));
+  // If preferred quality is unavailable, display ALL available qualities
+  return matched.length ? matched : indexed;
+}
+function trackMatchesLangPref(tr, prefLang) {
+  const want = String(prefLang || '').trim().toLowerCase();
+  if (!want || want === 'auto') return true;
+  const aliases = {
+    en: ['en', 'eng', 'english'],
+    hi: ['hi', 'hin', 'hindi'],
+    te: ['te', 'tel', 'telugu'],
+    ta: ['ta', 'tam', 'tamil'],
+    ml: ['ml', 'mal', 'malayalam'],
+    kn: ['kn', 'kan', 'kannada'],
+    ja: ['ja', 'jp', 'jpn', 'japanese', 'jap'],
+    ko: ['ko', 'kor', 'korean'],
+    bn: ['bn', 'ben', 'bengali', 'bangla'],
+    mr: ['mr', 'mar', 'marathi'],
+    es: ['es', 'spa', 'spanish'],
+    fr: ['fr', 'fre', 'fra', 'french'],
+    de: ['de', 'ger', 'deu', 'german'],
+    zh: ['zh', 'chi', 'zho', 'chinese', 'mandarin']
+  };
+  const keys = aliases[want] || [want];
+  const hay = [tr && tr.lang, tr && tr.language, tr && tr.label, tr && tr.title]
+    .filter(Boolean).join(' ').toLowerCase();
+  if (!hay) return false;
+  return keys.some(k => new RegExp('(^|[^a-z])' + k + '([^a-z]|$)', 'i').test(hay));
+}
+function filterAudioTracksByPref(tracks, prefLang) {
+  if (!Array.isArray(tracks) || !tracks.length) return [];
+  const lang = String(prefLang || '').trim().toLowerCase();
+  if (!lang || lang === 'auto') return tracks;
+  const matched = tracks.filter(tr => trackMatchesLangPref(tr, lang));
+  // If preferred audio language is unavailable, display ALL available audio tracks
+  return matched.length ? matched : tracks;
+}
 function preferredButtonForGroup(gi) {
   const g = WATCH_GROUPS[gi];
   const btns = (g && g.buttons) || [];
@@ -1538,7 +1599,9 @@ function renderSwitchMenu() {
   swList.innerHTML = '';
   const g = WATCH_GROUPS[GROUP_INDEX];
   const btns = (g && Array.isArray(g.buttons)) ? g.buttons : [];
-  btns.forEach((b, i) => {
+  const _prefQ = getAppDefaultQuality();
+  const _visibleBtns = filterButtonsByQualityPref(btns, _prefQ);
+  _visibleBtns.forEach(({ btn: b, idx: i }) => {
     const el = document.createElement('button');
     el.type = 'button';
     if (i === BUTTON_INDEX) el.className = 'active-opt';
@@ -2574,7 +2637,9 @@ document.addEventListener('click', (e) => {
 
   function renderAudioMenu() {
     if (!audioList) return;
-    const tracks = getMoviAudioTracks();
+    const allTracks = getMoviAudioTracks();
+    const prefLang = getAppDefaultLang();
+    const tracks = filterAudioTracksByPref(allTracks, prefLang);
     audioList.innerHTML = '';
     const aLbl = tracks.length > 1 ? ('🔊 Audio (' + tracks.length + ')') : '🔊 Audio';
     if (audioBtn) audioBtn.textContent = aLbl;
@@ -4231,6 +4296,7 @@ function loadScript(src) {
           try { if (q === 'auto') localStorage.removeItem('ddstream:pref_quality'); else localStorage.setItem('ddstream:pref_quality', q); } catch (_) {}
           this._renderSetPop();
           this._showHud('Default Quality: ' + (q === 'auto' ? 'Auto' : q));
+          if (typeof renderSwitchMenu === 'function') renderSwitchMenu();
           if (q !== 'auto' && typeof WATCH_GROUPS !== 'undefined' && WATCH_GROUPS[GROUP_INDEX]) {
             const btns = WATCH_GROUPS[GROUP_INDEX].buttons || [];
             const targetIdx = matchQualityIdx(btns, q);
@@ -4259,6 +4325,7 @@ function loadScript(src) {
         this._prefs.defaultLang = lSel.value || 'auto';
         savePrefs(this._prefs);
         this._showHud('Default Lang: ' + (lSel.options[lSel.selectedIndex]?.textContent || this._prefs.defaultLang));
+        if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
         if (this._prefs.defaultLang !== 'auto' && this._audioTracks.length) {
           const matched = matchAudioTrackByLang(this._audioTracks, this._prefs.defaultLang) || this._audioTracks[0];
           if (matched && matched.id !== this._activeAudioIdx) {
@@ -5445,6 +5512,37 @@ window.__bootMoviPlayer();
   btn.addEventListener('click', start);
   retryBtn.addEventListener('click', start);
   confirmBtn.addEventListener('click', confirmCleanup);
+})();
+</script>
+
+
+<script>
+(function applyPreferredQualityOnLoad() {
+  try {
+    const prefQ = (typeof getAppDefaultQuality === 'function') ? getAppDefaultQuality() : '';
+    if (!prefQ || prefQ === 'auto') return;
+    if (typeof WATCH_GROUPS === 'undefined' || !Array.isArray(WATCH_GROUPS)) return;
+    const g = WATCH_GROUPS[GROUP_INDEX];
+    const btns = (g && Array.isArray(g.buttons)) ? g.buttons : [];
+    if (btns.length <= 1) return;
+    const filtered = (typeof filterButtonsByQualityPref === 'function') ? filterButtonsByQualityPref(btns, prefQ) : [];
+    // Only auto-switch when preferred quality actually exists in this group
+    if (filtered.length > 0 && filtered.length < btns.length) {
+      const targetIdx = filtered[0].idx;
+      if (targetIdx !== BUTTON_INDEX && typeof goToGroupButton === 'function') {
+        const currentUrl = new URL(window.location.href);
+        if (currentUrl.searchParams.get('pq_applied') !== '1') {
+          currentUrl.searchParams.set('b', String(targetIdx));
+          currentUrl.searchParams.set('pq_applied', '1');
+          const nextHref = (typeof watchHrefFor === 'function') ? watchHrefFor(GROUP_INDEX, targetIdx) : '';
+          if (nextHref) {
+            const sep = nextHref.includes('?') ? '&' : '?';
+            window.location.replace(nextHref + sep + 'pq_applied=1');
+          }
+        }
+      }
+    }
+  } catch (_) {}
 })();
 </script>
 

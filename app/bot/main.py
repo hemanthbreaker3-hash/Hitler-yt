@@ -6208,7 +6208,7 @@ def register_handlers(bot):
                 for chunk in iter(lambda: fh.read(1024 * 1024), b""):
                     h.update(chunk)
             sha_short = h.hexdigest()[:16]
-            mtime_str = datetime.fromtimestamp(os.path.getmtime(apk_path), tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            mtime_str = datetime.datetime.fromtimestamp(os.path.getmtime(apk_path), tz=datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
             await status_msg.edit_text(f"📤 <i>Sending <b>{html.escape(os.path.basename(apk_path))}</b> ({size_mb:.2f} MB)...</i>", parse_mode=ParseMode.HTML)
             await message.reply_document(
                 document=apk_path,

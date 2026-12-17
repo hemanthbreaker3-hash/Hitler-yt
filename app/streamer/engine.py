@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 TG_CHUNK = 1024 * 1024
 DEFAULT_CHUNK = 4 * TG_CHUNK
 MAX_CONCURRENT_PER_CLIENT = 256
-MAX_PREFETCH_WINDOW = 64
+MAX_PREFETCH_WINDOW = 32
 MAX_DOWNLOAD_PREFETCH_WINDOW = 128
 MEDIA_TARGET_CACHE_TTL = 1800
 
@@ -37,8 +37,8 @@ _resolved_media_lock = asyncio.Lock()
 _resolution_locks: dict[tuple, asyncio.Lock] = {}
 
 # Short-lived in-memory LRU+TTL cache for 1 MiB Telegram chunks (accelerates 1DM/IDM overlapping ranges & video seeks)
-_HOT_CHUNK_MAX_ITEMS = 384
-_HOT_CHUNK_TTL = 180.0
+_HOT_CHUNK_MAX_ITEMS = 512
+_HOT_CHUNK_TTL = 300.0
 _hot_chunk_cache: OrderedDict[tuple, tuple[bytes, float]] = OrderedDict()
 _hot_chunk_lock = asyncio.Lock()
 _hot_chunk_inflight: dict[tuple, asyncio.Future] = {}
@@ -702,11 +702,14 @@ async def media_streamer(
         last_c = end // TG_CHUNK
         try:
             cur_pairs = _current_pairs()
-            # Background-prefetch next chunks across fastest helper bots so sequential/multi-conn ranges hit RAM in <1ms
-            prefetch_cnt = 7 if is_download else 5
-            for p_off in range(1, prefetch_cnt):
+            # Deduplicated background prefetch: only fetch chunks not already in RAM/inflight
+            prefetch_cnt = 5 if is_download else 3
+            for p_off in range(1, prefetch_cnt + 1):
                 p_idx = last_c + p_off
                 p_best = _pick_fastest_pair_idx(cur_pairs, offset=p_off)
+                p_key = (_target_cache_key(cur_pairs[p_best][1]), p_idx) if cur_pairs else None
+                if p_key and (p_key in _hot_chunk_cache or p_key in _hot_chunk_inflight):
+                    continue
                 asyncio.create_task(
                     _fetch_chunk_resilient(cur_pairs, p_idx, p_best, expected_full=False)
                 )
@@ -734,8 +737,8 @@ async def media_streamer(
     def _target_window() -> int:
         n_pairs = len(_current_pairs())
         if is_download:
-            return min(total_chunks, max(n_pairs * 12, 24), MAX_DOWNLOAD_PREFETCH_WINDOW)
-        return min(total_chunks, max(n_pairs * 8, 12), MAX_PREFETCH_WINDOW)
+            return min(total_chunks, max(n_pairs * 8, 16), MAX_DOWNLOAD_PREFETCH_WINDOW)
+        return min(total_chunks, max(n_pairs * 4, 8), MAX_PREFETCH_WINDOW)
 
     in_flight: dict[int, asyncio.Task] = {}
     next_to_schedule = first_chunk
@@ -768,7 +771,7 @@ async def media_streamer(
             cur_pairs_now = _current_pairs()
             if len(cur_pairs_now) > 1 and not task.done():
                 try:
-                    data = await asyncio.wait_for(asyncio.shield(task), timeout=1.2)
+                    data = await asyncio.wait_for(asyncio.shield(task), timeout=3.5)
                 except asyncio.TimeoutError:
                     hedge_idx = _pick_fastest_pair_idx(cur_pairs_now, offset=(c_idx - first_chunk + 1))
                     hedge_task = asyncio.create_task(
@@ -884,7 +887,7 @@ async def get_streaming_response(
     if is_download:
         cache_control = "public, max-age=3600, no-transform"
     else:
-        cache_control = "no-store, no-transform, must-revalidate"
+        cache_control = "private, max-age=300, no-transform"
 
     headers = {
         "Content-Type": content_type,
@@ -929,7 +932,7 @@ async def get_streaming_response(
             end=end,
             pairs=pairs,
             cache_key=_cache_key,
-            is_download=(is_download or not partial),
+            is_download=is_download,
         ),
         status_code=status_code,
         headers=headers,

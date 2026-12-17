@@ -519,6 +519,18 @@ async def _collect_post_extras(page_doc: dict, target_groups: list[dict]) -> dic
     }
 
 
+def _safe_caption_fit(body: str, plot_block: str = "", size_row: str = "", sub_row: str = "", limit: int = 990) -> str:
+    """Ensure Telegram photo captions stay safely under the 1024-char HTML limit without breaking tags."""
+    out = body
+    if len(out) > limit and plot_block and plot_block in out:
+        out = out.replace(plot_block, "", 1)
+    if len(out) > limit and size_row and size_row in out:
+        out = out.replace(size_row, "", 1)
+    if len(out) > limit and sub_row and sub_row in out:
+        out = out.replace(sub_row, "", 1)
+    return out
+
+
 def format_autoupdate_post(
     page_doc: dict,
     base_url: str,
@@ -542,46 +554,50 @@ def format_autoupdate_post(
     qualities_raw = _extract_qualities(target_groups)
     qual_badges = " • ".join(f"<code>{html.escape(q.strip())}</code>" for q in qualities_raw.split(",") if q.strip()) or "<code>HD</code>"
     page_url = f"{base_url.rstrip('/')}/title/{slug}" if slug else base_url.rstrip("/")
+    brand_name = html.escape(str(getattr(settings, "BRANDING", "OTT") or "OTT").strip().upper())
 
     extras = extras or {}
-    sizes_line = extras.get("sizes_line") or ""
-    subs_line = extras.get("subs_line") or ""
+    sizes_line = (extras.get("sizes_line") or "").strip()
+    subs_line = (extras.get("subs_line") or "").strip()
 
     rating_val = page_doc.get("rating")
     rating_badge = ""
     try:
         if rating_val is not None and float(rating_val) > 0:
-            rating_badge = f"  |  ⭐ <b>Rating:</b> <code>{float(rating_val):.1f}/10</code>"
+            rating_badge = f"  •  ⭐ <code>{float(rating_val):.1f}/10</code>"
     except Exception:
         pass
 
     raw_plot = re.sub(r"\s+", " ", str(page_doc.get("overview") or page_doc.get("description") or "").strip())
-    if len(raw_plot) > 220:
-        raw_plot = raw_plot[:216].rsplit(" ", 1)[0].rstrip(".,;:") + "…"
-    plot_block = f"\n<blockquote expandable>📝 <b>Synopsis:</b>\n<i>{html.escape(raw_plot)}</i></blockquote>" if raw_plot else ""
+    if len(raw_plot) > 200:
+        raw_plot = raw_plot[:196].rsplit(" ", 1)[0].rstrip(".,;:") + "…"
+    plot_block = (
+        f"\n<blockquote expandable>📝 <b>Synopsis</b>\n<i>{html.escape(raw_plot)}</i></blockquote>"
+        if raw_plot
+        else ""
+    )
 
     sub_row = f"\n💬 <b>Subtitles:</b> {html.escape(subs_line)}" if subs_line else ""
-    size_row = f"\n📦 <b>Size:</b> {html.escape(sizes_line)}" if sizes_line else ""
+    size_row = f"\n📦 <b>Size:</b> <code>{html.escape(sizes_line)}</code>" if sizes_line else ""
 
     if _is_movie_doc(page_doc, seasons_sorted):
         body = (
             f"🎬 <b>{html.escape(title.upper())} ({html.escape(start_year)})</b>\n"
+            f"<i>⚡ {brand_name} • Movie Release</i>\n"
             f"<blockquote>"
             f"🍿 <b>Title:</b> {html.escape(title)}\n"
             f"📅 <b>Year:</b> <code>{html.escape(start_year)}</code>{rating_badge}\n"
             f"🎭 <b>Genres:</b> {html.escape(genres_line)}\n"
-            f"🔊 <b>Audio:</b> <code>{html.escape(langs_line)}</code>"
+            f"🔊 <b>Audio:</b> <b>{html.escape(langs_line)}</b>"
             f"{sub_row}\n"
-            f"🎞️ <b>Qualities:</b> {qual_badges}"
+            f"🎞️ <b>Quality:</b> {qual_badges}"
             f"{size_row}"
             f"</blockquote>"
             f"{plot_block}\n\n"
-            f"📥 <b>Watch &amp; Download:</b>\n"
-            f"🌐 <a href=\"{html.escape(page_url, quote=True)}\"><b>Stream &amp; Download Online</b></a>"
+            f"🚀 <b>Watch &amp; Download:</b> "
+            f"<a href=\"{html.escape(page_url, quote=True)}\"><b>Open {brand_name}</b></a>"
         )
-        if len(body) > 1000 and plot_block:
-            body = body.replace(plot_block, "", 1)
-        return body
+        return _safe_caption_fit(body, plot_block=plot_block, size_row=size_row, sub_row=sub_row)
 
     header_year = f"{start_year}-{str(today_year)[-2:]}" if (len(seasons_sorted) > 1 and start_year != str(today_year)) else start_year
     year_line = f"{start_year} - {today_year}" if (len(seasons_sorted) > 1 and start_year != str(today_year)) else start_year
@@ -602,24 +618,23 @@ def format_autoupdate_post(
 
     body = (
         f"📺 <b>{html.escape(title.upper())} ({html.escape(header_year)})</b>\n"
+        f"<i>🔥 {brand_name} • Series Update</i>\n"
         f"<blockquote>"
         f"🎬 <b>Title:</b> {html.escape(title)}\n"
         f"📅 <b>Year:</b> <code>{html.escape(year_line)}</code>{rating_badge}\n"
-        f"📺 <b>Seasons:</b> {html.escape(season_line)}\n"
+        f"📂 <b>Seasons:</b> {html.escape(season_line)}\n"
         f"🎞️ <b>Episodes:</b> {html.escape(episodes_line)}\n"
         f"🎭 <b>Genres:</b> {html.escape(genres_line)}\n"
         f"🔊 <b>Audio:</b> <b>{html.escape(langs_line)}</b>"
         f"{sub_row}\n"
-        f"⚡ <b>Qualities:</b> {qual_badges}"
+        f"⚡ <b>Quality:</b> {qual_badges}"
         f"{size_row}"
         f"</blockquote>"
         f"{plot_block}\n\n"
-        f"📥 <b>Watch &amp; Download:</b>\n"
-        f"🌐 <a href=\"{html.escape(page_url, quote=True)}\"><b>Stream &amp; Download Online</b></a>"
+        f"🚀 <b>Watch &amp; Download:</b> "
+        f"<a href=\"{html.escape(page_url, quote=True)}\"><b>Open {brand_name}</b></a>"
     )
-    if len(body) > 1000 and plot_block:
-        body = body.replace(plot_block, "", 1)
-    return body
+    return _safe_caption_fit(body, plot_block=plot_block, size_row=size_row, sub_row=sub_row)
 
 
 def _build_autoupdate_rich_blocks(
@@ -883,7 +898,13 @@ async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None, new_gr
         tmdb_size = "w1280"
 
     if img and not str(img).startswith("http"):
-        img = f"https://image.tmdb.org/t/p/{tmdb_size}{img}"
+        img_str = str(img).strip()
+        if img_str.startswith("/static/"):
+            img = f"{base_url.rstrip('/')}{img_str}"
+        elif img_str.startswith("/"):
+            img = f"https://image.tmdb.org/t/p/{tmdb_size}{img_str}"
+        else:
+            img = f"https://image.tmdb.org/t/p/{tmdb_size}/{img_str}"
 
     sent = 0
     seen_cids: set[str] = set()
