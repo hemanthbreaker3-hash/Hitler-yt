@@ -312,6 +312,57 @@ async def _ensure_automation_indexes(db) -> None:
         logger.debug("automation index creation skipped: %s", exc)
 
 
+
+def parse_manual_rule_entries(raw: str) -> list[tuple[str, str]]:
+    """Parse 1 or UNLIMITED (Name, Page Link) pairs from admin message.
+
+    Supported formats (can be mixed in one message):
+      1. Multi-block:
+         Name: The Ramparts of Ice
+         Page Link: https://site.com/title/the-ramparts-of-ice
+
+         Name: Solo Leveling
+         Page Link: https://site.com/title/solo-leveling
+      2. One-per-line pipe format:
+         The Ramparts of Ice | https://site.com/title/the-ramparts-of-ice
+         Solo Leveling | /title/solo-leveling
+    """
+    text = (raw or "").strip()
+    if not text:
+        return []
+
+    entries: list[tuple[str, str]] = []
+    # First parse labeled blocks (Name: ... + Page Link:/Link:/URL: ...)
+    name_matches = list(re.finditer(r"^\s*name\s*[:\-]\s*(.+)$", text, re.IGNORECASE | re.MULTILINE))
+    if name_matches:
+        for idx, nm in enumerate(name_matches):
+            start = nm.end()
+            end = name_matches[idx + 1].start() if idx + 1 < len(name_matches) else len(text)
+            chunk = text[start:end]
+            lm = re.search(r"^\s*(?:page\s*link|link|url)\s*[:\-]\s*(\S+)$", chunk, re.IGNORECASE | re.MULTILINE)
+            if lm:
+                entries.append((nm.group(1).strip(), lm.group(1).strip()))
+        if entries:
+            return entries
+
+    # Fallback: parse pipe-separated lines "Anime Name | https://..."
+    for line in text.splitlines():
+        ln = line.strip()
+        if not ln or "|" not in ln:
+            continue
+        left, right = ln.split("|", 1)
+        left = re.sub(r"^\s*name\s*[:\-]\s*", "", left.strip(), flags=re.IGNORECASE).strip()
+        right = re.sub(r"^\s*(?:page\s*link|link|url)\s*[:\-]\s*", "", right.strip(), flags=re.IGNORECASE).strip()
+        if left and right:
+            entries.append((left, right))
+    return entries
+
+
+def _safe_short_label(text: str, limit: int = 16) -> str:
+    s = re.sub(r"\s+", " ", str(text or "")).strip()
+    return (s[:limit - 1] + "…") if len(s) > limit else s
+
+
 def _main_menu_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [
@@ -330,14 +381,16 @@ def _main_menu_kb() -> InlineKeyboardMarkup:
 
 
 async def _render_menu_text(db) -> str:
-    ch_count = await db.automation_channels.count_documents({"enabled": True})
-    rule_count = await db.automation_rules.count_documents({"enabled": True})
+    ch_on = await db.automation_channels.count_documents({"enabled": True})
+    ch_all = await db.automation_channels.count_documents({})
+    rule_on = await db.automation_rules.count_documents({"enabled": True})
+    rule_all = await db.automation_rules.count_documents({})
     return (
         "<b>🤖 Automation Control Panel</b>\n\n"
-        f"• <b>Monitored Channels:</b> <code>{ch_count}</code>\n"
-        f"• <b>Active Anime Rules:</b> <code>{rule_count}</code>\n\n"
-        "Use <b>Add Channel</b> to monitor a channel for incoming files.\n"
-        "Use <b>Manual</b> to map a page link and anime name (caption-only detection)."
+        f"• <b>Monitored Channels:</b> <code>{ch_on}</code> active / <code>{ch_all}</code> total\n"
+        f"• <b>Manual Rules (Unlimited):</b> <code>{rule_on}</code> active / <code>{rule_all}</code> total\n\n"
+        "Use <b>Add Channel</b> to monitor unlimited channels.\n"
+        "Use <b>Manual</b> to add 1 or bulk-paste unlimited pages (caption-only detection)."
     )
 
 
@@ -591,20 +644,33 @@ def register_automation_handlers(
 
         if data == "auto:manual":
             _AWAITING_INPUT[user.id] = {"step": "manual_input"}
-            kb = InlineKeyboardMarkup([[InlineKeyboardButton("⬅ Back", callback_data="auto:menu")]])
+            kb = InlineKeyboardMarkup([
+                [InlineKeyboardButton("🎬 Manage Rules", callback_data="auto:list_rules")],
+                [InlineKeyboardButton("⬅ Back", callback_data="auto:menu")],
+            ])
             await cq.message.edit_text(
-                "<b>📝 Add Manual Anime Rule</b>\n\n"
-                "Send the <b>Name</b> and <b>Page Link</b> in this format:\n"
+                "<b>📝 Add Manual Anime Rule(s) — Unlimited</b>\n\n"
+                "Send <b>1 or as many</b> entries as you want in one message:\n\n"
+                "<b>Format 1 (Standard):</b>\n"
                 "<code>Name: The Ramparts of Ice\nPage Link: https://your-site.com/title/the-ramparts-of-ice</code>\n\n"
-                "Detection uses <b>captions only</b>.\n"
+                "<b>Format 2 (Bulk Pipe — 1 per line):</b>\n"
+                "<code>The Ramparts of Ice | https://your-site.com/title/the-ramparts-of-ice\nSolo Leveling | /title/solo-leveling</code>\n\n"
+                "Detection uses <b>captions only</b>. All rules are monitored automatically.\n"
                 "Send /cancel to abort.",
                 reply_markup=kb,
                 parse_mode=ParseMode.HTML,
             )
             return await cq.answer()
 
-        if data == "auto:list_ch":
-            rows = await db.automation_channels.find({}).sort("created_at", -1).to_list(length=50)
+        if data == "auto:list_ch" or data.startswith("auto:list_ch:"):
+            page_num = 1
+            if data.startswith("auto:list_ch:"):
+                try:
+                    page_num = max(1, int(data.split(":", 2)[2]))
+                except ValueError:
+                    page_num = 1
+            rows = await db.automation_channels.find({}).sort("created_at", -1).to_list(length=None)
+            total = len(rows)
             if not rows:
                 kb = InlineKeyboardMarkup([
                     [InlineKeyboardButton("➕ Add Channel", callback_data="auto:add_ch")],
@@ -612,36 +678,120 @@ def register_automation_handlers(
                 ])
                 await cq.message.edit_text("No monitored channels added yet.", reply_markup=kb)
                 return await cq.answer()
-            lines = ["<b>📢 Monitored Channels</b>\n"]
+            per_page = 8
+            total_pages = max(1, (total + per_page - 1) // per_page)
+            page_num = min(page_num, total_pages)
+            slice_rows = rows[(page_num - 1) * per_page : page_num * per_page]
+            lines = [f"<b>📢 Monitored Channels ({total} total — ALL active)</b>  Page {page_num}/{total_pages}\n"]
             btns = []
-            for r in rows:
+            for r in slice_rows:
                 cid = int(r["channel_id"])
-                title = html.escape(str(r.get("title") or cid))
-                st = "✅ ON" if r.get("enabled", True) else "⏸ OFF"
-                lines.append(f"• {title} (<code>{cid}</code>) — {st}")
+                raw_title = str(r.get("title") or cid)
+                title = html.escape(raw_title)
+                en = bool(r.get("enabled", True))
+                lines.append(f"• {'✅' if en else '⏸'} {title} (<code>{cid}</code>)")
                 btns.append([
-                    InlineKeyboardButton(f"{'⏸' if r.get('enabled', True) else '▶'} {str(r.get('title') or cid)[:18]}", callback_data=f"auto:tog_ch:{cid}"),
-                    InlineKeyboardButton("🗑 Remove", callback_data=f"auto:del_ch:{cid}"),
+                    InlineKeyboardButton(f"{'⏸' if en else '▶'} {_safe_short_label(raw_title, 14)}", callback_data=f"auto:tog_ch:{cid}:{page_num}"),
+                    InlineKeyboardButton("✏️ Replace", callback_data=f"auto:rep_ch:{cid}"),
+                    InlineKeyboardButton("🗑 Del", callback_data=f"auto:del_ch:{cid}:{page_num}"),
                 ])
+            nav = []
+            if page_num > 1:
+                nav.append(InlineKeyboardButton("◀ Prev", callback_data=f"auto:list_ch:{page_num - 1}"))
+            if page_num < total_pages:
+                nav.append(InlineKeyboardButton("Next ▶", callback_data=f"auto:list_ch:{page_num + 1}"))
+            if nav:
+                btns.append(nav)
+            btns.append([
+                InlineKeyboardButton("✅ All ON", callback_data="auto:ch_all:1"),
+                InlineKeyboardButton("⏸ All OFF", callback_data="auto:ch_all:0"),
+                InlineKeyboardButton("➕ Add", callback_data="auto:add_ch"),
+            ])
             btns.append([InlineKeyboardButton("⬅ Back", callback_data="auto:menu")])
             await cq.message.edit_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(btns), parse_mode=ParseMode.HTML)
             return await cq.answer()
 
-        if data.startswith("auto:tog_ch:"):
+        if data.startswith("auto:ch_all:"):
+            val = data.split(":", 2)[2] == "1"
+            await db.automation_channels.update_many({}, {"$set": {"enabled": val}})
+            await cq.answer(f"All channels {'enabled' if val else 'paused'}")
+            cq.data = "auto:list_ch:1"
+            return await cb_automation(client, cq)
+
+        if data.startswith("auto:rep_ch:"):
             cid = int(data.split(":", 2)[2])
+            _AWAITING_INPUT[user.id] = {"step": "replace_channel", "old_channel_id": cid}
+            kb = InlineKeyboardMarkup([[InlineKeyboardButton("⬅ Back", callback_data="auto:list_ch")]])
+            await cq.message.edit_text(
+                f"<b>✏️ Replace Monitored Channel</b>\n"
+                f"Replacing: <code>{cid}</code>\n\n"
+                "Send the new <b>Channel ID</b>, <code>@username</code>, or forward a message from the new channel.\n"
+                "Send /cancel to abort.",
+                reply_markup=kb,
+                parse_mode=ParseMode.HTML,
+            )
+            return await cq.answer()
+
+        if data.startswith("auto:tog_ch:"):
+            parts = data.split(":")
+            cid = int(parts[2])
+            pnum = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 1
             doc = await db.automation_channels.find_one({"channel_id": cid})
             if doc:
                 new_val = not bool(doc.get("enabled", True))
                 await db.automation_channels.update_one({"channel_id": cid}, {"$set": {"enabled": new_val}})
             await cq.answer("Updated!")
-            cq.data = "auto:list_ch"
+            cq.data = f"auto:list_ch:{pnum}"
             return await cb_automation(client, cq)
 
         if data.startswith("auto:del_ch:"):
-            cid = int(data.split(":", 2)[2])
+            parts = data.split(":")
+            cid = int(parts[2])
+            pnum = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 1
             await db.automation_channels.delete_one({"channel_id": cid})
             await cq.answer("Channel removed")
-            cq.data = "auto:list_ch"
+            cq.data = f"auto:list_ch:{pnum}"
+            return await cb_automation(client, cq)
+
+        if data == "auto:search_rule":
+            _AWAITING_INPUT[user.id] = {"step": "search_rule"}
+            kb = InlineKeyboardMarkup([[InlineKeyboardButton("⬅ Back", callback_data="auto:list_rules")]])
+            await cq.message.edit_text(
+                "<b>🔍 Search Manual Rules</b>\n\n"
+                "Send part of the <b>Anime Name</b> or <b>Page Slug</b> to find rules instantly for Replace / Toggle / Delete.\n"
+                "Send /cancel to abort.",
+                reply_markup=kb,
+                parse_mode=ParseMode.HTML,
+            )
+            return await cq.answer()
+
+        if data == "auto:rules_all:1" or data == "auto:rules_all:0":
+            val = data.endswith(":1")
+            await db.automation_rules.update_many({}, {"$set": {"enabled": val}})
+            await cq.answer(f"All rules {'enabled' if val else 'paused'}")
+            cq.data = "auto:list_rules:1"
+            return await cb_automation(client, cq)
+
+        if data == "auto:del_all_rules":
+            cnt = await db.automation_rules.count_documents({})
+            kb = InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton(f"✅ Yes, Delete All ({cnt})", callback_data="auto:del_all_rules_confirm"),
+                    InlineKeyboardButton("✖ Cancel", callback_data="auto:list_rules"),
+                ]
+            ])
+            await cq.message.edit_text(
+                f"<b>⚠️ Delete ALL Manual Rules?</b>\n\n"
+                f"This will remove all <code>{cnt}</code> saved rules from automation (your catalog pages will NOT be deleted).",
+                reply_markup=kb,
+                parse_mode=ParseMode.HTML,
+            )
+            return await cq.answer()
+
+        if data == "auto:del_all_rules_confirm":
+            res = await db.automation_rules.delete_many({})
+            await cq.answer(f"Deleted {res.deleted_count} rules", show_alert=True)
+            cq.data = "auto:list_rules:1"
             return await cb_automation(client, cq)
 
         if data == "auto:list_rules" or data.startswith("auto:list_rules:"):
@@ -655,7 +805,7 @@ def register_automation_handlers(
             total = len(rows)
             if not rows:
                 kb = InlineKeyboardMarkup([
-                    [InlineKeyboardButton("➕ Add Manual Rule", callback_data="auto:manual")],
+                    [InlineKeyboardButton("➕ Add Manual Rule(s)", callback_data="auto:manual")],
                     [InlineKeyboardButton("⬅ Back", callback_data="auto:menu")],
                 ])
                 await cq.message.edit_text("No manual anime rules added yet.", reply_markup=kb)
@@ -669,13 +819,16 @@ def register_automation_handlers(
             for r in slice_rows:
                 rid = str(r.get("_id"))
                 slug = str(r.get("slug") or "")
-                nm = html.escape(str(r.get("name") or slug))
+                raw_nm = str(r.get("name") or slug)
+                nm = html.escape(raw_nm)
+                en = bool(r.get("enabled", True))
                 cnt = int(r.get("added_count") or 0)
                 last = html.escape(str(r.get("last_match") or "—"))
-                lines.append(f"• <b>{nm}</b> → <code>/title/{html.escape(slug)}</code> (Added: {cnt}, Last: {last})")
+                lines.append(f"• {'✅' if en else '⏸'} <b>{nm}</b> → <code>/title/{html.escape(slug)}</code> (Added: {cnt}, Last: {last})")
                 btns.append([
-                    InlineKeyboardButton(f"✏️ Replace", callback_data=f"auto:rep_rule:{rid}"),
-                    InlineKeyboardButton(f"🗑 Delete", callback_data=f"auto:del_rule:{rid}"),
+                    InlineKeyboardButton(f"{'⏸' if en else '▶'} {_safe_short_label(raw_nm, 14)}", callback_data=f"auto:tog_rule:{rid}:{page_num}"),
+                    InlineKeyboardButton("✏️ Replace", callback_data=f"auto:rep_rule:{rid}"),
+                    InlineKeyboardButton("🗑 Del", callback_data=f"auto:del_rule:{rid}:{page_num}"),
                 ])
             nav = []
             if page_num > 1:
@@ -685,11 +838,32 @@ def register_automation_handlers(
             if nav:
                 btns.append(nav)
             btns.append([
-                InlineKeyboardButton("➕ Add Rule", callback_data="auto:manual"),
-                InlineKeyboardButton("⬅ Back", callback_data="auto:menu"),
+                InlineKeyboardButton("➕ Add / Bulk", callback_data="auto:manual"),
+                InlineKeyboardButton("🔍 Search", callback_data="auto:search_rule"),
             ])
+            btns.append([
+                InlineKeyboardButton("✅ All ON", callback_data="auto:rules_all:1"),
+                InlineKeyboardButton("⏸ All OFF", callback_data="auto:rules_all:0"),
+                InlineKeyboardButton("🗑 Clear All", callback_data="auto:del_all_rules"),
+            ])
+            btns.append([InlineKeyboardButton("⬅ Back", callback_data="auto:menu")])
             await cq.message.edit_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(btns), parse_mode=ParseMode.HTML)
             return await cq.answer()
+
+        if data.startswith("auto:tog_rule:"):
+            from bson import ObjectId
+            parts = data.split(":")
+            rid = parts[2]
+            pnum = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 1
+            try:
+                doc = await db.automation_rules.find_one({"_id": ObjectId(rid)})
+                if doc:
+                    await db.automation_rules.update_one({"_id": doc["_id"]}, {"$set": {"enabled": not bool(doc.get("enabled", True))}})
+            except Exception:
+                pass
+            await cq.answer("Rule toggled")
+            cq.data = f"auto:list_rules:{pnum}"
+            return await cb_automation(client, cq)
 
         if data.startswith("auto:rep_rule:"):
             from bson import ObjectId
@@ -700,13 +874,20 @@ def register_automation_handlers(
                 doc = None
             if not doc:
                 return await cq.answer("Rule not found", show_alert=True)
-            _AWAITING_INPUT[user.id] = {"step": "manual_replace", "rule_id": rid}
+            _AWAITING_INPUT[user.id] = {
+                "step": "manual_replace",
+                "rule_id": rid,
+                "old_name": str(doc.get("name") or ""),
+                "old_link": str(doc.get("page_link") or f"/title/{doc.get('slug') or ''}"),
+                "old_slug": str(doc.get("slug") or ""),
+            }
             kb = InlineKeyboardMarkup([[InlineKeyboardButton("⬅ Back", callback_data="auto:list_rules")]])
             await cq.message.edit_text(
                 f"<b>✏️ Replace Manual Rule</b>\n"
                 f"Current: <b>{html.escape(str(doc.get('name') or ''))}</b> → <code>/title/{html.escape(str(doc.get('slug') or ''))}</code>\n\n"
-                "Send the new <b>Name</b> and <b>Page Link</b>:\n"
-                "<code>Name: New Anime Name\nPage Link: https://your-site.com/title/new-anime-slug</code>\n\n"
+                "Send new <b>Name</b>, new <b>Page Link</b>, or both:\n"
+                "<code>Name: New Anime Name\nPage Link: https://your-site.com/title/new-anime-slug</code>\n"
+                "<i>Tip: Sending only one field keeps the other unchanged.</i>\n\n"
                 "Send /cancel to abort.",
                 reply_markup=kb,
                 parse_mode=ParseMode.HTML,
@@ -715,7 +896,9 @@ def register_automation_handlers(
 
         if data.startswith("auto:del_rule:"):
             from bson import ObjectId
-            rid = data.split(":", 2)[2]
+            parts = data.split(":")
+            rid = parts[2]
+            pnum = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 1
             deleted = False
             try:
                 res = await db.automation_rules.delete_one({"_id": ObjectId(rid)})
@@ -724,7 +907,7 @@ def register_automation_handlers(
                 res = await db.automation_rules.delete_one({"slug": rid})
                 deleted = res.deleted_count > 0
             await cq.answer("Rule deleted" if deleted else "Rule not found")
-            cq.data = "auto:list_rules"
+            cq.data = f"auto:list_rules:{pnum}"
             return await cb_automation(client, cq)
 
     @bot.on_message(filters.private & ~filters.command(["automation"]), group=24)
@@ -741,6 +924,77 @@ def register_automation_handlers(
             return await message.reply("✖ Automation prompt cancelled.")
 
         step = state.get("step")
+        if step == "search_rule":
+            q = raw.strip()
+            if not q:
+                return await message.reply("❌ Send a name or slug keyword (or /cancel).")
+            q_norm = normalize_title(q)
+            q_esc = re.escape(q)
+            rows = await db.automation_rules.find({
+                "$or": [
+                    {"name": {"$regex": q_esc, "$options": "i"}},
+                    {"slug": {"$regex": q_esc, "$options": "i"}},
+                    *([{"norm_name": {"$regex": re.escape(q_norm), "$options": "i"}}] if q_norm else []),
+                ]
+            }).sort("created_at", -1).to_list(length=30)
+            _AWAITING_INPUT.pop(user.id, None)
+            if not rows:
+                return await message.reply(
+                    f"No rules matched <code>{html.escape(q)}</code>.",
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🎬 All Rules", callback_data="auto:list_rules")]]),
+                    parse_mode=ParseMode.HTML,
+                )
+            lines = [f"<b>🔍 Search Results for</b> <code>{html.escape(q)}</code> ({len(rows)} found)\n"]
+            btns = []
+            for r in rows[:10]:
+                rid = str(r.get("_id"))
+                slug = str(r.get("slug") or "")
+                raw_nm = str(r.get("name") or slug)
+                en = bool(r.get("enabled", True))
+                lines.append(f"• {'✅' if en else '⏸'} <b>{html.escape(raw_nm)}</b> → <code>/title/{html.escape(slug)}</code>")
+                btns.append([
+                    InlineKeyboardButton(f"{'⏸' if en else '▶'} {_safe_short_label(raw_nm, 14)}", callback_data=f"auto:tog_rule:{rid}:1"),
+                    InlineKeyboardButton("✏️ Replace", callback_data=f"auto:rep_rule:{rid}"),
+                    InlineKeyboardButton("🗑 Del", callback_data=f"auto:del_rule:{rid}:1"),
+                ])
+            btns.append([InlineKeyboardButton("🎬 All Rules", callback_data="auto:list_rules")])
+            return await message.reply("\n".join(lines), reply_markup=InlineKeyboardMarkup(btns), parse_mode=ParseMode.HTML)
+
+        if step == "replace_channel":
+            fwd_chat = getattr(message, "forward_from_chat", None)
+            ch_ref = str(fwd_chat.id) if fwd_chat else raw
+            if not ch_ref:
+                return await message.reply("❌ Please send a valid new Channel ID or forward a post.")
+            status = await message.reply("⏳ Verifying new channel access & permissions…")
+            ok, info, err = await _verify_channel_access(client, ch_ref)
+            if not ok:
+                return await status.edit_text(f"❌ {err}\n\nSend another Channel ID (or /cancel):", parse_mode=ParseMode.HTML)
+            old_cid = int(state.get("old_channel_id") or 0)
+            _AWAITING_INPUT.pop(user.id, None)
+            now_dt = datetime.now(timezone.utc)
+            if old_cid and old_cid != info["channel_id"]:
+                await db.automation_channels.delete_one({"channel_id": old_cid})
+            await db.automation_channels.update_one(
+                {"channel_id": info["channel_id"]},
+                {
+                    "$set": {
+                        "channel_id": info["channel_id"],
+                        "title": info["title"],
+                        "username": info["username"],
+                        "enabled": True,
+                        "added_by": user.id,
+                        "updated_at": now_dt,
+                    },
+                    "$setOnInsert": {"created_at": now_dt},
+                },
+                upsert=True,
+            )
+            return await status.edit_text(
+                f"✅ <b>Channel Replaced</b>\n• <b>Old:</b> <code>{old_cid}</code>\n• <b>New:</b> {html.escape(info['title'])} (<code>{info['channel_id']}</code>)",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📢 Channels", callback_data="auto:list_ch")]]),
+                parse_mode=ParseMode.HTML,
+            )
+
         if step == "add_channel":
             fwd_chat = getattr(message, "forward_from_chat", None)
             ch_ref = str(fwd_chat.id) if fwd_chat else raw
@@ -775,16 +1029,21 @@ def register_automation_handlers(
                 parse_mode=ParseMode.HTML,
             )
 
-        if step in ("manual_input", "manual_replace"):
+        if step == "manual_replace":
+            from bson import ObjectId
             name_m = re.search(r"^\s*name\s*[:\-]\s*(.+)$", raw, re.IGNORECASE | re.MULTILINE)
             link_m = re.search(r"^\s*(?:page\s*link|link|url)\s*[:\-]\s*(\S+)$", raw, re.IGNORECASE | re.MULTILINE)
-            name = name_m.group(1).strip() if name_m else ""
-            page_link = link_m.group(1).strip() if link_m else ""
+            pipe_entries = parse_manual_rule_entries(raw) if not (name_m or link_m) else []
+            if pipe_entries:
+                name, page_link = pipe_entries[0]
+            else:
+                name = name_m.group(1).strip() if name_m else str(state.get("old_name") or "")
+                page_link = link_m.group(1).strip() if link_m else str(state.get("old_link") or "")
 
             if not name or not page_link:
                 return await message.reply(
-                    "❌ Please provide both <b>Name</b> and <b>Page Link</b>:\n"
-                    "<code>Name: The Ramparts of Ice\nPage Link: https://your-site.com/title/the-ramparts-of-ice</code>",
+                    "❌ Provide <b>Name</b>, <b>Page Link</b>, or both:\n"
+                    "<code>Name: New Anime Name\nPage Link: https://your-site.com/title/new-anime-slug</code>",
                     parse_mode=ParseMode.HTML,
                 )
 
@@ -806,13 +1065,21 @@ def register_automation_handlers(
             if not norm_name:
                 return await message.reply("❌ Invalid anime name. Please try again.")
 
-            replace_rid = state.get("rule_id") if step == "manual_replace" else None
+            replace_rid = state.get("rule_id")
             _AWAITING_INPUT.pop(user.id, None)
             now_dt = datetime.now(timezone.utc)
-            if replace_rid:
-                from bson import ObjectId
+            oid = ObjectId(replace_rid)
+            # Prevent unique index conflict if (slug, norm_name) already exists on a different rule
+            clash = await db.automation_rules.find_one({"slug": slug, "norm_name": norm_name, "_id": {"$ne": oid}})
+            if clash:
+                await db.automation_rules.delete_one({"_id": oid})
                 await db.automation_rules.update_one(
-                    {"_id": ObjectId(replace_rid)},
+                    {"_id": clash["_id"]},
+                    {"$set": {"name": name, "page_link": page_link, "enabled": True, "added_by": user.id, "updated_at": now_dt}},
+                )
+            else:
+                await db.automation_rules.update_one(
+                    {"_id": oid},
                     {
                         "$set": {
                             "name": name,
@@ -825,7 +1092,45 @@ def register_automation_handlers(
                         }
                     },
                 )
-            else:
+            return await message.reply(
+                f"✅ <b>Manual Rule Replaced</b>\n"
+                f"• <b>Name:</b> {html.escape(name)}\n"
+                f"• <b>Page Slug:</b> <code>/title/{html.escape(slug)}</code>\n"
+                f"• <b>Mode:</b> Caption-only detection (watch links only)",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("🎬 Manage Rules", callback_data="auto:list_rules")],
+                    [InlineKeyboardButton("⬅ Menu", callback_data="auto:menu")],
+                ]),
+                parse_mode=ParseMode.HTML,
+            )
+
+        if step == "manual_input":
+            entries = parse_manual_rule_entries(raw)
+            if not entries:
+                return await message.reply(
+                    "❌ Please provide 1 or more rules:\n"
+                    "<code>Name: The Ramparts of Ice\nPage Link: https://your-site.com/title/the-ramparts-of-ice</code>\n"
+                    "or bulk pipe format:\n"
+                    "<code>The Ramparts of Ice | https://your-site.com/title/the-ramparts-of-ice</code>",
+                    parse_mode=ParseMode.HTML,
+                )
+
+            saved = []
+            errors = []
+            now_dt = datetime.now(timezone.utc)
+            for name, page_link in entries:
+                slug = extract_slug_from_page_link(page_link)
+                if not slug:
+                    errors.append(f"{html.escape(name)} — invalid link")
+                    continue
+                page = await db.catalog_pages.find_one({"slug": slug}, {"slug": 1})
+                if not page:
+                    errors.append(f"{html.escape(name)} — slug <code>{html.escape(slug)}</code> not found")
+                    continue
+                norm_name = normalize_title(name)
+                if not norm_name:
+                    errors.append(f"{html.escape(name)} — invalid name")
+                    continue
                 await db.automation_rules.update_one(
                     {"slug": slug, "norm_name": norm_name},
                     {
@@ -842,13 +1147,32 @@ def register_automation_handlers(
                     },
                     upsert=True,
                 )
+                saved.append((name, slug))
+
+            if saved:
+                _AWAITING_INPUT.pop(user.id, None)
+            lines = []
+            if saved:
+                lines.append(f"✅ <b>Saved {len(saved)} Manual Rule(s)</b> (ALL monitored automatically):")
+                for nm, sl in saved[:15]:
+                    lines.append(f"• <b>{html.escape(nm)}</b> → <code>/title/{html.escape(sl)}</code>")
+                if len(saved) > 15:
+                    lines.append(f"• …and {len(saved) - 15} more")
+            if errors:
+                lines.append(f"\n⚠️ <b>Skipped {len(errors)}:</b>")
+                for e in errors[:10]:
+                    lines.append(f"• {e}")
+                if len(errors) > 10:
+                    lines.append(f"• …and {len(errors) - 10} more")
+            if not saved:
+                lines.append("\nFix the entries and send again (or /cancel).")
+                return await message.reply("\n".join(lines), parse_mode=ParseMode.HTML)
             return await message.reply(
-                f"✅ <b>Manual Rule Saved</b>\n"
-                f"• <b>Name:</b> {html.escape(name)}\n"
-                f"• <b>Page Slug:</b> <code>/title/{html.escape(slug)}</code>\n"
-                f"• <b>Mode:</b> Caption-only detection (watch links only)\n\n"
-                "New matching files in monitored channels will automatically update this page grouped by Season &amp; Episode.",
-                reply_markup=_main_menu_kb(),
+                "\n".join(lines),
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("🎬 Manage Rules", callback_data="auto:list_rules")],
+                    [InlineKeyboardButton("➕ Add More", callback_data="auto:manual"), InlineKeyboardButton("⬅ Menu", callback_data="auto:menu")],
+                ]),
                 parse_mode=ParseMode.HTML,
             )
 
