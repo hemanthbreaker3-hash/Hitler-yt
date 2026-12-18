@@ -8769,3 +8769,33 @@ def register_handlers(bot):
                 parse_mode=ParseMode.HTML,
             )
 
+    # ── /automation command: multi-channel caption-only anime auto-updater ──
+    try:
+        from app.automation import register_automation_handlers
+
+        async def _auto_get_base_url():
+            rt = await db.site_settings.find_one({"_id": "runtime"}) or {}
+            return (
+                rt.get("watch_base_url")
+                or rt.get("public_base_url")
+                or settings.BASE_URL
+                or ""
+            )
+
+        register_automation_handlers(
+            bot,
+            db=db,
+            files_col=files_col,
+            is_admin_user=_is_admin_user,
+            generate_short_code=generate_short_code,
+            file_metadata_cls=FileMetadata,
+            get_public_base_url=_auto_get_base_url,
+            admin_ids=lambda: list({
+                *(getattr(settings, "admin_list", None) or []),
+                *_runtime_admin_cache,
+                *([getattr(settings, "OWNER_ID", 0)] if getattr(settings, "OWNER_ID", 0) else []),
+            }),
+        )
+    except Exception as _auto_exc:
+        logger.exception("Failed to register /automation handlers: %s", _auto_exc)
+
