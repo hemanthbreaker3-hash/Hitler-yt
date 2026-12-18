@@ -408,7 +408,7 @@ async def _process_channel_media(
             )
             return
 
-        rules = await db.automation_rules.find({"enabled": True}).to_list(length=500)
+        rules = await db.automation_rules.find({"enabled": True}).to_list(length=None)
         rule = match_rule_for_parsed(parsed, rules)
         if not rule:
             await _notify_admins(
@@ -644,32 +644,86 @@ def register_automation_handlers(
             cq.data = "auto:list_ch"
             return await cb_automation(client, cq)
 
-        if data == "auto:list_rules":
-            rows = await db.automation_rules.find({}).sort("created_at", -1).to_list(length=50)
+        if data == "auto:list_rules" or data.startswith("auto:list_rules:"):
+            page_num = 1
+            if data.startswith("auto:list_rules:"):
+                try:
+                    page_num = max(1, int(data.split(":", 2)[2]))
+                except ValueError:
+                    page_num = 1
+            rows = await db.automation_rules.find({}).sort("created_at", -1).to_list(length=None)
+            total = len(rows)
             if not rows:
                 kb = InlineKeyboardMarkup([
-                    [InlineKeyboardButton("📝 Add Manual Rule", callback_data="auto:manual")],
+                    [InlineKeyboardButton("➕ Add Manual Rule", callback_data="auto:manual")],
                     [InlineKeyboardButton("⬅ Back", callback_data="auto:menu")],
                 ])
                 await cq.message.edit_text("No manual anime rules added yet.", reply_markup=kb)
                 return await cq.answer()
-            lines = ["<b>🎬 Active Anime Rules</b>\n"]
+            per_page = 8
+            total_pages = max(1, (total + per_page - 1) // per_page)
+            page_num = min(page_num, total_pages)
+            slice_rows = rows[(page_num - 1) * per_page : page_num * per_page]
+            lines = [f"<b>🎬 Manual Anime Rules ({total} total — ALL monitored)</b>  Page {page_num}/{total_pages}\n"]
             btns = []
-            for r in rows:
+            for r in slice_rows:
+                rid = str(r.get("_id"))
                 slug = str(r.get("slug") or "")
                 nm = html.escape(str(r.get("name") or slug))
                 cnt = int(r.get("added_count") or 0)
                 last = html.escape(str(r.get("last_match") or "—"))
                 lines.append(f"• <b>{nm}</b> → <code>/title/{html.escape(slug)}</code> (Added: {cnt}, Last: {last})")
-                btns.append([InlineKeyboardButton(f"🗑 Remove {str(r.get('name') or slug)[:22]}", callback_data=f"auto:del_rule:{slug[:45]}")])
-            btns.append([InlineKeyboardButton("⬅ Back", callback_data="auto:menu")])
+                btns.append([
+                    InlineKeyboardButton(f"✏️ Replace", callback_data=f"auto:rep_rule:{rid}"),
+                    InlineKeyboardButton(f"🗑 Delete", callback_data=f"auto:del_rule:{rid}"),
+                ])
+            nav = []
+            if page_num > 1:
+                nav.append(InlineKeyboardButton("◀ Prev", callback_data=f"auto:list_rules:{page_num - 1}"))
+            if page_num < total_pages:
+                nav.append(InlineKeyboardButton("Next ▶", callback_data=f"auto:list_rules:{page_num + 1}"))
+            if nav:
+                btns.append(nav)
+            btns.append([
+                InlineKeyboardButton("➕ Add Rule", callback_data="auto:manual"),
+                InlineKeyboardButton("⬅ Back", callback_data="auto:menu"),
+            ])
             await cq.message.edit_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(btns), parse_mode=ParseMode.HTML)
             return await cq.answer()
 
+        if data.startswith("auto:rep_rule:"):
+            from bson import ObjectId
+            rid = data.split(":", 2)[2]
+            try:
+                doc = await db.automation_rules.find_one({"_id": ObjectId(rid)})
+            except Exception:
+                doc = None
+            if not doc:
+                return await cq.answer("Rule not found", show_alert=True)
+            _AWAITING_INPUT[user.id] = {"step": "manual_replace", "rule_id": rid}
+            kb = InlineKeyboardMarkup([[InlineKeyboardButton("⬅ Back", callback_data="auto:list_rules")]])
+            await cq.message.edit_text(
+                f"<b>✏️ Replace Manual Rule</b>\n"
+                f"Current: <b>{html.escape(str(doc.get('name') or ''))}</b> → <code>/title/{html.escape(str(doc.get('slug') or ''))}</code>\n\n"
+                "Send the new <b>Name</b> and <b>Page Link</b>:\n"
+                "<code>Name: New Anime Name\nPage Link: https://your-site.com/title/new-anime-slug</code>\n\n"
+                "Send /cancel to abort.",
+                reply_markup=kb,
+                parse_mode=ParseMode.HTML,
+            )
+            return await cq.answer()
+
         if data.startswith("auto:del_rule:"):
-            slug = data.split(":", 2)[2]
-            await db.automation_rules.delete_one({"slug": slug})
-            await cq.answer("Rule removed")
+            from bson import ObjectId
+            rid = data.split(":", 2)[2]
+            deleted = False
+            try:
+                res = await db.automation_rules.delete_one({"_id": ObjectId(rid)})
+                deleted = res.deleted_count > 0
+            except Exception:
+                res = await db.automation_rules.delete_one({"slug": rid})
+                deleted = res.deleted_count > 0
+            await cq.answer("Rule deleted" if deleted else "Rule not found")
             cq.data = "auto:list_rules"
             return await cb_automation(client, cq)
 
@@ -721,7 +775,7 @@ def register_automation_handlers(
                 parse_mode=ParseMode.HTML,
             )
 
-        if step == "manual_input":
+        if step in ("manual_input", "manual_replace"):
             name_m = re.search(r"^\s*name\s*[:\-]\s*(.+)$", raw, re.IGNORECASE | re.MULTILINE)
             link_m = re.search(r"^\s*(?:page\s*link|link|url)\s*[:\-]\s*(\S+)$", raw, re.IGNORECASE | re.MULTILINE)
             name = name_m.group(1).strip() if name_m else ""
@@ -752,24 +806,42 @@ def register_automation_handlers(
             if not norm_name:
                 return await message.reply("❌ Invalid anime name. Please try again.")
 
+            replace_rid = state.get("rule_id") if step == "manual_replace" else None
             _AWAITING_INPUT.pop(user.id, None)
             now_dt = datetime.now(timezone.utc)
-            await db.automation_rules.update_one(
-                {"slug": slug, "norm_name": norm_name},
-                {
-                    "$set": {
-                        "name": name,
-                        "norm_name": norm_name,
-                        "slug": slug,
-                        "page_link": page_link,
-                        "enabled": True,
-                        "added_by": user.id,
-                        "updated_at": now_dt,
+            if replace_rid:
+                from bson import ObjectId
+                await db.automation_rules.update_one(
+                    {"_id": ObjectId(replace_rid)},
+                    {
+                        "$set": {
+                            "name": name,
+                            "norm_name": norm_name,
+                            "slug": slug,
+                            "page_link": page_link,
+                            "enabled": True,
+                            "added_by": user.id,
+                            "updated_at": now_dt,
+                        }
                     },
-                    "$setOnInsert": {"created_at": now_dt, "added_count": 0},
-                },
-                upsert=True,
-            )
+                )
+            else:
+                await db.automation_rules.update_one(
+                    {"slug": slug, "norm_name": norm_name},
+                    {
+                        "$set": {
+                            "name": name,
+                            "norm_name": norm_name,
+                            "slug": slug,
+                            "page_link": page_link,
+                            "enabled": True,
+                            "added_by": user.id,
+                            "updated_at": now_dt,
+                        },
+                        "$setOnInsert": {"created_at": now_dt, "added_count": 0},
+                    },
+                    upsert=True,
+                )
             return await message.reply(
                 f"✅ <b>Manual Rule Saved</b>\n"
                 f"• <b>Name:</b> {html.escape(name)}\n"
