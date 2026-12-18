@@ -1,18 +1,18 @@
-"""Telegram /automation command: multi-channel caption-only anime detector & page auto-updater.
+"""Telegram /automation command: multi-channel caption-only anime detector & page auto-updater (v191).
 
 Features:
 - Admin-only /automation control panel with:
-  * Add Channel (verifies bot access & permissions before saving to MongoDB)
-  * Manual Rule (Name + Page Link; validates slug in db.catalog_pages)
-  * Channels & Rules management (view, toggle, remove)
+  * Unlimited Monitored Channels (Add, Verify Permissions, Paginate, Toggle, Replace, Remove, All ON/OFF)
+  * Unlimited Manual Rules (Single or Bulk Add, Search, Paginate, Toggle, Partial/Full Replace, Delete, All ON/OFF/Clear)
 - Strictly detects title, season, episode, and quality from CAPTION ONLY.
-- Ignores technical metadata (x264, WEB-DL, NF, Multi Audio, ESub, size lines, emojis, etc.).
+- Robustly handles underscores, dots, dashes, brackets, fancy Unicode fonts, diacritics, emojis,
+  release tags ([SubsPlease], @channel), multi-line Season/Episode blocks, 2nd Season, Ep 12,
+  fansub "Title - 12 (720p)", and qualities (240p..2160p/4K/FHD/HD/SD).
 - Automatically creates/reuses watch short_code in db.files and inserts sorted
   quality-specific watch links ONLY into SxxExx groups inside db.catalog_pages.
-- Prevents duplicate entries for the same episode + quality.
-- Per-page asyncio.Lock ensures simultaneous 480p/720p/1080p posts never clobber each other.
-- Runs monitoring & page updates in background tasks without blocking other bot operations.
-- Persists all automation settings in MongoDB across bot restarts.
+- Reuses existing groups by (season, episode) tuple and prevents duplicate episode + quality entries.
+- Monitors BOTH new channel posts and edited channel posts in background tasks without blocking.
+- Sends HTML error/mismatch alerts to owner and all admins when parsing/matching/page lookup fails.
 """
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ import asyncio
 import html
 import logging
 import re
+import unicodedata
 from datetime import datetime, timezone
 from typing import Any, Optional
 from urllib.parse import urlparse
@@ -49,38 +50,94 @@ _QUALITY_ORDER = {
     "4k": 2160,
 }
 
-# Technical tokens to strip when normalizing title from captions
-_TECH_STRIP_RE = re.compile(
-    r"\b("
-    r"x264|x265|h\.?264|h\.?265|hevc|av1|vp9|xvid|divx|"
-    r"web[\s\-]?dl|web[\s\-]?rip|webrip|blu[\s\-]?ray|bd[\s\-]?rip|br[\s\-]?rip|"
-    r"hd[\s\-]?rip|dvd[\s\-]?rip|hdtv|remux|"
+_QUALITY_ALIAS = {
+    "4k": "2160p",
+    "uhd": "2160p",
+    "fhd": "1080p",
+    "hd": "720p",
+    "sd": "480p",
+}
+
+# Technical tokens to strip (underscore-safe: uses lookarounds instead of \b!)
+_TECH_TOKENS = (
+    r"x264|x265|h\.?264|h\.?265|hevc|av1|vp9|xvid|divx|hi10p?|"
+    r"web[\s\-_.]?dl|web[\s\-_.]?rip|webrip|blu[\s\-_.]?ray|bd[\s\-_.]?rip|br[\s\-_.]?rip|"
+    r"hd[\s\-_.]?rip|dvd[\s\-_.]?rip|hdtv|remux|uncensored|censored|"
     r"nf|netflix|amzn|amazon|dsnp|disney\+?|cr|crunchyroll|hulu|max|atvp|jc|jio|hs|hotstar|"
-    r"multi[\s\-]?audio|dual[\s\-]?audio|multi|dual|sub|dub|dubbed|subbed|"
-    r"e[\s\-]?sub(?:s)?|m[\s\-]?sub(?:s)?|h[\s\-]?sub(?:s)?|soft[\s\-]?sub(?:s)?|hard[\s\-]?sub(?:s)?|"
-    r"aac|ac3|eac3|e[\s\-]?ac3|ddp(?:\d\.\d)?|dd(?:\d\.\d)?|dts|atmos|opus|flac|mp3|"
-    r"10[\s\-]?bit|8[\s\-]?bit|hdr10\+?|hdr|sdr|dv|dolby[\s\-]?vision|"
-    r"proper|repack|internal|uncut|extended|remastered|v2|v3|"
+    r"multi[\s\-_.]?audio|dual[\s\-_.]?audio|multi|dual|sub|dub|dubbed|subbed|"
+    r"e[\s\-_.]?sub(?:s)?|m[\s\-_.]?sub(?:s)?|h[\s\-_.]?sub(?:s)?|soft[\s\-_.]?sub(?:s)?|hard[\s\-_.]?sub(?:s)?|"
+    r"aac|ac3|eac3|e[\s\-_.]?ac3|ddp(?:\d\.\d)?|dd(?:\d\.\d)?|dts|atmos|opus|flac|mp3|"
+    r"10[\s\-_.]?bit|8[\s\-_.]?bit|hdr10\+?|hdr|sdr|dv|dolby[\s\-_.]?vision|"
+    r"proper|repack|internal|uncut|extended|remastered|batch|complete|v2|v3|"
     r"mkv|mp4|avi|webm|mov"
-    r")\b",
-    re.IGNORECASE,
 )
+_TECH_STRIP_RE = re.compile(rf"(?<![a-z0-9])(?:{_TECH_TOKENS})(?![a-z0-9])", re.IGNORECASE)
 
 _SIZE_LINE_RE = re.compile(
-    r"(?:size\s*[:\-]|^\s*[\W_]*size\b|\b\d+(?:\.\d+)?\s*(?:kb|mb|gb|tb)\b)",
+    r"(?:^\s*[\W_]*size\s*[:\-]?|\b\d+(?:\.\d+)?\s*(?:kb|mb|gb|tb)\b)",
     re.IGNORECASE,
 )
 
-_SE_RE = re.compile(
-    r"\bS(?P<season>\d{1,2})\s*[-_.\s]*E(?P<episode>\d{1,3})\b"
-    r"|\b(?P<season2>\d{1,2})x(?P<episode2>\d{1,3})\b"
-    r"|\bSeason\s*(?P<season3>\d{1,2})\s*[-_.\s]*Ep(?:isode)?\s*(?P<episode3>\d{1,3})\b",
+# Underscore-safe Quality detector (matches _720p_, 720p10bit, [1080p], Quality: 4K, FHD, etc.)
+_QUALITY_RE = re.compile(
+    r"(?<![a-z0-9])(2160p|1440p|1080p|720p|540p|480p|360p|240p|4k|uhd|fhd|hd|sd)(?=(?:10|8)bit|[^0-9]|$)",
     re.IGNORECASE,
 )
 
-_QUALITY_RE = re.compile(r"\b(2160p|1440p|1080p|720p|540p|480p|360p|240p|4k)\b", re.IGNORECASE)
+# Strict Season & Episode patterns (underscore-safe!)
+# Order matters: most specific first.
+_SE_PATTERNS = [
+    # S02E12, S2_E12, S02.E12, S02 - E12, S02EP12, S2 Ep 12
+    re.compile(
+        r"(?<![a-z0-9])S(?P<season>\d{1,2})[\s\-_.]*(?:E|EP|Episode)[\s\-_.]*(?P<episode>\d{1,3})(?![0-9])",
+        re.IGNORECASE,
+    ),
+    # 2nd Season - 12, 2nd Season Episode 12, 3rd Season Ep 05 (MUST precede Season X!)
+    re.compile(
+        r"(?<![a-z0-9])(?P<season>\d{1,2})(?:st|nd|rd|th)[\s\-_.]+Season(?:[\s\-_.:|]+(?:Ep(?:isode)?|E)[\s\-_.:]*|[\s\-_.:|]+)(?P<episode>\d{1,3})(?![0-9])",
+        re.IGNORECASE,
+    ),
+    # Season 2 Ep 12, Season 02 Episode 12, Season 2 - 12 (never split "Season - 12" into S01E02!)
+    re.compile(
+        r"(?<![a-z0-9])Season[\s\-_.:]*(?P<season>\d{1,2})(?:[\s\-_.:|]*(?:Ep(?:isode)?|E)[\s\-_.:]*|[\s\-_.:|]+)(?P<episode>\d{1,3})(?![0-9])",
+        re.IGNORECASE,
+    ),
+    # 02x12, 2x12 (avoid 1920x1080!)
+    re.compile(
+        r"(?<![a-z0-9])(?P<season>\d{1,2})x(?P<episode>\d{1,3})(?![0-9])",
+        re.IGNORECASE,
+    ),
+    # S02 - 12 (explicit season + separator + episode number)
+    re.compile(
+        r"(?<![a-z0-9])S(?P<season>\d{1,2})\s*[-–—|:]\s*(?P<episode>\d{1,3})(?![0-9pPkK])",
+        re.IGNORECASE,
+    ),
+]
 
-_GROUP_SE_RE = re.compile(r"^S(\d{1,2})E(\d{1,3})$", re.IGNORECASE)
+# Episode-only fallback (defaults to Season 1)
+_EP_ONLY_PATTERNS = [
+    re.compile(r"(?<![a-z0-9])(?:Episode|Ep|E)[\s\-_.:]*(?P<episode>\d{1,3})(?![0-9pPkK])", re.IGNORECASE),
+    # Fansub style: "Title - 12 (720p)" or "Title - 12 [720p]" or "Title - 12 720p"
+    re.compile(r"\s[-–—]\s*(?P<episode>\d{1,3})(?=\s*(?:[\[\(]|v\d|\d{3,4}p|4k|x26[45]|web|blu|mkv|mp4|$))", re.IGNORECASE),
+]
+
+_SEASON_ONLY_RE = re.compile(
+    r"(?<![a-z0-9])(?:Season[\s\-_.:]*|S)(?P<season>\d{1,2})(?![0-9a-z])"
+    r"|(?<![a-z0-9])(?P<season2>\d{1,2})(?:st|nd|rd|th)[\s\-_.]+Season(?![0-9a-z])",
+    re.IGNORECASE,
+)
+
+_LEADING_RELEASE_TAG_RE = re.compile(
+    r"^\s*(?:[\[\(【「『][^\]\)】」』]{1,30}[\]\)】」』]\s*|@[A-Za-z0-9_]{3,}\s*)+",
+    re.UNICODE,
+)
+_TRAILING_YEAR_RE = re.compile(r"[\s\-_.]*(?:\(\s*(?:19|20)\d{2}\s*\)|\[\s*(?:19|20)\d{2}\s*\]|(?:19|20)\d{2})\s*$")
+_LEADING_ARTICLE_RE = re.compile(r"^(?:the|a|an)\s+", re.IGNORECASE)
+_GROUP_SE_RE = re.compile(r"^S(\d{1,2})[\s\-_.]*E(\d{1,3})$", re.IGNORECASE)
+_LABEL_PREFIX_RE = re.compile(
+    r"^\s*(?:title|name|anime|show|series|movie|file|filename)\s*[:\-]\s*",
+    re.IGNORECASE,
+)
 
 
 def _get_page_lock(slug: str) -> asyncio.Lock:
@@ -98,13 +155,22 @@ def _spawn_bg(coro) -> asyncio.Task:
     return task
 
 
-import unicodedata
+def _safe_short_label(text: str, limit: int = 16) -> str:
+    s = re.sub(r"\s+", " ", str(text or "")).strip()
+    return (s[: limit - 1] + "…") if len(s) > limit else s
 
-_LEADING_ARTICLE_RE = re.compile(r"^(?:the|a|an)\s+", re.IGNORECASE)
+
+async def _safe_edit(message, text: str, reply_markup=None, parse_mode=ParseMode.HTML) -> None:
+    try:
+        await message.edit_text(text, reply_markup=reply_markup, parse_mode=parse_mode)
+    except Exception as exc:
+        if "message is not modified" in str(exc).lower():
+            return
+        raise
 
 
 def normalize_title(text: str) -> str:
-    """Normalize an anime title strictly across all symbols, marks, diacritics, and punctuation."""
+    """Normalize an anime title strictly across all symbols, marks, diacritics, fancy fonts, and punctuation."""
     if not text:
         return ""
     s = unicodedata.normalize("NFKD", str(text))
@@ -136,13 +202,72 @@ def extract_slug_from_page_link(url: str) -> Optional[str]:
         m = re.match(r"^title/([^/?#]+)$", path, re.IGNORECASE)
         if m:
             return m.group(1).strip()
-        # Fallback: accept /movies/<slug> or /series/<slug> or /anime/<slug>
         m2 = re.match(r"^(?:movies?|series|anime|show|page)/([^/?#]+)$", path, re.IGNORECASE)
         if m2:
             return m2.group(1).strip()
     except Exception:
         pass
     return None
+
+
+def _clean_extracted_title(raw_title: str) -> str:
+    s = str(raw_title or "").strip()
+    if not s:
+        return ""
+    # Strip label prefixes like "Title: ..." / "Name: ..."
+    s = _LABEL_PREFIX_RE.sub("", s)
+    # Strip leading decorative emojis/bullets/symbols
+    s = re.sub(r"^[\s🎬🎥📺🔥✨⭐•◆◇▶►➤▪▸►\-_|:]+", "", s)
+    # Strip leading fansub / channel tags ONLY if something remains after them
+    stripped = _LEADING_RELEASE_TAG_RE.sub("", s).strip()
+    if stripped and normalize_title(stripped):
+        s = stripped
+    # Remove decorative brackets while keeping inner title words
+    s = re.sub(r"[\[\]\(\)\{\}【】「」『』《》〈〉]+", " ", s)
+    # Replace dots and underscores with spaces
+    s = s.replace(".", " ").replace("_", " ")
+    # Remove @usernames inside title line
+    s = re.sub(r"@[A-Za-z0-9_]{3,}", " ", s)
+    # Strip technical metadata tokens
+    s = _TECH_STRIP_RE.sub(" ", s)
+    # Strip trailing release year (e.g. "2025")
+    s = _TRAILING_YEAR_RE.sub("", s)
+    # Keep readable characters
+    s = re.sub(r"[^\w\s'&:\-]", " ", s, flags=re.UNICODE)
+    s = re.sub(r"[\-:\s|]+$", "", s)
+    s = re.sub(r"^[\-:\s|]+", "", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def _find_se_in_line(line: str) -> tuple[Optional[int], Optional[int], Optional[re.Match]]:
+    for pat in _SE_PATTERNS:
+        m = pat.search(line)
+        if m:
+            s_val = int(m.group("season"))
+            e_val = int(m.group("episode"))
+            if 1 <= s_val <= 99 and 0 <= e_val <= 999:
+                return s_val, e_val, m
+    return None, None, None
+
+
+def _find_ep_only_in_line(line: str) -> tuple[Optional[int], Optional[re.Match]]:
+    for pat in _EP_ONLY_PATTERNS:
+        m = pat.search(line)
+        if m:
+            e_val = int(m.group("episode"))
+            # Guard against matching a 4-digit year or common video resolutions
+            if 0 <= e_val <= 999 and e_val not in (240, 360, 480, 540, 720):
+                return e_val, m
+    return None, None
+
+
+def _detect_quality(text: str) -> Optional[str]:
+    m = _QUALITY_RE.search(text or "")
+    if not m:
+        return None
+    raw_q = m.group(1).lower()
+    return _QUALITY_ALIAS.get(raw_q, raw_q)
 
 
 def parse_caption_media_info(caption: str) -> Optional[dict[str, Any]]:
@@ -154,44 +279,76 @@ def parse_caption_media_info(caption: str) -> Optional[dict[str, Any]]:
     if not caption or not str(caption).strip():
         return None
 
-    # Keep only non-size lines (prefer first line containing season/episode marker)
     lines = [ln.strip() for ln in str(caption).splitlines() if ln.strip()]
-    candidate = ""
-    for ln in lines:
-        if _SIZE_LINE_RE.search(ln) and not _SE_RE.search(ln):
-            continue
-        if _SE_RE.search(ln):
-            candidate = ln
+    non_size_lines = [ln for ln in lines if not (_SIZE_LINE_RE.search(ln) and not _QUALITY_RE.search(ln))]
+    if not non_size_lines:
+        return None
+
+    # 1. Try finding explicit Season + Episode on a single line
+    season: Optional[int] = None
+    episode: Optional[int] = None
+    se_line_idx: Optional[int] = None
+    se_match: Optional[re.Match] = None
+
+    for idx, ln in enumerate(non_size_lines):
+        s_val, e_val, m = _find_se_in_line(ln)
+        if s_val is not None and e_val is not None:
+            season, episode, se_line_idx, se_match = s_val, e_val, idx, m
             break
-    if not candidate:
+
+    # 2. Fallback: Season on one line and Episode on another (multi-line captions)
+    if episode is None:
+        detected_season: Optional[int] = None
+        for idx, ln in enumerate(non_size_lines):
+            sm = _SEASON_ONLY_RE.search(ln)
+            if sm and detected_season is None:
+                s_str = sm.group("season") or sm.group("season2")
+                if s_str and 1 <= int(s_str) <= 99:
+                    detected_season = int(s_str)
+            e_val, m = _find_ep_only_in_line(ln)
+            if e_val is not None and episode is None:
+                episode, se_line_idx, se_match = e_val, idx, m
+        if episode is not None:
+            season = detected_season if detected_season is not None else 1
+
+    if season is None or episode is None or se_line_idx is None or se_match is None:
         return None
 
-    se_match = _SE_RE.search(candidate)
-    if not se_match:
+    # 3. Detect quality from the SE line first, then full caption
+    quality = _detect_quality(non_size_lines[se_line_idx]) or _detect_quality(caption)
+    if not quality:
         return None
-    season_str = se_match.group("season") or se_match.group("season2") or se_match.group("season3")
-    ep_str = se_match.group("episode") or se_match.group("episode2") or se_match.group("episode3")
-    season = int(season_str)
-    episode = int(ep_str)
-    group_key = f"S{season:02d}E{episode:02d}"
 
-    # Search quality across candidate line first, then full caption
-    q_match = _QUALITY_RE.search(candidate) or _QUALITY_RE.search(caption)
-    if not q_match:
-        return None
-    raw_q = q_match.group(1).lower()
-    quality = "2160p" if raw_q == "4k" else raw_q
+    # 4. Extract title:
+    #    a) Text BEFORE the SE marker on the same line
+    #    b) If empty (e.g. "Season: 02 | Episode: 12" or "S02E12 - Title 720p"), check AFTER marker or previous line
+    cand_line = non_size_lines[se_line_idx]
+    before_text = cand_line[: se_match.start()]
+    after_text = cand_line[se_match.end():]
+    raw_title = _clean_extracted_title(before_text)
 
-    # Title is everything before the season/episode marker
-    raw_title = candidate[: se_match.start()]
-    # Preserve title text inside decorative brackets (e.g. 【The Ramparts of Ice】) while stripping non-title tags
-    raw_title = re.sub(r"^[\s🎬🎥📺🔥✨⭐•\-_|:]+", "", raw_title)
-    raw_title = re.sub(r"[\[\]\(\)\{\}【】「」『』《》〈〉]+", " ", raw_title)
-    raw_title = raw_title.replace(".", " ").replace("_", " ")
-    raw_title = _TECH_STRIP_RE.sub(" ", raw_title)
-    raw_title = re.sub(r"[^\w\s'&:\-]", " ", raw_title, flags=re.UNICODE)
-    raw_title = re.sub(r"[\-:\s]+$", "", raw_title)
-    raw_title = re.sub(r"\s+", " ", raw_title).strip()
+    if not normalize_title(raw_title):
+        # Try previous non-size, non-label-only line (multi-line format)
+        for p_idx in range(se_line_idx - 1, -1, -1):
+            prev_ln = non_size_lines[p_idx]
+            if re.match(r"^\s*[\W_]*(?:season|episode|ep|quality|audio|sub|size|language|codec)\b", prev_ln, re.IGNORECASE):
+                continue
+            cand_prev = _clean_extracted_title(prev_ln)
+            if normalize_title(cand_prev):
+                raw_title = cand_prev
+                break
+
+    if not normalize_title(raw_title):
+        # Try text AFTER the SE marker (e.g. "S02E12 - The Ramparts of Ice 720p.mkv")
+        # Stop before quality token if present
+        qm = _QUALITY_RE.search(after_text)
+        after_trimmed = after_text[: qm.start()] if qm else after_text
+        cand_after = _clean_extracted_title(after_trimmed)
+        if normalize_title(cand_after):
+            raw_title = cand_after
+
+    # Clean trailing season hint accidentally left in title (e.g. "The Ramparts of Ice S2")
+    raw_title = re.sub(r"[\s\-_.]*(?:S\d{1,2}|Season\s*\d{1,2}|\d{1,2}(?:st|nd|rd|th)\s+Season)\s*$", "", raw_title, flags=re.IGNORECASE).strip()
 
     norm_title = normalize_title(raw_title)
     if not norm_title:
@@ -202,24 +359,48 @@ def parse_caption_media_info(caption: str) -> Optional[dict[str, Any]]:
         "norm_title": norm_title,
         "season": season,
         "episode": episode,
-        "group_key": group_key,
+        "group_key": f"S{season:02d}E{episode:02d}",
         "quality": quality,
     }
+
+
+
+REQUIRED_AUTOUPDATE_QUALITIES = ("480p", "720p", "1080p")
+
+
+def has_all_autoupdate_qualities(buttons: list[dict[str, Any]]) -> bool:
+    """Return True when a group contains all three required qualities: 480p, 720p, and 1080p."""
+    found = set()
+    for b in (buttons or []):
+        if not isinstance(b, dict):
+            continue
+        nm = str(b.get("name") or b.get("text") or "").strip().lower()
+        for q in REQUIRED_AUTOUPDATE_QUALITIES:
+            if re.search(rf"(?<![0-9]){re.escape(q)}(?![0-9a-z])", nm):
+                found.add(q)
+    return all(q in found for q in REQUIRED_AUTOUPDATE_QUALITIES)
 
 
 def _quality_sort_key(btn: dict[str, Any]) -> tuple[int, str]:
     nm = str(btn.get("name") or "").strip().lower()
     for q, rank in _QUALITY_ORDER.items():
-        if q in nm:
+        if re.search(rf"(?<![0-9]){re.escape(q)}(?![0-9a-z])", nm):
             return (rank, nm)
     return (9999, nm)
 
 
+def _parse_group_se(name: str) -> Optional[tuple[int, int]]:
+    m = _GROUP_SE_RE.match(str(name or "").strip())
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2)))
+
+
 def _group_sort_key(g: dict[str, Any]) -> tuple[int, int, int, str]:
     nm = str(g.get("name") or "").strip()
-    m = _GROUP_SE_RE.match(nm)
-    if m:
-        return (0, int(m.group(1)), int(m.group(2)), nm)
+    se = _parse_group_se(nm)
+    if se is not None:
+        return (0, se[0], se[1], nm)
     return (1, 999, 999, nm.lower())
 
 
@@ -227,9 +408,9 @@ def match_rule_for_parsed(parsed: dict[str, Any], rules: list[dict[str, Any]]) -
     """Match caption title to manual rule strictly across symbols, marks, leading articles, and shortened prefixes.
 
     Examples when manual rule is 'The Ramparts of Ice':
-    - 'The Ramparts of Ice'   -> MATCH (exact)
-    - 'Ramparts of Ice'       -> MATCH (article-stripped)
-    - 'The Ramparts'          -> MATCH (shortened prefix / core title)
+    - 'The Ramparts of Ice'      -> MATCH (exact)
+    - 'Ramparts of Ice'          -> MATCH (article-stripped)
+    - 'The Ramparts'             -> MATCH (shortened prefix)
     - '【The_Ramparts.of-Ice!】' -> MATCH (symbols/marks ignored)
     """
     cap_norm = parsed.get("norm_title") or ""
@@ -257,25 +438,24 @@ def match_rule_for_parsed(parsed: dict[str, Any], rules: list[dict[str, Any]]) -
         # 2. Exact match ignoring leading article ("The Ramparts of Ice" == "Ramparts of Ice")
         elif r_core and cap_core and r_core == cap_core:
             score = 900 + len(r_core)
-        # 3. Rule core appears as exact word sequence inside caption ("Ramparts of Ice" inside "... Ramparts of Ice ...")
+        # 3. Rule core appears as exact word sequence inside caption
         elif r_core and len(r_core) >= 3 and re.search(rf"(?:^|\s){re.escape(r_core)}(?:\s|$)", cap_core):
             score = 800 + len(r_core)
         # 4. Shortened caption title matches start of rule ("The Ramparts" -> "The Ramparts of Ice")
         elif (
             cap_core
-            and len(cap_core) >= 4
+            and len(cap_core) >= 5
             and r_core
             and len(cap_tokens) >= 1
             and r_core.startswith(cap_core)
-            and (len(r_core) == len(cap_core) or r_core[len(cap_core):len(cap_core)+1] == " ")
+            and (len(r_core) == len(cap_core) or r_core[len(cap_core):len(cap_core) + 1] == " ")
         ):
             score = 700 + len(cap_core)
-        # 5. All non-trivial caption tokens appear in rule tokens (strict core match)
+        # 5. All caption tokens appear in rule tokens (require 2+ tokens OR 1 token >= 6 chars to avoid false positives)
         elif (
-            len(cap_tokens) >= 1
-            and len(r_tokens) >= 1
+            len(r_tokens) >= 1
+            and (len(cap_tokens) >= 2 or (len(cap_tokens) == 1 and len(cap_tokens[0]) >= 6))
             and all(tok in r_tokens for tok in cap_tokens)
-            and len("".join(cap_tokens)) >= 4
         ):
             score = 600 + len(" ".join(cap_tokens))
 
@@ -284,6 +464,37 @@ def match_rule_for_parsed(parsed: dict[str, Any], rules: list[dict[str, Any]]) -
             best_rule = rule
 
     return best_rule
+
+
+def parse_manual_rule_entries(raw: str) -> list[tuple[str, str]]:
+    """Parse 1 or UNLIMITED (Name, Page Link) pairs from admin message."""
+    text = (raw or "").strip()
+    if not text:
+        return []
+
+    entries: list[tuple[str, str]] = []
+    name_matches = list(re.finditer(r"^\s*name\s*[:\-]\s*(.+)$", text, re.IGNORECASE | re.MULTILINE))
+    if name_matches:
+        for idx, nm in enumerate(name_matches):
+            start = nm.end()
+            end = name_matches[idx + 1].start() if idx + 1 < len(name_matches) else len(text)
+            chunk = text[start:end]
+            lm = re.search(r"^\s*(?:page\s*link|link|url)\s*[:\-]\s*(\S+)$", chunk, re.IGNORECASE | re.MULTILINE)
+            if lm:
+                entries.append((nm.group(1).strip(), lm.group(1).strip()))
+        if entries:
+            return entries
+
+    for line in text.splitlines():
+        ln = line.strip()
+        if not ln or "|" not in ln:
+            continue
+        left, right = ln.split("|", 1)
+        left = re.sub(r"^\s*name\s*[:\-]\s*", "", left.strip(), flags=re.IGNORECASE).strip()
+        right = re.sub(r"^\s*(?:page\s*link|link|url)\s*[:\-]\s*", "", right.strip(), flags=re.IGNORECASE).strip()
+        if left and right:
+            entries.append((left, right))
+    return entries
 
 
 async def _notify_admins(client, admin_ids, text: str) -> None:
@@ -312,57 +523,6 @@ async def _ensure_automation_indexes(db) -> None:
         logger.debug("automation index creation skipped: %s", exc)
 
 
-
-def parse_manual_rule_entries(raw: str) -> list[tuple[str, str]]:
-    """Parse 1 or UNLIMITED (Name, Page Link) pairs from admin message.
-
-    Supported formats (can be mixed in one message):
-      1. Multi-block:
-         Name: The Ramparts of Ice
-         Page Link: https://site.com/title/the-ramparts-of-ice
-
-         Name: Solo Leveling
-         Page Link: https://site.com/title/solo-leveling
-      2. One-per-line pipe format:
-         The Ramparts of Ice | https://site.com/title/the-ramparts-of-ice
-         Solo Leveling | /title/solo-leveling
-    """
-    text = (raw or "").strip()
-    if not text:
-        return []
-
-    entries: list[tuple[str, str]] = []
-    # First parse labeled blocks (Name: ... + Page Link:/Link:/URL: ...)
-    name_matches = list(re.finditer(r"^\s*name\s*[:\-]\s*(.+)$", text, re.IGNORECASE | re.MULTILINE))
-    if name_matches:
-        for idx, nm in enumerate(name_matches):
-            start = nm.end()
-            end = name_matches[idx + 1].start() if idx + 1 < len(name_matches) else len(text)
-            chunk = text[start:end]
-            lm = re.search(r"^\s*(?:page\s*link|link|url)\s*[:\-]\s*(\S+)$", chunk, re.IGNORECASE | re.MULTILINE)
-            if lm:
-                entries.append((nm.group(1).strip(), lm.group(1).strip()))
-        if entries:
-            return entries
-
-    # Fallback: parse pipe-separated lines "Anime Name | https://..."
-    for line in text.splitlines():
-        ln = line.strip()
-        if not ln or "|" not in ln:
-            continue
-        left, right = ln.split("|", 1)
-        left = re.sub(r"^\s*name\s*[:\-]\s*", "", left.strip(), flags=re.IGNORECASE).strip()
-        right = re.sub(r"^\s*(?:page\s*link|link|url)\s*[:\-]\s*", "", right.strip(), flags=re.IGNORECASE).strip()
-        if left and right:
-            entries.append((left, right))
-    return entries
-
-
-def _safe_short_label(text: str, limit: int = 16) -> str:
-    s = re.sub(r"\s+", " ", str(text or "")).strip()
-    return (s[:limit - 1] + "…") if len(s) > limit else s
-
-
 def _main_menu_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [
@@ -370,8 +530,8 @@ def _main_menu_kb() -> InlineKeyboardMarkup:
             InlineKeyboardButton("📝 Manual", callback_data="auto:manual"),
         ],
         [
-            InlineKeyboardButton("📢 Channels", callback_data="auto:list_ch"),
-            InlineKeyboardButton("🎬 Rules", callback_data="auto:list_rules"),
+            InlineKeyboardButton("📢 Channels", callback_data="auto:list_ch:1"),
+            InlineKeyboardButton("🎬 Rules", callback_data="auto:list_rules:1"),
         ],
         [
             InlineKeyboardButton("🔄 Refresh", callback_data="auto:menu"),
@@ -390,8 +550,100 @@ async def _render_menu_text(db) -> str:
         f"• <b>Monitored Channels:</b> <code>{ch_on}</code> active / <code>{ch_all}</code> total\n"
         f"• <b>Manual Rules (Unlimited):</b> <code>{rule_on}</code> active / <code>{rule_all}</code> total\n\n"
         "Use <b>Add Channel</b> to monitor unlimited channels.\n"
-        "Use <b>Manual</b> to add 1 or bulk-paste unlimited pages (caption-only detection)."
+        "Use <b>Manual</b> to add 1 or bulk-paste unlimited pages (caption-only detection).\n"
+        "Auto-posts to /autoubdate channels automatically once <b>480p, 720p &amp; 1080p</b> are added."
     )
+
+
+async def _render_channels_view(message, db, page_num: int = 1) -> None:
+    rows = await db.automation_channels.find({}).sort("created_at", -1).to_list(length=None)
+    total = len(rows)
+    if not rows:
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("➕ Add Channel", callback_data="auto:add_ch")],
+            [InlineKeyboardButton("⬅ Back", callback_data="auto:menu")],
+        ])
+        return await _safe_edit(message, "No monitored channels added yet.", reply_markup=kb)
+    per_page = 8
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page_num = max(1, min(page_num, total_pages))
+    slice_rows = rows[(page_num - 1) * per_page : page_num * per_page]
+    lines = [f"<b>📢 Monitored Channels ({total} total — ALL active)</b>  Page {page_num}/{total_pages}\n"]
+    btns = []
+    for r in slice_rows:
+        cid = int(r["channel_id"])
+        raw_title = str(r.get("title") or cid)
+        title = html.escape(raw_title)
+        en = bool(r.get("enabled", True))
+        lines.append(f"• {'✅' if en else '⏸'} {title} (<code>{cid}</code>)")
+        btns.append([
+            InlineKeyboardButton(f"{'⏸' if en else '▶'} {_safe_short_label(raw_title, 14)}", callback_data=f"auto:tog_ch:{cid}:{page_num}"),
+            InlineKeyboardButton("✏️ Replace", callback_data=f"auto:rep_ch:{cid}"),
+            InlineKeyboardButton("🗑 Del", callback_data=f"auto:del_ch:{cid}:{page_num}"),
+        ])
+    nav = []
+    if page_num > 1:
+        nav.append(InlineKeyboardButton("◀ Prev", callback_data=f"auto:list_ch:{page_num - 1}"))
+    if page_num < total_pages:
+        nav.append(InlineKeyboardButton("Next ▶", callback_data=f"auto:list_ch:{page_num + 1}"))
+    if nav:
+        btns.append(nav)
+    btns.append([
+        InlineKeyboardButton("✅ All ON", callback_data="auto:ch_all:1"),
+        InlineKeyboardButton("⏸ All OFF", callback_data="auto:ch_all:0"),
+        InlineKeyboardButton("➕ Add", callback_data="auto:add_ch"),
+    ])
+    btns.append([InlineKeyboardButton("⬅ Back", callback_data="auto:menu")])
+    await _safe_edit(message, "\n".join(lines), reply_markup=InlineKeyboardMarkup(btns), parse_mode=ParseMode.HTML)
+
+
+async def _render_rules_view(message, db, page_num: int = 1) -> None:
+    rows = await db.automation_rules.find({}).sort("created_at", -1).to_list(length=None)
+    total = len(rows)
+    if not rows:
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("➕ Add Manual Rule(s)", callback_data="auto:manual")],
+            [InlineKeyboardButton("⬅ Back", callback_data="auto:menu")],
+        ])
+        return await _safe_edit(message, "No manual anime rules added yet.", reply_markup=kb)
+    per_page = 8
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page_num = max(1, min(page_num, total_pages))
+    slice_rows = rows[(page_num - 1) * per_page : page_num * per_page]
+    lines = [f"<b>🎬 Manual Anime Rules ({total} total — ALL monitored)</b>  Page {page_num}/{total_pages}\n"]
+    btns = []
+    for r in slice_rows:
+        rid = str(r.get("_id"))
+        slug = str(r.get("slug") or "")
+        raw_nm = str(r.get("name") or slug)
+        nm = html.escape(raw_nm)
+        en = bool(r.get("enabled", True))
+        cnt = int(r.get("added_count") or 0)
+        last = html.escape(str(r.get("last_match") or "—"))
+        lines.append(f"• {'✅' if en else '⏸'} <b>{nm}</b> → <code>/title/{html.escape(slug)}</code> (Added: {cnt}, Last: {last})")
+        btns.append([
+            InlineKeyboardButton(f"{'⏸' if en else '▶'} {_safe_short_label(raw_nm, 14)}", callback_data=f"auto:tog_rule:{rid}:{page_num}"),
+            InlineKeyboardButton("✏️ Replace", callback_data=f"auto:rep_rule:{rid}"),
+            InlineKeyboardButton("🗑 Del", callback_data=f"auto:del_rule:{rid}:{page_num}"),
+        ])
+    nav = []
+    if page_num > 1:
+        nav.append(InlineKeyboardButton("◀ Prev", callback_data=f"auto:list_rules:{page_num - 1}"))
+    if page_num < total_pages:
+        nav.append(InlineKeyboardButton("Next ▶", callback_data=f"auto:list_rules:{page_num + 1}"))
+    if nav:
+        btns.append(nav)
+    btns.append([
+        InlineKeyboardButton("➕ Add / Bulk", callback_data="auto:manual"),
+        InlineKeyboardButton("🔍 Search", callback_data="auto:search_rule"),
+    ])
+    btns.append([
+        InlineKeyboardButton("✅ All ON", callback_data="auto:rules_all:1"),
+        InlineKeyboardButton("⏸ All OFF", callback_data="auto:rules_all:0"),
+        InlineKeyboardButton("🗑 Clear All", callback_data="auto:del_all_rules"),
+    ])
+    btns.append([InlineKeyboardButton("⬅ Back", callback_data="auto:menu")])
+    await _safe_edit(message, "\n".join(lines), reply_markup=InlineKeyboardMarkup(btns), parse_mode=ParseMode.HTML)
 
 
 async def _verify_channel_access(client, raw_channel: str) -> tuple[bool, dict[str, Any], str]:
@@ -407,12 +659,19 @@ async def _verify_channel_access(client, raw_channel: str) -> tuple[bool, dict[s
     chat_id = int(chat.id)
     title = str(getattr(chat, "title", None) or getattr(chat, "username", None) or chat_id)
     username = str(getattr(chat, "username", None) or "")
+    chat_type = str(getattr(chat, "type", "") or "").lower()
 
     try:
         member = await client.get_chat_member(chat_id, "me")
         status = getattr(member, "status", None)
         if status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER, ChatMemberStatus.MEMBER):
             return False, {}, f"Bot is not an active member/admin in <b>{html.escape(title)}</b>."
+        is_admin = status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER)
+        if "channel" in chat_type and not is_admin:
+            return False, {}, (
+                f"Bot must be an <b>Administrator</b> in broadcast channel <b>{html.escape(title)}</b> "
+                "to receive incoming posts automatically."
+            )
     except Exception as exc:
         return False, {}, f"Permission check failed in <b>{html.escape(title)}</b>: {html.escape(str(exc))}"
 
@@ -433,7 +692,7 @@ async def _process_channel_media(
     generate_short_code,
     file_metadata_cls,
     get_public_base_url,
-    admin_ids: list[int] | None = None,
+    admin_ids=None,
 ) -> None:
     """Background worker: parse caption ONLY, match manual rule, create watch link & update page."""
     try:
@@ -453,7 +712,7 @@ async def _process_channel_media(
         if not parsed:
             await _notify_admins(
                 client,
-                admin_ids or [],
+                admin_ids,
                 f"⚠️ <b>Automation Detection Error</b>\n"
                 f"• <b>Channel:</b> {ch_title} (<code>{chat_id}</code>)\n"
                 f"• <b>Reason:</b> Could not detect Title / Season / Episode / Quality from caption.\n"
@@ -466,7 +725,7 @@ async def _process_channel_media(
         if not rule:
             await _notify_admins(
                 client,
-                admin_ids or [],
+                admin_ids,
                 f"⚠️ <b>Automation Name Mismatch</b>\n"
                 f"• <b>Channel:</b> {ch_title} (<code>{chat_id}</code>)\n"
                 f"• <b>Detected Title:</b> <code>{html.escape(parsed['title'])}</code>\n"
@@ -484,6 +743,8 @@ async def _process_channel_media(
         if not media:
             return
 
+        season = parsed["season"]
+        episode = parsed["episode"]
         quality = parsed["quality"]
         group_key = parsed["group_key"]
 
@@ -494,7 +755,7 @@ async def _process_channel_media(
                 logger.warning("automation: catalog page not found for slug=%s", slug)
                 await _notify_admins(
                     client,
-                    admin_ids or [],
+                    admin_ids,
                     f"❌ <b>Automation Page Missing</b>\n"
                     f"• <b>Rule:</b> {html.escape(str(rule.get('name') or slug))}\n"
                     f"• <b>Missing Slug:</b> <code>/title/{html.escape(slug)}</code>\n"
@@ -505,28 +766,30 @@ async def _process_channel_media(
             groups = list(page.get("groups") or [])
             target_group = None
             for g in groups:
-                if isinstance(g, dict) and str(g.get("name") or "").strip().upper() == group_key.upper():
+                if not isinstance(g, dict):
+                    continue
+                g_se = _parse_group_se(g.get("name") or "")
+                if g_se == (season, episode) or str(g.get("name") or "").strip().upper() == group_key.upper():
                     target_group = g
                     break
 
             # Strict duplicate prevention for same episode + quality
+            q_dup_re = re.compile(rf"(?<![0-9]){re.escape(quality.lower())}(?![0-9a-z])", re.IGNORECASE)
             if target_group is not None:
-                existing_btns = target_group.get("buttons") or []
-                for b in existing_btns:
+                for b in (target_group.get("buttons") or []):
                     if not isinstance(b, dict):
                         continue
                     b_name = str(b.get("name") or b.get("text") or "").strip().lower()
-                    if b_name == quality.lower() or re.fullmatch(rf"{re.escape(quality.lower())}", b_name):
+                    if q_dup_re.search(b_name):
                         logger.info("automation: duplicate skipped %s %s %s", slug, group_key, quality)
                         return
 
             # Reuse existing short_code if same Telegram file already indexed, else create new
-            existing_file = await files_col.find_one({
-                "$or": [
-                    {"chat_id": chat_id, "message_id": message.id},
-                    {"file_unique_id": getattr(media, "file_unique_id", None) or "__none__"},
-                ]
-            })
+            f_uniq = getattr(media, "file_unique_id", None) or ""
+            or_clauses = [{"chat_id": chat_id, "message_id": message.id}]
+            if f_uniq:
+                or_clauses.append({"file_unique_id": f_uniq})
+            existing_file = await files_col.find_one({"$or": or_clauses})
             if existing_file and existing_file.get("short_code"):
                 short_code = str(existing_file["short_code"])
             else:
@@ -536,7 +799,7 @@ async def _process_channel_media(
                 fmime = str(getattr(media, "mime_type", None) or "video/x-matroska")
                 doc = file_metadata_cls(
                     file_id=media.file_id,
-                    file_unique_id=getattr(media, "file_unique_id", "") or "",
+                    file_unique_id=f_uniq,
                     filename=fname,
                     mime_type=fmime,
                     file_size=fsize,
@@ -580,6 +843,41 @@ async def _process_channel_media(
                 {"$inc": {"added_count": 1}, "$set": {"last_match": f"{group_key} {quality}", "last_event_at": now_dt}},
             )
             logger.info("automation: added %s -> %s %s (%s)", slug, group_key, quality, watch_url)
+
+            # Once 480p, 720p, and 1080p are all present for this episode group,
+            # automatically broadcast to configured /autoubdate channels (once per episode).
+            if has_all_autoupdate_qualities(target_group.get("buttons") or []):
+                claim = await db.automation_rules.update_one(
+                    {"_id": rule["_id"], "announced_groups": {"$ne": group_key}},
+                    {"$addToSet": {"announced_groups": group_key}},
+                )
+                if getattr(claim, "modified_count", 0) > 0:
+                    try:
+                        from app.utils.autoupdate import broadcast_autoupdate
+                        updated_page = await db.catalog_pages.find_one({"slug": slug})
+                        sent = await broadcast_autoupdate(updated_page, client=client, new_groups=[target_group])
+                        if sent and sent > 0:
+                            logger.info("automation: auto-updated %s %s to %d channel(s)", slug, group_key, sent)
+                            await _notify_admins(
+                                client,
+                                admin_ids,
+                                f"📢 <b>Auto-Update Sent</b>\n"
+                                f"• <b>Title:</b> {html.escape(str(rule.get('name') or slug))}\n"
+                                f"• <b>Episode:</b> <code>{group_key}</code> (480p / 720p / 1080p)\n"
+                                f"• <b>Channels Posted:</b> <code>{sent}</code>",
+                            )
+                        else:
+                            # Release claim if nothing was sent (e.g. /autoubdate disabled or no channels yet)
+                            await db.automation_rules.update_one(
+                                {"_id": rule["_id"]},
+                                {"$pull": {"announced_groups": group_key}},
+                            )
+                    except Exception as _au_exc:
+                        logger.warning("automation: auto-update broadcast failed for %s %s: %s", slug, group_key, _au_exc)
+                        await db.automation_rules.update_one(
+                            {"_id": rule["_id"]},
+                            {"$pull": {"announced_groups": group_key}},
+                        )
     except Exception as exc:
         logger.exception("automation: error processing channel message: %s", exc)
 
@@ -593,7 +891,7 @@ def register_automation_handlers(
     generate_short_code,
     file_metadata_cls,
     get_public_base_url,
-    admin_ids: list[int] | None = None,
+    admin_ids=None,
 ) -> None:
     """Attach /automation command, callbacks, prompt listener, and channel monitor to Pyrogram bot."""
 
@@ -626,16 +924,17 @@ def register_automation_handlers(
         if data == "auto:menu":
             _AWAITING_INPUT.pop(user.id, None)
             text = await _render_menu_text(db)
-            await cq.message.edit_text(text, reply_markup=_main_menu_kb(), parse_mode=ParseMode.HTML)
+            await _safe_edit(cq.message, text, reply_markup=_main_menu_kb(), parse_mode=ParseMode.HTML)
             return await cq.answer()
 
         if data == "auto:add_ch":
             _AWAITING_INPUT[user.id] = {"step": "add_channel"}
             kb = InlineKeyboardMarkup([[InlineKeyboardButton("⬅ Back", callback_data="auto:menu")]])
-            await cq.message.edit_text(
+            await _safe_edit(
+                cq.message,
                 "<b>➕ Add Monitored Channel</b>\n\n"
                 "Send the <b>Channel ID</b> (e.g. <code>-1001234567890</code>), <code>@username</code>, or forward a message from the channel.\n\n"
-                "Make sure the bot is added to the channel with permission to read posts.\n"
+                "Make sure the bot is added as <b>Administrator</b> in the channel.\n"
                 "Send /cancel to abort.",
                 reply_markup=kb,
                 parse_mode=ParseMode.HTML,
@@ -645,10 +944,11 @@ def register_automation_handlers(
         if data == "auto:manual":
             _AWAITING_INPUT[user.id] = {"step": "manual_input"}
             kb = InlineKeyboardMarkup([
-                [InlineKeyboardButton("🎬 Manage Rules", callback_data="auto:list_rules")],
+                [InlineKeyboardButton("🎬 Manage Rules", callback_data="auto:list_rules:1")],
                 [InlineKeyboardButton("⬅ Back", callback_data="auto:menu")],
             ])
-            await cq.message.edit_text(
+            await _safe_edit(
+                cq.message,
                 "<b>📝 Add Manual Anime Rule(s) — Unlimited</b>\n\n"
                 "Send <b>1 or as many</b> entries as you want in one message:\n\n"
                 "<b>Format 1 (Standard):</b>\n"
@@ -663,66 +963,22 @@ def register_automation_handlers(
             return await cq.answer()
 
         if data == "auto:list_ch" or data.startswith("auto:list_ch:"):
-            page_num = 1
-            if data.startswith("auto:list_ch:"):
-                try:
-                    page_num = max(1, int(data.split(":", 2)[2]))
-                except ValueError:
-                    page_num = 1
-            rows = await db.automation_channels.find({}).sort("created_at", -1).to_list(length=None)
-            total = len(rows)
-            if not rows:
-                kb = InlineKeyboardMarkup([
-                    [InlineKeyboardButton("➕ Add Channel", callback_data="auto:add_ch")],
-                    [InlineKeyboardButton("⬅ Back", callback_data="auto:menu")],
-                ])
-                await cq.message.edit_text("No monitored channels added yet.", reply_markup=kb)
-                return await cq.answer()
-            per_page = 8
-            total_pages = max(1, (total + per_page - 1) // per_page)
-            page_num = min(page_num, total_pages)
-            slice_rows = rows[(page_num - 1) * per_page : page_num * per_page]
-            lines = [f"<b>📢 Monitored Channels ({total} total — ALL active)</b>  Page {page_num}/{total_pages}\n"]
-            btns = []
-            for r in slice_rows:
-                cid = int(r["channel_id"])
-                raw_title = str(r.get("title") or cid)
-                title = html.escape(raw_title)
-                en = bool(r.get("enabled", True))
-                lines.append(f"• {'✅' if en else '⏸'} {title} (<code>{cid}</code>)")
-                btns.append([
-                    InlineKeyboardButton(f"{'⏸' if en else '▶'} {_safe_short_label(raw_title, 14)}", callback_data=f"auto:tog_ch:{cid}:{page_num}"),
-                    InlineKeyboardButton("✏️ Replace", callback_data=f"auto:rep_ch:{cid}"),
-                    InlineKeyboardButton("🗑 Del", callback_data=f"auto:del_ch:{cid}:{page_num}"),
-                ])
-            nav = []
-            if page_num > 1:
-                nav.append(InlineKeyboardButton("◀ Prev", callback_data=f"auto:list_ch:{page_num - 1}"))
-            if page_num < total_pages:
-                nav.append(InlineKeyboardButton("Next ▶", callback_data=f"auto:list_ch:{page_num + 1}"))
-            if nav:
-                btns.append(nav)
-            btns.append([
-                InlineKeyboardButton("✅ All ON", callback_data="auto:ch_all:1"),
-                InlineKeyboardButton("⏸ All OFF", callback_data="auto:ch_all:0"),
-                InlineKeyboardButton("➕ Add", callback_data="auto:add_ch"),
-            ])
-            btns.append([InlineKeyboardButton("⬅ Back", callback_data="auto:menu")])
-            await cq.message.edit_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(btns), parse_mode=ParseMode.HTML)
+            pnum = int(data.split(":", 2)[2]) if data.startswith("auto:list_ch:") and data.split(":", 2)[2].isdigit() else 1
+            await _render_channels_view(cq.message, db, pnum)
             return await cq.answer()
 
         if data.startswith("auto:ch_all:"):
             val = data.split(":", 2)[2] == "1"
             await db.automation_channels.update_many({}, {"$set": {"enabled": val}})
-            await cq.answer(f"All channels {'enabled' if val else 'paused'}")
-            cq.data = "auto:list_ch:1"
-            return await cb_automation(client, cq)
+            await _render_channels_view(cq.message, db, 1)
+            return await cq.answer(f"All channels {'enabled' if val else 'paused'}")
 
         if data.startswith("auto:rep_ch:"):
             cid = int(data.split(":", 2)[2])
             _AWAITING_INPUT[user.id] = {"step": "replace_channel", "old_channel_id": cid}
-            kb = InlineKeyboardMarkup([[InlineKeyboardButton("⬅ Back", callback_data="auto:list_ch")]])
-            await cq.message.edit_text(
+            kb = InlineKeyboardMarkup([[InlineKeyboardButton("⬅ Back", callback_data="auto:list_ch:1")]])
+            await _safe_edit(
+                cq.message,
                 f"<b>✏️ Replace Monitored Channel</b>\n"
                 f"Replacing: <code>{cid}</code>\n\n"
                 "Send the new <b>Channel ID</b>, <code>@username</code>, or forward a message from the new channel.\n"
@@ -738,25 +994,23 @@ def register_automation_handlers(
             pnum = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 1
             doc = await db.automation_channels.find_one({"channel_id": cid})
             if doc:
-                new_val = not bool(doc.get("enabled", True))
-                await db.automation_channels.update_one({"channel_id": cid}, {"$set": {"enabled": new_val}})
-            await cq.answer("Updated!")
-            cq.data = f"auto:list_ch:{pnum}"
-            return await cb_automation(client, cq)
+                await db.automation_channels.update_one({"channel_id": cid}, {"$set": {"enabled": not bool(doc.get("enabled", True))}})
+            await _render_channels_view(cq.message, db, pnum)
+            return await cq.answer("Updated!")
 
         if data.startswith("auto:del_ch:"):
             parts = data.split(":")
             cid = int(parts[2])
             pnum = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 1
             await db.automation_channels.delete_one({"channel_id": cid})
-            await cq.answer("Channel removed")
-            cq.data = f"auto:list_ch:{pnum}"
-            return await cb_automation(client, cq)
+            await _render_channels_view(cq.message, db, pnum)
+            return await cq.answer("Channel removed")
 
         if data == "auto:search_rule":
             _AWAITING_INPUT[user.id] = {"step": "search_rule"}
-            kb = InlineKeyboardMarkup([[InlineKeyboardButton("⬅ Back", callback_data="auto:list_rules")]])
-            await cq.message.edit_text(
+            kb = InlineKeyboardMarkup([[InlineKeyboardButton("⬅ Back", callback_data="auto:list_rules:1")]])
+            await _safe_edit(
+                cq.message,
                 "<b>🔍 Search Manual Rules</b>\n\n"
                 "Send part of the <b>Anime Name</b> or <b>Page Slug</b> to find rules instantly for Replace / Toggle / Delete.\n"
                 "Send /cancel to abort.",
@@ -765,22 +1019,22 @@ def register_automation_handlers(
             )
             return await cq.answer()
 
-        if data == "auto:rules_all:1" or data == "auto:rules_all:0":
+        if data in ("auto:rules_all:1", "auto:rules_all:0"):
             val = data.endswith(":1")
             await db.automation_rules.update_many({}, {"$set": {"enabled": val}})
-            await cq.answer(f"All rules {'enabled' if val else 'paused'}")
-            cq.data = "auto:list_rules:1"
-            return await cb_automation(client, cq)
+            await _render_rules_view(cq.message, db, 1)
+            return await cq.answer(f"All rules {'enabled' if val else 'paused'}")
 
         if data == "auto:del_all_rules":
             cnt = await db.automation_rules.count_documents({})
             kb = InlineKeyboardMarkup([
                 [
                     InlineKeyboardButton(f"✅ Yes, Delete All ({cnt})", callback_data="auto:del_all_rules_confirm"),
-                    InlineKeyboardButton("✖ Cancel", callback_data="auto:list_rules"),
+                    InlineKeyboardButton("✖ Cancel", callback_data="auto:list_rules:1"),
                 ]
             ])
-            await cq.message.edit_text(
+            await _safe_edit(
+                cq.message,
                 f"<b>⚠️ Delete ALL Manual Rules?</b>\n\n"
                 f"This will remove all <code>{cnt}</code> saved rules from automation (your catalog pages will NOT be deleted).",
                 reply_markup=kb,
@@ -790,64 +1044,12 @@ def register_automation_handlers(
 
         if data == "auto:del_all_rules_confirm":
             res = await db.automation_rules.delete_many({})
-            await cq.answer(f"Deleted {res.deleted_count} rules", show_alert=True)
-            cq.data = "auto:list_rules:1"
-            return await cb_automation(client, cq)
+            await _render_rules_view(cq.message, db, 1)
+            return await cq.answer(f"Deleted {res.deleted_count} rules", show_alert=True)
 
         if data == "auto:list_rules" or data.startswith("auto:list_rules:"):
-            page_num = 1
-            if data.startswith("auto:list_rules:"):
-                try:
-                    page_num = max(1, int(data.split(":", 2)[2]))
-                except ValueError:
-                    page_num = 1
-            rows = await db.automation_rules.find({}).sort("created_at", -1).to_list(length=None)
-            total = len(rows)
-            if not rows:
-                kb = InlineKeyboardMarkup([
-                    [InlineKeyboardButton("➕ Add Manual Rule(s)", callback_data="auto:manual")],
-                    [InlineKeyboardButton("⬅ Back", callback_data="auto:menu")],
-                ])
-                await cq.message.edit_text("No manual anime rules added yet.", reply_markup=kb)
-                return await cq.answer()
-            per_page = 8
-            total_pages = max(1, (total + per_page - 1) // per_page)
-            page_num = min(page_num, total_pages)
-            slice_rows = rows[(page_num - 1) * per_page : page_num * per_page]
-            lines = [f"<b>🎬 Manual Anime Rules ({total} total — ALL monitored)</b>  Page {page_num}/{total_pages}\n"]
-            btns = []
-            for r in slice_rows:
-                rid = str(r.get("_id"))
-                slug = str(r.get("slug") or "")
-                raw_nm = str(r.get("name") or slug)
-                nm = html.escape(raw_nm)
-                en = bool(r.get("enabled", True))
-                cnt = int(r.get("added_count") or 0)
-                last = html.escape(str(r.get("last_match") or "—"))
-                lines.append(f"• {'✅' if en else '⏸'} <b>{nm}</b> → <code>/title/{html.escape(slug)}</code> (Added: {cnt}, Last: {last})")
-                btns.append([
-                    InlineKeyboardButton(f"{'⏸' if en else '▶'} {_safe_short_label(raw_nm, 14)}", callback_data=f"auto:tog_rule:{rid}:{page_num}"),
-                    InlineKeyboardButton("✏️ Replace", callback_data=f"auto:rep_rule:{rid}"),
-                    InlineKeyboardButton("🗑 Del", callback_data=f"auto:del_rule:{rid}:{page_num}"),
-                ])
-            nav = []
-            if page_num > 1:
-                nav.append(InlineKeyboardButton("◀ Prev", callback_data=f"auto:list_rules:{page_num - 1}"))
-            if page_num < total_pages:
-                nav.append(InlineKeyboardButton("Next ▶", callback_data=f"auto:list_rules:{page_num + 1}"))
-            if nav:
-                btns.append(nav)
-            btns.append([
-                InlineKeyboardButton("➕ Add / Bulk", callback_data="auto:manual"),
-                InlineKeyboardButton("🔍 Search", callback_data="auto:search_rule"),
-            ])
-            btns.append([
-                InlineKeyboardButton("✅ All ON", callback_data="auto:rules_all:1"),
-                InlineKeyboardButton("⏸ All OFF", callback_data="auto:rules_all:0"),
-                InlineKeyboardButton("🗑 Clear All", callback_data="auto:del_all_rules"),
-            ])
-            btns.append([InlineKeyboardButton("⬅ Back", callback_data="auto:menu")])
-            await cq.message.edit_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(btns), parse_mode=ParseMode.HTML)
+            pnum = int(data.split(":", 2)[2]) if data.startswith("auto:list_rules:") and data.split(":", 2)[2].isdigit() else 1
+            await _render_rules_view(cq.message, db, pnum)
             return await cq.answer()
 
         if data.startswith("auto:tog_rule:"):
@@ -861,9 +1063,8 @@ def register_automation_handlers(
                     await db.automation_rules.update_one({"_id": doc["_id"]}, {"$set": {"enabled": not bool(doc.get("enabled", True))}})
             except Exception:
                 pass
-            await cq.answer("Rule toggled")
-            cq.data = f"auto:list_rules:{pnum}"
-            return await cb_automation(client, cq)
+            await _render_rules_view(cq.message, db, pnum)
+            return await cq.answer("Rule toggled")
 
         if data.startswith("auto:rep_rule:"):
             from bson import ObjectId
@@ -881,8 +1082,9 @@ def register_automation_handlers(
                 "old_link": str(doc.get("page_link") or f"/title/{doc.get('slug') or ''}"),
                 "old_slug": str(doc.get("slug") or ""),
             }
-            kb = InlineKeyboardMarkup([[InlineKeyboardButton("⬅ Back", callback_data="auto:list_rules")]])
-            await cq.message.edit_text(
+            kb = InlineKeyboardMarkup([[InlineKeyboardButton("⬅ Back", callback_data="auto:list_rules:1")]])
+            await _safe_edit(
+                cq.message,
                 f"<b>✏️ Replace Manual Rule</b>\n"
                 f"Current: <b>{html.escape(str(doc.get('name') or ''))}</b> → <code>/title/{html.escape(str(doc.get('slug') or ''))}</code>\n\n"
                 "Send new <b>Name</b>, new <b>Page Link</b>, or both:\n"
@@ -906,9 +1108,8 @@ def register_automation_handlers(
             except Exception:
                 res = await db.automation_rules.delete_one({"slug": rid})
                 deleted = res.deleted_count > 0
-            await cq.answer("Rule deleted" if deleted else "Rule not found")
-            cq.data = f"auto:list_rules:{pnum}"
-            return await cb_automation(client, cq)
+            await _render_rules_view(cq.message, db, pnum)
+            return await cq.answer("Rule deleted" if deleted else "Rule not found")
 
     @bot.on_message(filters.private & ~filters.command(["automation"]), group=24)
     async def handle_automation_input(client, message):
@@ -922,6 +1123,9 @@ def register_automation_handlers(
         if raw.lower() == "/cancel":
             _AWAITING_INPUT.pop(user.id, None)
             return await message.reply("✖ Automation prompt cancelled.")
+        # Do not hijack unrelated slash commands (e.g. /start, /help, /traffic)
+        if raw.startswith("/") and not raw.startswith("/title/"):
+            return
 
         step = state.get("step")
         if step == "search_rule":
@@ -941,7 +1145,7 @@ def register_automation_handlers(
             if not rows:
                 return await message.reply(
                     f"No rules matched <code>{html.escape(q)}</code>.",
-                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🎬 All Rules", callback_data="auto:list_rules")]]),
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🎬 All Rules", callback_data="auto:list_rules:1")]]),
                     parse_mode=ParseMode.HTML,
                 )
             lines = [f"<b>🔍 Search Results for</b> <code>{html.escape(q)}</code> ({len(rows)} found)\n"]
@@ -957,7 +1161,7 @@ def register_automation_handlers(
                     InlineKeyboardButton("✏️ Replace", callback_data=f"auto:rep_rule:{rid}"),
                     InlineKeyboardButton("🗑 Del", callback_data=f"auto:del_rule:{rid}:1"),
                 ])
-            btns.append([InlineKeyboardButton("🎬 All Rules", callback_data="auto:list_rules")])
+            btns.append([InlineKeyboardButton("🎬 All Rules", callback_data="auto:list_rules:1")])
             return await message.reply("\n".join(lines), reply_markup=InlineKeyboardMarkup(btns), parse_mode=ParseMode.HTML)
 
         if step == "replace_channel":
@@ -991,7 +1195,7 @@ def register_automation_handlers(
             )
             return await status.edit_text(
                 f"✅ <b>Channel Replaced</b>\n• <b>Old:</b> <code>{old_cid}</code>\n• <b>New:</b> {html.escape(info['title'])} (<code>{info['channel_id']}</code>)",
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📢 Channels", callback_data="auto:list_ch")]]),
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📢 Channels", callback_data="auto:list_ch:1")]]),
                 parse_mode=ParseMode.HTML,
             )
 
@@ -1024,7 +1228,7 @@ def register_automation_handlers(
                 f"✅ <b>Channel Added for Monitoring</b>\n"
                 f"• <b>Title:</b> {html.escape(info['title'])}\n"
                 f"• <b>ID:</b> <code>{info['channel_id']}</code>\n\n"
-                "Incoming videos/documents matching your Manual rules will be detected by <b>caption only</b>.",
+                "Incoming (and edited) videos/documents matching your Manual rules will be detected by <b>caption only</b>.",
                 reply_markup=_main_menu_kb(),
                 parse_mode=ParseMode.HTML,
             )
@@ -1069,7 +1273,6 @@ def register_automation_handlers(
             _AWAITING_INPUT.pop(user.id, None)
             now_dt = datetime.now(timezone.utc)
             oid = ObjectId(replace_rid)
-            # Prevent unique index conflict if (slug, norm_name) already exists on a different rule
             clash = await db.automation_rules.find_one({"slug": slug, "norm_name": norm_name, "_id": {"$ne": oid}})
             if clash:
                 await db.automation_rules.delete_one({"_id": oid})
@@ -1098,7 +1301,7 @@ def register_automation_handlers(
                 f"• <b>Page Slug:</b> <code>/title/{html.escape(slug)}</code>\n"
                 f"• <b>Mode:</b> Caption-only detection (watch links only)",
                 reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton("🎬 Manage Rules", callback_data="auto:list_rules")],
+                    [InlineKeyboardButton("🎬 Manage Rules", callback_data="auto:list_rules:1")],
                     [InlineKeyboardButton("⬅ Menu", callback_data="auto:menu")],
                 ]),
                 parse_mode=ParseMode.HTML,
@@ -1170,7 +1373,7 @@ def register_automation_handlers(
             return await message.reply(
                 "\n".join(lines),
                 reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton("🎬 Manage Rules", callback_data="auto:list_rules")],
+                    [InlineKeyboardButton("🎬 Manage Rules", callback_data="auto:list_rules:1")],
                     [InlineKeyboardButton("➕ Add More", callback_data="auto:manual"), InlineKeyboardButton("⬅ Menu", callback_data="auto:menu")],
                 ]),
                 parse_mode=ParseMode.HTML,
@@ -1178,7 +1381,21 @@ def register_automation_handlers(
 
     @bot.on_message(filters.channel & (filters.document | filters.video), group=25)
     async def monitor_automation_channels(client, message):
-        # Run strictly in the background so other bot operations are never blocked
+        _spawn_bg(
+            _process_channel_media(
+                client=client,
+                message=message,
+                db=db,
+                files_col=files_col,
+                generate_short_code=generate_short_code,
+                file_metadata_cls=file_metadata_cls,
+                get_public_base_url=get_public_base_url,
+                admin_ids=admin_ids,
+            )
+        )
+
+    @bot.on_edited_message(filters.channel & (filters.document | filters.video), group=25)
+    async def monitor_automation_edited_channels(client, message):
         _spawn_bg(
             _process_channel_media(
                 client=client,

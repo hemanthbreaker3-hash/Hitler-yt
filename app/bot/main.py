@@ -8799,3 +8799,16 @@ def register_handlers(bot):
     except Exception as _auto_exc:
         logger.exception("Failed to register /automation handlers: %s", _auto_exc)
 
+    # ── /edutbuttons (alias /editbuttons): view & delete catalog page groups via bot ──
+    try:
+        from app.editbuttons import register_editbuttons_handlers
+
+        register_editbuttons_handlers(
+            bot,
+            db=db,
+            is_admin_user=_is_admin_user,
+        )
+    except Exception as _eb_exc:
+        logger.exception("Failed to register /edutbuttons handlers: %s", _eb_exc)
+
+
