@@ -855,7 +855,7 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
         import httpx as _httpx
         from starlette.responses import StreamingResponse
         from starlette.background import BackgroundTask
-        req_headers = {}
+        req_headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", "Accept": "*/*"}
         ext_hdrs = file_data.get("external_headers")
         if isinstance(ext_hdrs, dict):
             for _hk, _hv in ext_hdrs.items():
@@ -884,12 +884,24 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
                 await _resp.aclose()
                 await _client.aclose()
                 raise HTTPException(status_code=410, detail="Download link is dead")
+            import mimetypes as _mt
             resp_headers = {}
             for _h in ("content-type", "content-length", "content-range", "accept-ranges", "content-disposition"):
                 if _resp.headers.get(_h):
                     resp_headers[_h] = _resp.headers[_h]
             if "accept-ranges" not in resp_headers:
                 resp_headers["accept-ranges"] = "bytes"
+            # CORS & range headers required by <movi-player> WASM/fetch playback
+            resp_headers["Access-Control-Allow-Origin"] = "*"
+            resp_headers["Access-Control-Expose-Headers"] = "Content-Length, Content-Range, Accept-Ranges, Content-Type"
+            _raw_ct = str(resp_headers.get("content-type") or "").split(";")[0].strip().lower()
+            _fname = str(file_data.get("filename") or "video.mp4")
+            _inferred_ct = _mt.guess_type(_fname)[0] or file_data.get("mime_type") or "video/mp4"
+            if not _raw_ct or _raw_ct == "application/octet-stream":
+                _media_type = _inferred_ct
+                resp_headers["content-type"] = _media_type
+            else:
+                _media_type = _raw_ct
             async def _cleanup():
                 await _resp.aclose()
                 await _client.aclose()
@@ -900,13 +912,13 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
                 return Response(
                     status_code=_resp.status_code,
                     headers=resp_headers,
-                    media_type=resp_headers.get("content-type") or file_data.get("mime_type") or "video/mp4",
+                    media_type=_media_type,
                 )
             return StreamingResponse(
-                _resp.aiter_bytes(chunk_size=1048576),
+                _resp.aiter_bytes(chunk_size=262144),
                 status_code=_resp.status_code,
                 headers=resp_headers,
-                media_type=resp_headers.get("content-type") or file_data.get("mime_type") or "video/mp4",
+                media_type=_media_type,
                 background=BackgroundTask(_cleanup),
             )
         except HTTPException:

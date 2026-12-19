@@ -3765,6 +3765,119 @@ def register_handlers(bot):
                     if not base_url:
                         return await status.edit_text("❌ No public website URL configured for watch links.")
 
+                    # Case R: Replace existing watch link's download URL in place
+                    # Format: Original watch link | download link
+                    if "|" in raw:
+                        _parts = [p.strip() for p in raw.split("|", 1)]
+                        _left_u = _parts[0]
+                        _right_u = _parts[1].rstrip(".,;)")
+                        _rep_m = re.search(r"/(?:watch|dl|stream)/([A-Za-z0-9_-]{3,64})(?:[/?#]|$)", _left_u, re.I)
+                        _new_url_m = re.search(r'(https?://[^\s<>"]+)', _right_u)
+                        if _rep_m and _new_url_m:
+                            sc = _rep_m.group(1)
+                            new_dl = _new_url_m.group(1).rstrip(".,;)")
+                            existing = await files_col.find_one({"short_code": sc})
+                            if not existing:
+                                return await status.edit_text(
+                                    f"❌ <b>Existing watch link not found:</b> <code>{html.escape(sc)}</code>",
+                                    parse_mode=ParseMode.HTML,
+                                )
+                            import urllib.parse as _up
+                            from app.utils.gofile import is_gofile_url as _is_gf, resolve_gofile_link as _res_gf
+                            if _is_gf(new_dl):
+                                gf = await _res_gf(new_dl, db=db)
+                                if not gf.get("ok"):
+                                    return await status.edit_text(
+                                        f"❌ <b>New GoFile download link is invalid</b>\n"
+                                        f"Reason: <code>{html.escape(str(gf.get('error') or 'Unknown'))}</code>",
+                                        parse_mode=ParseMode.HTML,
+                                    )
+                                item = (gf.get("files") or [{}])[0]
+                                direct_url = str(item.get("direct_url") or "")
+                                fname = str(item.get("name") or existing.get("filename") or "video.mp4")
+                                fsize = int(item.get("size") or existing.get("file_size") or 0)
+                                fmime = str(item.get("mime_type") or mimetypes.guess_type(fname)[0] or "video/mp4")
+                                await files_col.update_one(
+                                    {"_id": existing["_id"]},
+                                    {"$set": {
+                                        "external_url": direct_url,
+                                        "external_headers": gf.get("headers") or {},
+                                        "source_type": "gofile",
+                                        "gofile_content_id": str(gf.get("content_id") or ""),
+                                        "gofile_file_id": str(item.get("id") or ""),
+                                        "gofile_share_url": str(gf.get("share_url") or new_dl),
+                                        "filename": fname,
+                                        "mime_type": fmime,
+                                        "file_size": fsize,
+                                        "updated_at": datetime.datetime.utcnow(),
+                                    }},
+                                )
+                                watch_url = f"{base_url}/watch/{sc}"
+                                return await status.edit_text(
+                                    f"✅ <b>Existing Watch Link Updated (GoFile)!</b>\n\n"
+                                    f"▶️ <b>Same Watch Link:</b> <code>{html.escape(watch_url)}</code>\n"
+                                    f"📁 File: <code>{html.escape(fname)}</code>\n"
+                                    f"📦 Size: <code>{format_bytes(fsize) if fsize else 'Unknown'}</code>\n"
+                                    f"⬇️ <b>New Download Link:</b> <code>{html.escape(direct_url)}</code>\n\n"
+                                    f"<i>No new watch link created — existing page buttons automatically use this new link.</i>",
+                                    parse_mode=ParseMode.HTML,
+                                    disable_web_page_preview=True,
+                                )
+                            # Direct HTTP(S) download link replacement
+                            _ua_hdr = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}
+                            async with httpx.AsyncClient(follow_redirects=True, timeout=15.0) as hc:
+                                resp = await hc.head(new_dl, headers=_ua_hdr)
+                                if resp.status_code in (403, 405, 501) or not resp.headers.get("content-length"):
+                                    async with hc.stream("GET", new_dl, headers={**_ua_hdr, "Range": "bytes=0-0"}) as gresp:
+                                        st_code = gresp.status_code
+                                        hdrs = dict(gresp.headers)
+                                else:
+                                    st_code = resp.status_code
+                                    hdrs = dict(resp.headers)
+                            ctype = str(hdrs.get("content-type") or "").split(";")[0].strip().lower()
+                            if st_code >= 400 or ctype.startswith("text/html"):
+                                reason = f"HTTP {st_code}" if st_code >= 400 else "URL returned an HTML page instead of a media file"
+                                return await status.edit_text(
+                                    f"❌ <b>Replacement download link is dead / invalid</b> ({reason}).\nExisting watch link was NOT changed."
+                                )
+                            cd = hdrs.get("content-disposition") or ""
+                            fn_m = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";\r\n]+)"?', cd, re.I)
+                            fname = _up.unquote(fn_m.group(1).strip()) if fn_m else (_up.unquote(_up.urlparse(new_dl).path.rstrip("/").split("/")[-1]) or existing.get("filename") or "video.mp4")
+                            mime = (ctype if ctype and ctype != "application/octet-stream" else None) or mimetypes.guess_type(fname)[0] or "video/mp4"
+                            cr = hdrs.get("content-range") or ""
+                            cr_m = re.search(r"/(\d+)$", cr)
+                            fsize = int(cr_m.group(1)) if cr_m else int(hdrs.get("content-length") or existing.get("file_size") or 0)
+                            await files_col.update_one(
+                                {"_id": existing["_id"]},
+                                {
+                                    "$set": {
+                                        "external_url": new_dl,
+                                        "source_type": "external",
+                                        "filename": fname,
+                                        "mime_type": mime,
+                                        "file_size": fsize,
+                                        "updated_at": datetime.datetime.utcnow(),
+                                    },
+                                    "$unset": {
+                                        "external_headers": "",
+                                        "gofile_content_id": "",
+                                        "gofile_file_id": "",
+                                        "gofile_share_url": "",
+                                    },
+                                },
+                            )
+                            watch_url = f"{base_url}/watch/{sc}"
+                            return await status.edit_text(
+                                f"✅ <b>Existing Watch Link Updated!</b>\n\n"
+                                f"▶️ <b>Same Watch Link:</b> <code>{html.escape(watch_url)}</code>\n"
+                                f"📁 File: <code>{html.escape(fname)}</code>\n"
+                                f"📦 Size: <code>{format_bytes(fsize) if fsize else 'Unknown'}</code>\n"
+                                f"⬇️ <b>New Download Link:</b> <code>{html.escape(new_dl)}</code>\n\n"
+                                f"<i>No new watch link created — existing page buttons automatically use this new link.</i>",
+                                parse_mode=ParseMode.HTML,
+                                disable_web_page_preview=True,
+                            )
+
                     # Case 0: GoFile share link (e.g. https://gofile.io/d/KaIcv8vA)
                     from app.utils.gofile import is_gofile_url, resolve_gofile_link
                     if is_gofile_url(dl_url):
@@ -3876,10 +3989,11 @@ def register_handlers(bot):
 
                     # Case B: External direct download URL
                     import urllib.parse as _up
+                    _ua_hdr = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}
                     async with httpx.AsyncClient(follow_redirects=True, timeout=15.0) as hc:
-                        resp = await hc.head(dl_url)
+                        resp = await hc.head(dl_url, headers=_ua_hdr)
                         if resp.status_code in (403, 405, 501) or not resp.headers.get("content-length"):
-                            async with hc.stream("GET", dl_url, headers={"Range": "bytes=0-0"}) as gresp:
+                            async with hc.stream("GET", dl_url, headers={**_ua_hdr, "Range": "bytes=0-0"}) as gresp:
                                 st_code = gresp.status_code
                                 hdrs = dict(gresp.headers)
                         else:
@@ -3900,7 +4014,7 @@ def register_handlers(bot):
                     else:
                         path_part = _up.unquote(_up.urlparse(dl_url).path.rstrip("/").split("/")[-1])
                         fname = path_part or "video.mp4"
-                    mime = ctype or mimetypes.guess_type(fname)[0] or "video/mp4"
+                    mime = (ctype if ctype and ctype != "application/octet-stream" else None) or mimetypes.guess_type(fname)[0] or "video/mp4"
                     cr = hdrs.get("content-range") or ""
                     cr_m = re.search(r"/(\d+)$", cr)
                     fsize = int(cr_m.group(1)) if cr_m else int(hdrs.get("content-length") or 0)
