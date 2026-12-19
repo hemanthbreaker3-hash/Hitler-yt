@@ -1360,8 +1360,7 @@
       <img id="p4uFramePreview" class="p4u-frame-preview" src="{{ _bg or '/static/images/poster.jpg' }}" alt="" aria-hidden="true">
 
       <movi-player id="moviPlayer" {% if _bg %}poster="{{ _bg }}"{% endif %} autoplay fastseek playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" theme="dark" themecolor="#ff7a00" tabindex="0"></movi-player>
-
-      <!-- v171: Custom spinner removed; Movi Player handles playback natively -->
+<!-- v171: Custom spinner removed; Movi Player handles playback natively -->
 
       <div class="p4u-top">
         <div class="p4u-title-wrap">
@@ -7540,3 +7539,115 @@ window.__bootMoviPlayer();
 </script>
 
 {% endblock %}
+
+
+<!-- V199_MOVI_ONLY_TV_ENGINE -->
+<script>
+(function(){
+  const IS_EXT_MEDIA = {{ (is_external_media if is_external_media is defined else false)|tojson }};
+  const EXT_DIRECT_FALLBACK = {{ (external_direct_fallback if external_direct_fallback is defined else '')|tojson }};
+  const IS_TV = document.documentElement.classList.contains('is-tv');
+  const moviEl = document.getElementById('moviPlayer');
+  const loadEl = document.getElementById('playerLoading');
+  const wrap = document.getElementById('playerWrapper');
+  if (!moviEl || !wrap) return;
+
+  let playbackStarted = false;
+  let retryCount = 0;
+  let triedDirect = false;
+
+  function clearLoading(){
+    try {
+      if (typeof hideLoading === 'function') hideLoading();
+      else if (loadEl) { loadEl.style.opacity = '0'; loadEl.style.display = 'none'; }
+    } catch (_) {}
+  }
+
+  function toast(msg){
+    try { if (typeof showToast === 'function') showToast(msg); } catch (_) {}
+  }
+
+  function getProxyUrl(){
+    const code = (typeof SHORT_CODE !== 'undefined' && SHORT_CODE) ? SHORT_CODE : '';
+    return code ? (window.location.origin + '/stream/' + code) : '';
+  }
+
+  function reloadInMovi(srcUrl, reason){
+    if (!srcUrl || !moviEl) return;
+    const prevTime = (() => {
+      try { return Number(moviEl.currentTime || 0); } catch (_) { return 0; }
+    })();
+    try {
+      moviEl.style.display = '';
+      if (moviEl.src !== srcUrl) {
+        moviEl.src = srcUrl;
+      } else {
+        const sep = srcUrl.includes('?') ? '&' : '?';
+        moviEl.src = srcUrl + sep + '_r=' + Date.now();
+      }
+      if (typeof moviEl.load === 'function') moviEl.load();
+      if (prevTime > 1) {
+        moviEl.addEventListener('loadedmetadata', () => {
+          try { moviEl.currentTime = prevTime; } catch (_) {}
+        }, { once: true });
+      }
+      if (typeof moviEl.play === 'function') moviEl.play().catch(() => {});
+    } catch (_) {}
+    clearLoading();
+    if (reason) toast(reason);
+  }
+
+  moviEl.addEventListener('loadedmetadata', () => { playbackStarted = true; retryCount = 0; clearLoading(); });
+  moviEl.addEventListener('canplay', () => { playbackStarted = true; clearLoading(); });
+  moviEl.addEventListener('playing', () => { playbackStarted = true; retryCount = 0; clearLoading(); });
+  moviEl.addEventListener('error', () => {
+    const proxyUrl = getProxyUrl();
+    if (retryCount < 2 && proxyUrl) {
+      retryCount++;
+      setTimeout(() => reloadInMovi(proxyUrl, 'Retrying stream in Movi Player…'), 700 * retryCount);
+    } else if (IS_EXT_MEDIA && EXT_DIRECT_FALLBACK && !triedDirect) {
+      triedDirect = true;
+      reloadInMovi(EXT_DIRECT_FALLBACK, 'Loading direct link in Movi Player…');
+    } else {
+      clearLoading();
+      toast('Stream failed to load — tap Retry or Download');
+    }
+  });
+
+  // External download-link watch pages: keep strictly in Movi Player and retry once if stalled > 8s
+  if (IS_EXT_MEDIA) {
+    setTimeout(() => {
+      if (!playbackStarted && retryCount === 0) {
+        const proxyUrl = getProxyUrl();
+        if (proxyUrl) {
+          retryCount++;
+          reloadInMovi(proxyUrl, 'Refreshing stream in Movi Player…');
+        }
+      }
+    }, 8000);
+  }
+
+  // Smart TV Remote / D-Pad controls directly on Movi Player
+  document.addEventListener('keydown', (e) => {
+    const tag = (e.target && e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    const k = e.key || '';
+    if (k === 'MediaPlayPause') {
+      e.preventDefault();
+      try { moviEl.paused ? moviEl.play() : moviEl.pause(); } catch (_) {}
+    } else if (k === 'MediaRewind') {
+      e.preventDefault();
+      try { moviEl.currentTime = Math.max(0, (moviEl.currentTime || 0) - 10); } catch (_) {}
+    } else if (k === 'MediaFastForward') {
+      e.preventDefault();
+      try { moviEl.currentTime = (moviEl.currentTime || 0) + 10; } catch (_) {}
+    } else if (IS_TV && (k === 'ArrowLeft' || k === 'ArrowRight') && (e.target === document.body || e.target === moviEl || e.target === wrap)) {
+      e.preventDefault();
+      const delta = k === 'ArrowRight' ? 10 : -10;
+      try { moviEl.currentTime = Math.max(0, (moviEl.currentTime || 0) + delta); toast((delta > 0 ? '⏩ +' : '⏪ ') + Math.abs(delta) + 's'); } catch (_) {}
+    } else if (k === 'Escape' || k === 'BrowserBack') {
+      if (typeof window.__closeOtherPops === 'function') window.__closeOtherPops('');
+    }
+  });
+})();
+</script>

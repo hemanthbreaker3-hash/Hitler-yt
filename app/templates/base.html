@@ -1052,6 +1052,55 @@ body.is-watch-view .side-browse { display: none; }
 
 </style>
   {% block head %}{% endblock %}
+
+<!-- V198_SMART_TV_PERF -->
+<script>
+(function(){
+  try {
+    var ua = navigator.userAgent || '';
+    var isTV = /SmartTV|SMART-TV|Tizen|Web0S|webOS|BRAVIA|AppleTV|Roku|AFT[A-Z]|FireTV|CrKey|PlayStation|Xbox|HbbTV|NetCast|Viera|GoogleTV|Android TV|MiBOX|SHIELD/i.test(ua)
+      || (window.innerWidth >= 1280 && window.innerHeight >= 720 && navigator.maxTouchPoints === 0 && /TV/i.test(ua));
+    if (isTV) document.documentElement.classList.add('is-tv');
+  } catch (_) {}
+})();
+</script>
+<style id="v198TvPerfCss">
+  /* Universal smooth scrolling & card virtualization */
+  html { scroll-behavior: smooth; }
+  .movie-card, .catalog-card, .grid-card, .poster-card, .media-card {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 320px;
+  }
+  img { content-visibility: auto; }
+  /* Clean high-contrast D-Pad / keyboard focus rings */
+  :focus-visible {
+    outline: 3px solid #ff7a00 !important;
+    outline-offset: 2px !important;
+    border-radius: 8px;
+  }
+  /* Smart TV GPU-safe mode: eliminate heavy backdrop-filter blur & stutter */
+  html.is-tv *, html.is-tv *::before, html.is-tv *::after {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.08s !important;
+  }
+  html.is-tv body {
+    background-image: none !important;
+    overscroll-behavior: none;
+  }
+  html.is-tv .movie-card:focus,
+  html.is-tv .catalog-card:focus,
+  html.is-tv a:focus,
+  html.is-tv button:focus {
+    outline: 3px solid #ff9a1f !important;
+    outline-offset: 3px !important;
+    transform: scale(1.03);
+    z-index: 20;
+  }
+</style>
+
 </head>
 <body>
   <div class="mobile-backdrop" id="mobileBackdrop"></div>

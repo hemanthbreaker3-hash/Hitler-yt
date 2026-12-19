@@ -765,6 +765,8 @@ async def watch_page(request: Request, short_code: str):
             "group_index": group_index,
             "button_index": button_index,
             "filestore_bot_username": fs_user,
+            "is_external_media": bool(file_data.get("external_url") and not (file_data.get("chat_id") or file_data.get("storage_chat_id"))),
+            "external_direct_fallback": (str(file_data.get("external_url") or "") if (file_data.get("external_url") and file_data.get("source_type") != "gofile") else ""),
         },
     )
 
@@ -814,16 +816,28 @@ async def _get_file_cached(short_code: str):
     return doc
 
 
-@app.api_route("/dl/{short_code}", methods=["GET", "HEAD"])
-@app.api_route("/dl/{short_code}/{extra_name:path}", methods=["GET", "HEAD"])
-@app.api_route("/stream/{short_code}", methods=["GET", "HEAD"])
-@app.api_route("/stream/{short_code}/{extra_name:path}", methods=["GET", "HEAD"])
+@app.api_route("/dl/{short_code}", methods=["GET", "HEAD", "OPTIONS"])
+@app.api_route("/dl/{short_code}/{extra_name:path}", methods=["GET", "HEAD", "OPTIONS"])
+@app.api_route("/stream/{short_code}", methods=["GET", "HEAD", "OPTIONS"])
+@app.api_route("/stream/{short_code}/{extra_name:path}", methods=["GET", "HEAD", "OPTIONS"])
 
 async def stream_file(request: Request, short_code: str, extra_name: str = ""):
     """
     Public download (/dl/) and stream (/stream/) endpoint for any user in Chrome, 1DM, ADM, IDM, or players.
     Supports both GET and HEAD requests and RFC 7233 Byte Ranges.
     """
+    if request.method == "OPTIONS":
+        from starlette.responses import Response as _OptResp
+        return _OptResp(
+            status_code=204,
+            headers={
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+                "Access-Control-Allow-Headers": "Range, Content-Type, Accept",
+                "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges, Content-Type",
+                "Access-Control-Max-Age": "86400",
+            },
+        )
     runtime = await get_settings()
     if request.url.path.startswith("/dl/") and runtime.get("downloads_enabled") is False:
         fs = (runtime.get("filestore_bot_username") or "").strip().lstrip("@")
@@ -880,10 +894,17 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
                         req_headers["Range"] = request.headers["range"]
                     _req = _client.build_request(request.method, ext_url, headers=req_headers)
                     _resp = await _client.send(_req, stream=True)
+            if _resp.status_code == 416 and "Range" in req_headers:
+                await _resp.aclose()
+                req_headers.pop("Range", None)
+                _req = _client.build_request(request.method, ext_url, headers=req_headers)
+                _resp = await _client.send(_req, stream=True)
             if _resp.status_code >= 400:
+                _bad_status = _resp.status_code
                 await _resp.aclose()
                 await _client.aclose()
-                raise HTTPException(status_code=410, detail="Download link is dead")
+                logger.warning("external stream failed %s upstream=%s status=%s", short_code, ext_url[:90], _bad_status)
+                raise HTTPException(status_code=410, detail=f"Download link returned HTTP {_bad_status}")
             import mimetypes as _mt
             resp_headers = {}
             for _h in ("content-type", "content-length", "content-range", "accept-ranges", "content-disposition"):
