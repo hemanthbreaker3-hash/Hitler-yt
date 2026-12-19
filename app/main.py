@@ -866,96 +866,171 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
     if ext_url:
         ext_url = validate_external_media_url(ext_url)
     if ext_url:
+        import mimetypes as _mt
         import httpx as _httpx
-        from starlette.responses import StreamingResponse
+        from urllib.parse import urlparse as _ext_up
+        from starlette.responses import StreamingResponse, Response as _StarResp
         from starlette.background import BackgroundTask
-        req_headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", "Accept": "*/*"}
-        ext_hdrs = file_data.get("external_headers")
-        if isinstance(ext_hdrs, dict):
-            for _hk, _hv in ext_hdrs.items():
-                if _hk and _hv:
-                    req_headers[str(_hk)] = str(_hv)
-        if request.headers.get("range"):
-            req_headers["Range"] = request.headers["range"]
-        _client = _httpx.AsyncClient(follow_redirects=True, timeout=_httpx.Timeout(connect=20.0, read=120.0, write=30.0, pool=20.0))
+
+        # Reuse a shared keep-alive AsyncClient so rapid Movi Player range requests
+        # do not trigger upstream connection/rate-limit 403s.
+        _proxy_client = globals().get("_EXT_PROXY_HTTPX_CLIENT")
+        if _proxy_client is None or getattr(_proxy_client, "is_closed", True):
+            _proxy_client = _httpx.AsyncClient(
+                follow_redirects=True,
+                http2=False,
+                limits=_httpx.Limits(max_connections=120, max_keepalive_connections=30, keepalive_expiry=45.0),
+                timeout=_httpx.Timeout(connect=20.0, read=120.0, write=30.0, pool=20.0),
+            )
+            globals()["_EXT_PROXY_HTTPX_CLIENT"] = _proxy_client
+
+        _browser_ua = (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        )
+
+        def _build_ext_headers(fdoc: dict, range_hdr: str | None) -> dict[str, str]:
+            hdrs = {"User-Agent": _browser_ua, "Accept": "*/*", "Accept-Encoding": "identity"}
+            eh = fdoc.get("external_headers")
+            if isinstance(eh, dict):
+                for _hk, _hv in eh.items():
+                    if _hk and _hv:
+                        hdrs[str(_hk)] = str(_hv)
+            if range_hdr:
+                hdrs["Range"] = range_hdr
+            return hdrs
+
+        req_range = request.headers.get("range")
+        is_dl_path = request.url.path.startswith("/dl/")
+        req_headers = _build_ext_headers(file_data, req_range)
+
+        async def _open_upstream(method: str, target_url: str, hdrs: dict[str, str]):
+            _r = _proxy_client.build_request(method, target_url, headers=hdrs)
+            return await _proxy_client.send(_r, stream=True)
+
+        _resp = None
+        _used_head_range_probe = False
         try:
-            _req = _client.build_request(request.method, ext_url, headers=req_headers)
-            _resp = await _client.send(_req, stream=True)
-            # Some download hosts reject HEAD with 400/403/405/501 — fall back to 1-byte GET probe
+            _resp = await _open_upstream(request.method, ext_url, req_headers)
+
+            # 1. If HEAD is rejected by upstream, probe with 1-byte GET Range
             if request.method == "HEAD" and _resp.status_code in (400, 403, 405, 501):
                 await _resp.aclose()
-                _probe_hdrs = {**req_headers, "Range": "bytes=0-0"}
-                _req = _client.build_request("GET", ext_url, headers=_probe_hdrs)
-                _resp = await _client.send(_req, stream=True)
-            # Hotlink/Referer retry on 401/403/406 for external download hosts
+                _used_head_range_probe = True
+                _resp = await _open_upstream("GET", ext_url, {**req_headers, "Range": "bytes=0-0"})
+
+            # 2. Retry with Referer/Origin for hotlink-protected non-GoFile hosts
             if _resp.status_code in (401, 403, 406) and file_data.get("source_type") != "gofile":
-                from urllib.parse import urlparse as _ext_up
                 _ep = _ext_up(ext_url)
                 if _ep.scheme and _ep.netloc:
                     await _resp.aclose()
                     _orig = f"{_ep.scheme}://{_ep.netloc}"
                     _ref_hdrs = {**req_headers, "Referer": _orig + "/", "Origin": _orig}
-                    _req = _client.build_request(request.method, ext_url, headers=_ref_hdrs)
-                    _resp = await _client.send(_req, stream=True)
-            # Instant anytime GoFile refresh when expired on /stream/ or /dl/
-            if _resp.status_code in (401, 403, 404, 410) and file_data.get("source_type") == "gofile" and file_data.get("gofile_share_url"):
+                    _method = "GET" if _used_head_range_probe else request.method
+                    if _used_head_range_probe:
+                        _ref_hdrs["Range"] = "bytes=0-0"
+                    _resp = await _open_upstream(_method, ext_url, _ref_hdrs)
+
+            # 3. Check if admin recently replaced the link in MongoDB (bypass stale 120s _FILE_META_CACHE)
+            _resp_ct_low = str(_resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+            if _resp.status_code >= 400 or _resp_ct_low.startswith("text/html"):
+                _fresh_doc = await files_col.find_one({"short_code": short_code})
+                if _fresh_doc and _fresh_doc.get("external_url") and _fresh_doc.get("external_url") != ext_url:
+                    await _resp.aclose()
+                    file_data = _fresh_doc
+                    _FILE_META_CACHE[short_code] = (file_data, time.monotonic())
+                    ext_url = validate_external_media_url(str(file_data["external_url"]))
+                    req_headers = _build_ext_headers(file_data, req_range)
+                    _used_head_range_probe = False
+                    _resp = await _open_upstream(request.method, ext_url, req_headers)
+                    _resp_ct_low = str(_resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+
+            # 4. Instant anytime GoFile refresh when expired or HTML error page returned
+            if (_resp.status_code in (401, 403, 404, 410) or _resp_ct_low.startswith("text/html")) and file_data.get("source_type") == "gofile" and file_data.get("gofile_share_url"):
                 await _resp.aclose()
                 from app.utils.gofile import refresh_gofile_file_doc
                 file_data, _gf_ref = await refresh_gofile_file_doc(file_data, db=db, files_col=files_col, force=True)
                 if _gf_ref and file_data.get("external_url"):
                     _FILE_META_CACHE[short_code] = (file_data, time.monotonic())
                     ext_url = validate_external_media_url(str(file_data["external_url"]))
-                    req_headers = {str(_hk): str(_hv) for _hk, _hv in (file_data.get("external_headers") or {}).items() if _hk and _hv}
-                    if request.headers.get("range"):
-                        req_headers["Range"] = request.headers["range"]
-                    _req = _client.build_request(request.method, ext_url, headers=req_headers)
-                    _resp = await _client.send(_req, stream=True)
+                    req_headers = _build_ext_headers(file_data, req_range)
+                    _used_head_range_probe = False
+                    _resp = await _open_upstream(request.method, ext_url, req_headers)
+                    _resp_ct_low = str(_resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+
+            # 5. Retry without Range on HTTP 416
             if _resp.status_code == 416 and "Range" in req_headers:
                 await _resp.aclose()
                 req_headers.pop("Range", None)
-                _req = _client.build_request(request.method, ext_url, headers=req_headers)
-                _resp = await _client.send(_req, stream=True)
-            if _resp.status_code >= 400:
+                _resp = await _open_upstream(request.method, ext_url, req_headers)
+                _resp_ct_low = str(_resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+
+            # 6. Handle final upstream failure without triggering false permanent 410 "Access Expired"
+            if _resp.status_code >= 400 or _resp_ct_low.startswith("text/html"):
                 _bad_status = _resp.status_code
                 await _resp.aclose()
-                await _client.aclose()
-                logger.warning("external stream failed %s upstream=%s status=%s", short_code, ext_url[:90], _bad_status)
-                # If non-GoFile download link blocks the VPS IP (401/403/406), redirect browser directly
-                # instead of returning 410 "no longer available / expired"
-                if _bad_status in (401, 403, 406) and file_data.get("source_type") != "gofile":
+                logger.warning("external stream failed %s upstream=%s status=%s ct=%s", short_code, ext_url[:90], _bad_status, _resp_ct_low)
+                if (_bad_status in (401, 403, 406) or _resp_ct_low.startswith("text/html")) and file_data.get("source_type") != "gofile":
                     from fastapi.responses import RedirectResponse as _ExtRedir
                     return _ExtRedir(url=ext_url, status_code=302, headers={"Cache-Control": "no-store"})
-                raise HTTPException(status_code=(502 if _bad_status >= 500 else 410), detail=f"Download link returned HTTP {_bad_status}", headers={"Cache-Control": "no-store"})
-            import mimetypes as _mt
-            resp_headers = {}
-            for _h in ("content-type", "content-length", "content-range", "accept-ranges", "content-disposition"):
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"Upstream media unavailable (HTTP {_bad_status})",
+                    headers={"Cache-Control": "no-store", "Retry-After": "2"},
+                )
+
+            # 7. Build clean media headers for Movi Player & downloads
+            resp_headers: dict[str, str] = {}
+            for _h in ("content-type", "content-length", "content-range", "accept-ranges"):
                 if _resp.headers.get(_h):
                     resp_headers[_h] = _resp.headers[_h]
             if "accept-ranges" not in resp_headers:
                 resp_headers["accept-ranges"] = "bytes"
-            # CORS & range headers required by <movi-player> WASM/fetch playback
             resp_headers["Access-Control-Allow-Origin"] = "*"
             resp_headers["Access-Control-Expose-Headers"] = "Content-Length, Content-Range, Accept-Ranges, Content-Type"
-            _raw_ct = str(resp_headers.get("content-type") or "").split(";")[0].strip().lower()
+            resp_headers["Cache-Control"] = "no-transform"
+
             _fname = str(file_data.get("filename") or "video.mp4")
             _inferred_ct = _mt.guess_type(_fname)[0] or file_data.get("mime_type") or "video/mp4"
+            if _fname.lower().endswith(".mkv"):
+                _inferred_ct = "video/x-matroska"
+            _raw_ct = str(resp_headers.get("content-type") or "").split(";")[0].strip().lower()
             if not _raw_ct or _raw_ct == "application/octet-stream":
                 _media_type = _inferred_ct
                 resp_headers["content-type"] = _media_type
             else:
                 _media_type = _raw_ct
-            async def _cleanup():
-                await _resp.aclose()
-                await _client.aclose()
+
+            # Never send Content-Disposition: attachment on /stream/ (breaks inline player)
+            if is_dl_path:
+                if _resp.headers.get("content-disposition"):
+                    resp_headers["content-disposition"] = _resp.headers["content-disposition"]
+                else:
+                    from urllib.parse import quote as _q
+                    resp_headers["content-disposition"] = f"attachment; filename*=UTF-8''{_q(_fname)}"
+            else:
+                resp_headers["content-disposition"] = "inline"
+
             if request.method == "HEAD":
+                # Fix HEAD fallback: if we probed with GET Range: bytes=0-0, restore total Content-Length and 200 OK
+                _out_status = _resp.status_code
+                if _used_head_range_probe or _out_status == 206:
+                    _cr = resp_headers.pop("content-range", "")
+                    _tot_m = re.search(r"/(\d+)$", _cr)
+                    if _tot_m:
+                        resp_headers["content-length"] = _tot_m.group(1)
+                    elif int(file_data.get("file_size") or 0) > 0:
+                        resp_headers["content-length"] = str(int(file_data["file_size"]))
+                    _out_status = 200
                 await _resp.aclose()
-                await _client.aclose()
-                from starlette.responses import Response
-                return Response(
-                    status_code=_resp.status_code,
-                    headers=resp_headers,
-                    media_type=_media_type,
-                )
+                return _StarResp(status_code=_out_status, headers=resp_headers, media_type=_media_type)
+
+            async def _cleanup():
+                try:
+                    await _resp.aclose()
+                except Exception:
+                    pass
+
             return StreamingResponse(
                 _resp.aiter_bytes(chunk_size=262144),
                 status_code=_resp.status_code,
@@ -966,7 +1041,11 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
         except HTTPException:
             raise
         except Exception as _exc:
-            await _client.aclose()
+            if _resp is not None:
+                try:
+                    await _resp.aclose()
+                except Exception:
+                    pass
             logger.warning("external stream exception %s upstream=%s err=%s: %s", short_code, ext_url[:90], type(_exc).__name__, _exc)
             raise HTTPException(
                 status_code=503,

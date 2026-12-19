@@ -3812,6 +3812,11 @@ def register_handlers(bot):
                                         "updated_at": datetime.datetime.utcnow(),
                                     }},
                                 )
+                                try:
+                                    from app.main import _FILE_META_CACHE as _FMC
+                                    _FMC.pop(sc, None)
+                                except Exception:
+                                    pass
                                 watch_url = f"{base_url}/watch/{sc}"
                                 return await status.edit_text(
                                     f"✅ <b>Existing Watch Link Updated (GoFile)!</b>\n\n"
@@ -3866,6 +3871,11 @@ def register_handlers(bot):
                                     },
                                 },
                             )
+                            try:
+                                from app.main import _FILE_META_CACHE as _FMC
+                                _FMC.pop(sc, None)
+                            except Exception:
+                                pass
                             watch_url = f"{base_url}/watch/{sc}"
                             return await status.edit_text(
                                 f"✅ <b>Existing Watch Link Updated!</b>\n\n"
@@ -3941,6 +3951,11 @@ def register_handlers(bot):
                                     "gofile_file_id": gf_fid,
                                     "gofile_share_url": gf_share,
                                 })
+                            try:
+                                from app.main import _FILE_META_CACHE as _FMC
+                                _FMC.pop(sc, None)
+                            except Exception:
+                                pass
                             watch_url = f"{base_url}/watch/{sc}"
                             size_str = format_bytes(fsize) if fsize else "Unknown"
                             if len(gf_files) > 1:
@@ -3978,6 +3993,11 @@ def register_handlers(bot):
                                     return await status.edit_text(
                                         f"❌ **Download link is dead** (HTTP `{pr.status_code}`).\nWatch link is also dead."
                                     )
+                        try:
+                            from app.main import _FILE_META_CACHE as _FMC
+                            _FMC.pop(sc, None)
+                        except Exception:
+                            pass
                         watch_url = f"{base_url}/watch/{sc}"
                         return await status.edit_text(
                             f"✅ <b>Download link is working!</b>\n\n"
@@ -4043,6 +4063,11 @@ def register_handlers(bot):
                             "message_id": 0,
                             "external_url": dl_url,
                         })
+                    try:
+                        from app.main import _FILE_META_CACHE as _FMC
+                        _FMC.pop(sc, None)
+                    except Exception:
+                        pass
                     watch_url = f"{base_url}/watch/{sc}"
                     size_str = format_bytes(fsize) if fsize else "Unknown"
                     return await status.edit_text(
