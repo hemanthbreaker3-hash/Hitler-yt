@@ -1987,11 +1987,50 @@ function bindPlayerEvents(el) {
   el.addEventListener('canplay', () => { if (el === activeEl()) { isBuffering = false; cancelSpinShow(); } });
   el.addEventListener('canplaythrough', () => { if (el === activeEl()) { isBuffering = false; cancelSpinShow(); } });
   el.addEventListener('timeupdate', () => { if (el === activeEl()) { const ct = Number(el.currentTime) || 0; if (Math.abs(ct - lastTimeVal) > 0.1) { if (Math.abs(ct - lastTimeVal) > 0.5) stallRetries = 0; lastTimeVal = ct; lastProgressAt = Date.now(); isBuffering = false; cancelSpinShow(); } if (el.paused === false && !recoveryInFlight) scheduleStallRecovery(); } });
+  /* v203: Ensure Movi Player error overlay + Retry button are never blocked by controls overlay */
+  (function fixMoviErrorOverlay() {
+    try {
+      const sr = el.shadowRoot;
+      if (sr && !sr.getElementById('v203-err-fix')) {
+        const st = document.createElement('style');
+        st.id = 'v203-err-fix';
+        st.textContent = [
+          '.movi-error-overlay, [class*="error-overlay"], [class*="error-screen"], [class*="movi-error"] {',
+          '  z-index: 9999 !important; pointer-events: auto !important;',
+          '}',
+          '.movi-error-overlay button, [class*="error"] button { pointer-events: auto !important; cursor: pointer !important; position: relative !important; z-index: 10000 !important; }',
+          '.movi-controls-overlay { pointer-events: none !important; }',
+          '.movi-controls-overlay button, .movi-controls-overlay input, .movi-controls-overlay [role="slider"], .movi-controls-overlay [class*="bar"], .movi-controls-overlay [class*="control"] { pointer-events: auto !important; }'
+        ].join('\n');
+        sr.appendChild(st);
+      }
+    } catch (_) {}
+  })();
+  let _v203AutoRetries = 0;
+  el.addEventListener('playing', () => { _v203AutoRetries = 0; });
   el.addEventListener('error', () => {
     if (el !== activeEl()) return;
     clearStallWatch();
-
     hideLoading();
+    if (_v203AutoRetries < 2) {
+      _v203AutoRetries += 1;
+      const delayMs = _v203AutoRetries * 1500;
+      showToast('Reconnecting stream (' + _v203AutoRetries + '/2)...');
+      setTimeout(() => {
+        if (el !== activeEl()) return;
+        try {
+          const curSrc = String(el.getAttribute('src') || el.src || '').trim();
+          if (!curSrc) return;
+          const clean = curSrc.replace(/([?&])_r=\d+/g, '').replace(/[?&]$/, '');
+          const sep = clean.includes('?') ? '&' : '?';
+          el.src = clean + sep + '_r=' + Date.now();
+          if (typeof el.load === 'function') el.load();
+          const p = typeof el.play === 'function' ? el.play() : null;
+          if (p && p.catch) p.catch(() => {});
+        } catch (_) {}
+      }, delayMs);
+      return;
+    }
     showToast('Stream error — tap Retry or use External Player');
   });
   el.addEventListener('loadedmetadata', () => {

@@ -511,6 +511,21 @@ async def refresh_gofile_file_doc(
         return updated, True
 
 
+
+async def get_gofile_download_headers(db=None, *, force_new_guest: bool = False) -> dict[str, str]:
+    """Return Cookie + UA headers for direct *.gofile.io/download/... URLs."""
+    ua = _get_ua()
+    hdrs: dict[str, str] = {"User-Agent": ua}
+    try:
+        async with httpx.AsyncClient(follow_redirects=True, timeout=15.0) as client:
+            tok = await _get_account_token(client, db=db, force_new_guest=force_new_guest)
+            if tok:
+                hdrs["Cookie"] = f"accountToken={tok}"
+    except Exception:
+        pass
+    return hdrs
+
+
 def register_gofile_command(bot, *, db, is_admin_user) -> None:
     """Register admin-only `/gofile [api_token|clear]` command on the Pyrogram bot."""
     from pyrogram import filters

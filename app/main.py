@@ -864,7 +864,7 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
         record_stream_request(_vh, bytes_sent=0)
     ext_url = file_data.get("external_url")
     if ext_url:
-        ext_url = validate_external_media_url(ext_url)
+        ext_url = validate_external_media_url(ext_url, allow_private=True)
     if ext_url:
         import mimetypes as _mt
         import httpx as _httpx
@@ -872,8 +872,7 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
         from starlette.responses import StreamingResponse, Response as _StarResp
         from starlette.background import BackgroundTask
 
-        # Reuse a shared keep-alive AsyncClient so rapid Movi Player range requests
-        # do not trigger upstream connection/rate-limit 403s.
+        # Reuse a shared keep-alive AsyncClient (clearing cookies to prevent cross-host contamination)
         _proxy_client = globals().get("_EXT_PROXY_HTTPX_CLIENT")
         if _proxy_client is None or getattr(_proxy_client, "is_closed", True):
             _proxy_client = _httpx.AsyncClient(
@@ -883,6 +882,10 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
                 timeout=_httpx.Timeout(connect=20.0, read=120.0, write=30.0, pool=20.0),
             )
             globals()["_EXT_PROXY_HTTPX_CLIENT"] = _proxy_client
+        try:
+            _proxy_client.cookies.clear()
+        except Exception:
+            pass
 
         _browser_ua = (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -903,60 +906,121 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
         req_range = request.headers.get("range")
         is_dl_path = request.url.path.startswith("/dl/")
         req_headers = _build_ext_headers(file_data, req_range)
+        _temp_client = None
 
-        async def _open_upstream(method: str, target_url: str, hdrs: dict[str, str]):
+        async def _open_upstream(method: str, target_url: str, hdrs: dict[str, str], *, fresh_client: bool = False):
+            nonlocal _temp_client
+            if fresh_client:
+                if _temp_client is not None:
+                    try:
+                        await _temp_client.aclose()
+                    except Exception:
+                        pass
+                _temp_client = _httpx.AsyncClient(
+                    follow_redirects=True,
+                    http2=False,
+                    timeout=_httpx.Timeout(connect=20.0, read=120.0, write=30.0, pool=20.0),
+                )
+                _r = _temp_client.build_request(method, target_url, headers=hdrs)
+                return await _temp_client.send(_r, stream=True)
             _r = _proxy_client.build_request(method, target_url, headers=hdrs)
             return await _proxy_client.send(_r, stream=True)
 
         _resp = None
         _used_head_range_probe = False
         try:
+            # 0. If direct *.gofile.io link lacks accountToken cookie, attach one proactively
+            _init_host = (_ext_up(ext_url).hostname or "").lower()
+            if (_init_host == "gofile.io" or _init_host.endswith(".gofile.io")) and "Cookie" not in req_headers and "cookie" not in req_headers:
+                try:
+                    from app.utils.gofile import get_gofile_download_headers as _gf_dl_hdrs
+                    _gf_h = await _gf_dl_hdrs(db=db)
+                    if _gf_h.get("Cookie"):
+                        req_headers.update(_gf_h)
+                except Exception:
+                    pass
+
             _resp = await _open_upstream(request.method, ext_url, req_headers)
 
             # 1. If HEAD is rejected by upstream, probe with 1-byte GET Range
-            if request.method == "HEAD" and _resp.status_code in (400, 403, 405, 501):
+            if request.method == "HEAD" and _resp.status_code in (400, 401, 403, 405, 501):
                 await _resp.aclose()
                 _used_head_range_probe = True
                 _resp = await _open_upstream("GET", ext_url, {**req_headers, "Range": "bytes=0-0"})
 
-            # 2. Retry with Referer/Origin for hotlink-protected non-GoFile hosts
+            _active_method = "GET" if _used_head_range_probe else request.method
+            _active_hdrs = ({**req_headers, "Range": "bytes=0-0"} if _used_head_range_probe else dict(req_headers))
+
+            # 2A. Retry with Referer/Origin for hotlink-protected non-GoFile hosts
             if _resp.status_code in (401, 403, 406) and file_data.get("source_type") != "gofile":
                 _ep = _ext_up(ext_url)
                 if _ep.scheme and _ep.netloc:
                     await _resp.aclose()
                     _orig = f"{_ep.scheme}://{_ep.netloc}"
-                    _ref_hdrs = {**req_headers, "Referer": _orig + "/", "Origin": _orig}
-                    _method = "GET" if _used_head_range_probe else request.method
-                    if _used_head_range_probe:
-                        _ref_hdrs["Range"] = "bytes=0-0"
-                    _resp = await _open_upstream(_method, ext_url, _ref_hdrs)
+                    _ref_hdrs = {
+                        **_active_hdrs,
+                        "Referer": _orig + "/",
+                        "Origin": _orig,
+                        "Sec-Fetch-Dest": "video",
+                        "Sec-Fetch-Mode": "no-cors",
+                    }
+                    _resp = await _open_upstream(_active_method, ext_url, _ref_hdrs)
+
+            # 2B. Retry with clean media-player UA (Lavf) — bypasses WAFs rejecting fake Chrome UAs
+            if _resp.status_code in (401, 403, 406) and file_data.get("source_type") != "gofile":
+                await _resp.aclose()
+                _lavf_hdrs = {"User-Agent": "Lavf/60.16.100", "Accept": "*/*", "Accept-Encoding": "identity"}
+                if isinstance(file_data.get("external_headers"), dict):
+                    for _hk, _hv in file_data["external_headers"].items():
+                        if _hk and _hv and str(_hk).lower() != "user-agent":
+                            _lavf_hdrs[str(_hk)] = str(_hv)
+                if _active_hdrs.get("Range"):
+                    _lavf_hdrs["Range"] = _active_hdrs["Range"]
+                _resp = await _open_upstream(_active_method, ext_url, _lavf_hdrs)
+
+            # 2C. Retry with a fresh per-request cookie jar (for redirect chains that set session cookies)
+            _resp_ct_low = str(_resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+            if (_resp.status_code in (401, 403, 406) or _resp_ct_low.startswith("text/html")) and file_data.get("source_type") != "gofile":
+                await _resp.aclose()
+                _resp = await _open_upstream(_active_method, ext_url, _active_hdrs, fresh_client=True)
+                _resp_ct_low = str(_resp.headers.get("content-type") or "").split(";")[0].strip().lower()
 
             # 3. Check if admin recently replaced the link in MongoDB (bypass stale 120s _FILE_META_CACHE)
-            _resp_ct_low = str(_resp.headers.get("content-type") or "").split(";")[0].strip().lower()
             if _resp.status_code >= 400 or _resp_ct_low.startswith("text/html"):
                 _fresh_doc = await files_col.find_one({"short_code": short_code})
                 if _fresh_doc and _fresh_doc.get("external_url") and _fresh_doc.get("external_url") != ext_url:
                     await _resp.aclose()
                     file_data = _fresh_doc
                     _FILE_META_CACHE[short_code] = (file_data, time.monotonic())
-                    ext_url = validate_external_media_url(str(file_data["external_url"]))
+                    ext_url = validate_external_media_url(str(file_data["external_url"]), allow_private=True)
                     req_headers = _build_ext_headers(file_data, req_range)
                     _used_head_range_probe = False
                     _resp = await _open_upstream(request.method, ext_url, req_headers)
                     _resp_ct_low = str(_resp.headers.get("content-type") or "").split(";")[0].strip().lower()
 
-            # 4. Instant anytime GoFile refresh when expired or HTML error page returned
-            if (_resp.status_code in (401, 403, 404, 410) or _resp_ct_low.startswith("text/html")) and file_data.get("source_type") == "gofile" and file_data.get("gofile_share_url"):
-                await _resp.aclose()
-                from app.utils.gofile import refresh_gofile_file_doc
-                file_data, _gf_ref = await refresh_gofile_file_doc(file_data, db=db, files_col=files_col, force=True)
-                if _gf_ref and file_data.get("external_url"):
-                    _FILE_META_CACHE[short_code] = (file_data, time.monotonic())
-                    ext_url = validate_external_media_url(str(file_data["external_url"]))
-                    req_headers = _build_ext_headers(file_data, req_range)
-                    _used_head_range_probe = False
-                    _resp = await _open_upstream(request.method, ext_url, req_headers)
-                    _resp_ct_low = str(_resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+            # 4. Instant anytime GoFile refresh (share URL or direct *.gofile.io token refresh)
+            _cur_host = (_ext_up(ext_url).hostname or "").lower()
+            _is_gf_host = (_cur_host == "gofile.io" or _cur_host.endswith(".gofile.io"))
+            if _resp.status_code in (401, 403, 404, 410) or _resp_ct_low.startswith("text/html"):
+                if file_data.get("source_type") == "gofile" and file_data.get("gofile_share_url"):
+                    await _resp.aclose()
+                    from app.utils.gofile import refresh_gofile_file_doc
+                    file_data, _gf_ref = await refresh_gofile_file_doc(file_data, db=db, files_col=files_col, force=True)
+                    if _gf_ref and file_data.get("external_url"):
+                        _FILE_META_CACHE[short_code] = (file_data, time.monotonic())
+                        ext_url = validate_external_media_url(str(file_data["external_url"]), allow_private=True)
+                        req_headers = _build_ext_headers(file_data, req_range)
+                        _used_head_range_probe = False
+                        _resp = await _open_upstream(request.method, ext_url, req_headers)
+                        _resp_ct_low = str(_resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+                elif _is_gf_host:
+                    await _resp.aclose()
+                    from app.utils.gofile import get_gofile_download_headers as _gf_dl_hdrs
+                    _gf_h = await _gf_dl_hdrs(db=db, force_new_guest=True)
+                    if _gf_h.get("Cookie"):
+                        req_headers.update(_gf_h)
+                        _resp = await _open_upstream(_active_method, ext_url, req_headers)
+                        _resp_ct_low = str(_resp.headers.get("content-type") or "").split(";")[0].strip().lower()
 
             # 5. Retry without Range on HTTP 416
             if _resp.status_code == 416 and "Range" in req_headers:
@@ -965,18 +1029,29 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
                 _resp = await _open_upstream(request.method, ext_url, req_headers)
                 _resp_ct_low = str(_resp.headers.get("content-type") or "").split(";")[0].strip().lower()
 
-            # 6. Handle final upstream failure without triggering false permanent 410 "Access Expired"
+            # 6. Handle final upstream failure without triggering Movi Player 401/403 "Access Expired"
             if _resp.status_code >= 400 or _resp_ct_low.startswith("text/html"):
                 _bad_status = _resp.status_code
                 await _resp.aclose()
+                if _temp_client is not None:
+                    try:
+                        await _temp_client.aclose()
+                    except Exception:
+                        pass
                 logger.warning("external stream failed %s upstream=%s status=%s ct=%s", short_code, ext_url[:90], _bad_status, _resp_ct_low)
-                if (_bad_status in (401, 403, 406) or _resp_ct_low.startswith("text/html")) and file_data.get("source_type") != "gofile":
+                # Only redirect on /dl/ browser download; NEVER 302 /stream/ to a 401/403 upstream (causes Movi Player "Access Expired")
+                if is_dl_path and (_bad_status in (401, 403, 406) or _resp_ct_low.startswith("text/html")) and file_data.get("source_type") != "gofile":
                     from fastapi.responses import RedirectResponse as _ExtRedir
                     return _ExtRedir(url=ext_url, status_code=302, headers={"Cache-Control": "no-store"})
                 raise HTTPException(
                     status_code=503,
-                    detail=f"Upstream media unavailable (HTTP {_bad_status})",
-                    headers={"Cache-Control": "no-store", "Retry-After": "2"},
+                    detail=f"Upstream media temporarily unavailable (HTTP {_bad_status})",
+                    headers={
+                        "Cache-Control": "no-store",
+                        "Retry-After": "2",
+                        "Access-Control-Allow-Origin": "*",
+                        "X-Stream-Upstream-Status": str(_bad_status),
+                    },
                 )
 
             # 7. Build clean media headers for Movi Player & downloads
@@ -1030,6 +1105,11 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
                     await _resp.aclose()
                 except Exception:
                     pass
+                if _temp_client is not None:
+                    try:
+                        await _temp_client.aclose()
+                    except Exception:
+                        pass
 
             return StreamingResponse(
                 _resp.aiter_bytes(chunk_size=262144),

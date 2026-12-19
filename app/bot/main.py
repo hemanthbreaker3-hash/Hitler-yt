@@ -3828,17 +3828,37 @@ def register_handlers(bot):
                                     parse_mode=ParseMode.HTML,
                                     disable_web_page_preview=True,
                                 )
-                            # Direct HTTP(S) download link replacement
-                            _ua_hdr = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}
+                            # Direct HTTP(S) download link replacement (multi-strategy probe + save working headers)
+                            _browser_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                            _ep = _up.urlparse(new_dl)
+                            _orig = f"{_ep.scheme}://{_ep.netloc}" if (_ep.scheme and _ep.netloc) else ""
+                            _probe_candidates = [{"User-Agent": _browser_ua, "Accept": "*/*", "Accept-Encoding": "identity"}]
+                            if (_ep.hostname or "").lower().endswith("gofile.io"):
+                                try:
+                                    from app.utils.gofile import get_gofile_download_headers as _gf_dl_h
+                                    _gfh = await _gf_dl_h(db=db)
+                                    if _gfh.get("Cookie"):
+                                        _probe_candidates.insert(0, {**_probe_candidates[0], **_gfh})
+                                except Exception:
+                                    pass
+                            if _orig:
+                                _probe_candidates.append({"User-Agent": _browser_ua, "Accept": "*/*", "Accept-Encoding": "identity", "Referer": _orig + "/", "Origin": _orig})
+                            _probe_candidates.append({"User-Agent": "Lavf/60.16.100", "Accept": "*/*", "Accept-Encoding": "identity"})
+                            st_code, hdrs, _saved_hdrs = 0, {}, {}
                             async with httpx.AsyncClient(follow_redirects=True, timeout=15.0) as hc:
-                                resp = await hc.head(new_dl, headers=_ua_hdr)
-                                if resp.status_code in (403, 405, 501) or not resp.headers.get("content-length"):
-                                    async with hc.stream("GET", new_dl, headers={**_ua_hdr, "Range": "bytes=0-0"}) as gresp:
-                                        st_code = gresp.status_code
-                                        hdrs = dict(gresp.headers)
-                                else:
-                                    st_code = resp.status_code
-                                    hdrs = dict(resp.headers)
+                                for _cand in _probe_candidates:
+                                    resp = await hc.head(new_dl, headers=_cand)
+                                    if resp.status_code in (400, 401, 403, 405, 406, 501) or not resp.headers.get("content-length"):
+                                        async with hc.stream("GET", new_dl, headers={**_cand, "Range": "bytes=0-0"}) as gresp:
+                                            st_code = gresp.status_code
+                                            hdrs = dict(gresp.headers)
+                                    else:
+                                        st_code = resp.status_code
+                                        hdrs = dict(resp.headers)
+                                    _ct_chk = str(hdrs.get("content-type") or "").split(";")[0].strip().lower()
+                                    if st_code < 400 and not _ct_chk.startswith("text/html"):
+                                        _saved_hdrs = {k: v for k, v in _cand.items() if k.lower() in ("user-agent", "referer", "origin", "cookie")}
+                                        break
                             ctype = str(hdrs.get("content-type") or "").split(";")[0].strip().lower()
                             if st_code >= 400 or ctype.startswith("text/html"):
                                 reason = f"HTTP {st_code}" if st_code >= 400 else "URL returned an HTML page instead of a media file"
@@ -3852,24 +3872,22 @@ def register_handlers(bot):
                             cr = hdrs.get("content-range") or ""
                             cr_m = re.search(r"/(\d+)$", cr)
                             fsize = int(cr_m.group(1)) if cr_m else int(hdrs.get("content-length") or existing.get("file_size") or 0)
+                            _set_fields = {
+                                "external_url": new_dl,
+                                "source_type": "external",
+                                "filename": fname,
+                                "mime_type": mime,
+                                "file_size": fsize,
+                                "updated_at": datetime.datetime.utcnow(),
+                            }
+                            _unset_fields = {"gofile_content_id": "", "gofile_file_id": "", "gofile_share_url": ""}
+                            if _saved_hdrs:
+                                _set_fields["external_headers"] = _saved_hdrs
+                            else:
+                                _unset_fields["external_headers"] = ""
                             await files_col.update_one(
                                 {"_id": existing["_id"]},
-                                {
-                                    "$set": {
-                                        "external_url": new_dl,
-                                        "source_type": "external",
-                                        "filename": fname,
-                                        "mime_type": mime,
-                                        "file_size": fsize,
-                                        "updated_at": datetime.datetime.utcnow(),
-                                    },
-                                    "$unset": {
-                                        "external_headers": "",
-                                        "gofile_content_id": "",
-                                        "gofile_file_id": "",
-                                        "gofile_share_url": "",
-                                    },
-                                },
+                                {"$set": _set_fields, "$unset": _unset_fields},
                             )
                             try:
                                 from app.main import _FILE_META_CACHE as _FMC
@@ -4007,18 +4025,38 @@ def register_handlers(bot):
                             disable_web_page_preview=True,
                         )
 
-                    # Case B: External direct download URL
+                    # Case B: External direct download URL (multi-strategy probe + save working headers)
                     import urllib.parse as _up
-                    _ua_hdr = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}
+                    _browser_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                    _ep = _up.urlparse(dl_url)
+                    _orig = f"{_ep.scheme}://{_ep.netloc}" if (_ep.scheme and _ep.netloc) else ""
+                    _probe_candidates = [{"User-Agent": _browser_ua, "Accept": "*/*", "Accept-Encoding": "identity"}]
+                    if (_ep.hostname or "").lower().endswith("gofile.io"):
+                        try:
+                            from app.utils.gofile import get_gofile_download_headers as _gf_dl_h
+                            _gfh = await _gf_dl_h(db=db)
+                            if _gfh.get("Cookie"):
+                                _probe_candidates.insert(0, {**_probe_candidates[0], **_gfh})
+                        except Exception:
+                            pass
+                    if _orig:
+                        _probe_candidates.append({"User-Agent": _browser_ua, "Accept": "*/*", "Accept-Encoding": "identity", "Referer": _orig + "/", "Origin": _orig})
+                    _probe_candidates.append({"User-Agent": "Lavf/60.16.100", "Accept": "*/*", "Accept-Encoding": "identity"})
+                    st_code, hdrs, _saved_hdrs = 0, {}, {}
                     async with httpx.AsyncClient(follow_redirects=True, timeout=15.0) as hc:
-                        resp = await hc.head(dl_url, headers=_ua_hdr)
-                        if resp.status_code in (403, 405, 501) or not resp.headers.get("content-length"):
-                            async with hc.stream("GET", dl_url, headers={**_ua_hdr, "Range": "bytes=0-0"}) as gresp:
-                                st_code = gresp.status_code
-                                hdrs = dict(gresp.headers)
-                        else:
-                            st_code = resp.status_code
-                            hdrs = dict(resp.headers)
+                        for _cand in _probe_candidates:
+                            resp = await hc.head(dl_url, headers=_cand)
+                            if resp.status_code in (400, 401, 403, 405, 406, 501) or not resp.headers.get("content-length"):
+                                async with hc.stream("GET", dl_url, headers={**_cand, "Range": "bytes=0-0"}) as gresp:
+                                    st_code = gresp.status_code
+                                    hdrs = dict(gresp.headers)
+                            else:
+                                st_code = resp.status_code
+                                hdrs = dict(resp.headers)
+                            _ct_chk = str(hdrs.get("content-type") or "").split(";")[0].strip().lower()
+                            if st_code < 400 and not _ct_chk.startswith("text/html"):
+                                _saved_hdrs = {k: v for k, v in _cand.items() if k.lower() in ("user-agent", "referer", "origin", "cookie")}
+                                break
 
                     ctype = str(hdrs.get("content-type") or "").split(";")[0].strip().lower()
                     if st_code >= 400 or ctype.startswith("text/html"):
@@ -4028,7 +4066,7 @@ def register_handlers(bot):
                         )
 
                     cd = hdrs.get("content-disposition") or ""
-                    fn_m = re.search(r'filename\*?=(?:UTF-8'')?"?([^";\r\n]+)"?', cd, re.I)
+                    fn_m = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";\r\n]+)"?', cd, re.I)
                     if fn_m:
                         fname = _up.unquote(fn_m.group(1).strip())
                     else:
@@ -4042,13 +4080,16 @@ def register_handlers(bot):
                     existing = await files_col.find_one({"external_url": dl_url})
                     if existing and existing.get("short_code"):
                         sc = existing["short_code"]
+                        _upd = {"filename": fname, "mime_type": mime, "file_size": fsize}
+                        if _saved_hdrs:
+                            _upd["external_headers"] = _saved_hdrs
                         await files_col.update_one(
                             {"_id": existing["_id"]},
-                            {"$set": {"filename": fname, "mime_type": mime, "file_size": fsize}},
+                            {"$set": _upd},
                         )
                     else:
                         sc = generate_short_code()
-                        await files_col.insert_one({
+                        _new_doc = {
                             "file_id": f"ext_{sc}",
                             "file_unique_id": f"ext_{sc}",
                             "filename": fname,
@@ -4062,7 +4103,11 @@ def register_handlers(bot):
                             "chat_id": 0,
                             "message_id": 0,
                             "external_url": dl_url,
-                        })
+                            "source_type": "external",
+                        }
+                        if _saved_hdrs:
+                            _new_doc["external_headers"] = _saved_hdrs
+                        await files_col.insert_one(_new_doc)
                     try:
                         from app.main import _FILE_META_CACHE as _FMC
                         _FMC.pop(sc, None)

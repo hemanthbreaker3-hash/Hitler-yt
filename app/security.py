@@ -142,8 +142,31 @@ def _is_forbidden_ip(ip_str: str) -> bool:
     )
 
 
-def validate_external_media_url(url: str) -> str:
-    """Guard against SSRF when proxying external_url entries."""
+_CLOUD_METADATA_HOSTS = frozenset({
+    "metadata.google.internal",
+    "metadata.goog",
+    "169.254.169.254",
+    "169.254.170.2",
+    "fd00:ec2::254",
+})
+
+
+def _is_cloud_metadata_ip(ip_str: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    return str(ip) in _CLOUD_METADATA_HOSTS or ip.is_link_local
+
+
+def validate_external_media_url(url: str, *, allow_private: bool = False) -> str:
+    """Guard against SSRF when proxying external_url entries.
+
+    Admin-saved DB media links pass allow_private=True so same-VPS, DuckDNS,
+    Docker, or CGNAT (100.64.0.0/10) download hosts never trigger a false
+    HTTP 403 ("Access Expired" in Movi Player), while cloud metadata endpoints
+    and non-HTTP(S) schemes remain strictly blocked.
+    """
     raw = str(url or "").strip()
     if not raw:
         raise HTTPException(status_code=400, detail="Empty external URL")
@@ -151,21 +174,22 @@ def validate_external_media_url(url: str) -> str:
     if parsed.scheme.lower() not in ("http", "https"):
         raise HTTPException(status_code=400, detail="Unsupported external URL scheme")
     host = (parsed.hostname or "").strip().lower()
-    if not host or host in ("localhost", "ip6-localhost", "metadata.google.internal"):
+    if not host or host in _CLOUD_METADATA_HOSTS:
         raise HTTPException(status_code=403, detail="Blocked external host")
-    if host.endswith(".local") or host.endswith(".internal"):
-        raise HTTPException(status_code=403, detail="Blocked internal host")
+    if not allow_private:
+        if host in ("localhost", "ip6-localhost") or host.endswith(".local") or host.endswith(".internal"):
+            raise HTTPException(status_code=403, detail="Blocked internal host")
     try:
         # Check literal IP directly
-        if _is_forbidden_ip(host):
+        if _is_cloud_metadata_ip(host) or (not allow_private and _is_forbidden_ip(host)):
             raise HTTPException(status_code=403, detail="Blocked external IP address")
     except ValueError:
-        # Domain name: verify resolved addresses are public
+        # Domain name: verify resolved addresses
         try:
             infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
             for info in infos:
                 addr = info[4][0]
-                if _is_forbidden_ip(addr):
+                if _is_cloud_metadata_ip(addr) or (not allow_private and _is_forbidden_ip(addr)):
                     raise HTTPException(status_code=403, detail="Blocked private network address")
         except HTTPException:
             raise
