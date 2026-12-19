@@ -877,10 +877,26 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
                     req_headers[str(_hk)] = str(_hv)
         if request.headers.get("range"):
             req_headers["Range"] = request.headers["range"]
-        _client = _httpx.AsyncClient(follow_redirects=True, timeout=30.0)
+        _client = _httpx.AsyncClient(follow_redirects=True, timeout=_httpx.Timeout(connect=20.0, read=120.0, write=30.0, pool=20.0))
         try:
             _req = _client.build_request(request.method, ext_url, headers=req_headers)
             _resp = await _client.send(_req, stream=True)
+            # Some download hosts reject HEAD with 400/403/405/501 — fall back to 1-byte GET probe
+            if request.method == "HEAD" and _resp.status_code in (400, 403, 405, 501):
+                await _resp.aclose()
+                _probe_hdrs = {**req_headers, "Range": "bytes=0-0"}
+                _req = _client.build_request("GET", ext_url, headers=_probe_hdrs)
+                _resp = await _client.send(_req, stream=True)
+            # Hotlink/Referer retry on 401/403/406 for external download hosts
+            if _resp.status_code in (401, 403, 406) and file_data.get("source_type") != "gofile":
+                from urllib.parse import urlparse as _ext_up
+                _ep = _ext_up(ext_url)
+                if _ep.scheme and _ep.netloc:
+                    await _resp.aclose()
+                    _orig = f"{_ep.scheme}://{_ep.netloc}"
+                    _ref_hdrs = {**req_headers, "Referer": _orig + "/", "Origin": _orig}
+                    _req = _client.build_request(request.method, ext_url, headers=_ref_hdrs)
+                    _resp = await _client.send(_req, stream=True)
             # Instant anytime GoFile refresh when expired on /stream/ or /dl/
             if _resp.status_code in (401, 403, 404, 410) and file_data.get("source_type") == "gofile" and file_data.get("gofile_share_url"):
                 await _resp.aclose()
@@ -904,7 +920,12 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
                 await _resp.aclose()
                 await _client.aclose()
                 logger.warning("external stream failed %s upstream=%s status=%s", short_code, ext_url[:90], _bad_status)
-                raise HTTPException(status_code=410, detail=f"Download link returned HTTP {_bad_status}")
+                # If non-GoFile download link blocks the VPS IP (401/403/406), redirect browser directly
+                # instead of returning 410 "no longer available / expired"
+                if _bad_status in (401, 403, 406) and file_data.get("source_type") != "gofile":
+                    from fastapi.responses import RedirectResponse as _ExtRedir
+                    return _ExtRedir(url=ext_url, status_code=302, headers={"Cache-Control": "no-store"})
+                raise HTTPException(status_code=(502 if _bad_status >= 500 else 410), detail=f"Download link returned HTTP {_bad_status}", headers={"Cache-Control": "no-store"})
             import mimetypes as _mt
             resp_headers = {}
             for _h in ("content-type", "content-length", "content-range", "accept-ranges", "content-disposition"):
@@ -946,7 +967,12 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
             raise
         except Exception as _exc:
             await _client.aclose()
-            raise HTTPException(status_code=410, detail="Download link is dead or unreachable") from _exc
+            logger.warning("external stream exception %s upstream=%s err=%s: %s", short_code, ext_url[:90], type(_exc).__name__, _exc)
+            raise HTTPException(
+                status_code=503,
+                detail=f"Temporary upstream error ({type(_exc).__name__})",
+                headers={"Cache-Control": "no-store", "Retry-After": "2"},
+            ) from _exc
 
     # Views are counted only when playback starts via /api/views/{short_code}.
     # Stream, HEAD and byte-range requests are intentionally not counted.
