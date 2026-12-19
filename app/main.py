@@ -602,6 +602,16 @@ async def watch_page(request: Request, short_code: str):
     if not file_data:
         raise HTTPException(status_code=404, detail="Link not found")
 
+    # Instant anytime refresh for expired GoFile download links on /watch/<short_code>
+    if file_data.get("source_type") == "gofile" and file_data.get("gofile_share_url"):
+        try:
+            from app.utils.gofile import refresh_gofile_file_doc
+            file_data, _gf_ref = await refresh_gofile_file_doc(file_data, db=db, files_col=files_col)
+            if _gf_ref:
+                _FILE_META_CACHE[short_code] = (file_data, time.monotonic())
+        except Exception as _gf_wexc:
+            logger.debug("gofile watch refresh skipped: %s", _gf_wexc)
+
     cf_base = (await get_active_cloudflare_url()) or settings.BASE_URL.rstrip("/")
     player_settings = await get_settings()
 
@@ -846,12 +856,30 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
         from starlette.responses import StreamingResponse
         from starlette.background import BackgroundTask
         req_headers = {}
+        ext_hdrs = file_data.get("external_headers")
+        if isinstance(ext_hdrs, dict):
+            for _hk, _hv in ext_hdrs.items():
+                if _hk and _hv:
+                    req_headers[str(_hk)] = str(_hv)
         if request.headers.get("range"):
             req_headers["Range"] = request.headers["range"]
         _client = _httpx.AsyncClient(follow_redirects=True, timeout=30.0)
         try:
             _req = _client.build_request(request.method, ext_url, headers=req_headers)
             _resp = await _client.send(_req, stream=True)
+            # Instant anytime GoFile refresh when expired on /stream/ or /dl/
+            if _resp.status_code in (401, 403, 404, 410) and file_data.get("source_type") == "gofile" and file_data.get("gofile_share_url"):
+                await _resp.aclose()
+                from app.utils.gofile import refresh_gofile_file_doc
+                file_data, _gf_ref = await refresh_gofile_file_doc(file_data, db=db, files_col=files_col, force=True)
+                if _gf_ref and file_data.get("external_url"):
+                    _FILE_META_CACHE[short_code] = (file_data, time.monotonic())
+                    ext_url = validate_external_media_url(str(file_data["external_url"]))
+                    req_headers = {str(_hk): str(_hv) for _hk, _hv in (file_data.get("external_headers") or {}).items() if _hk and _hv}
+                    if request.headers.get("range"):
+                        req_headers["Range"] = request.headers["range"]
+                    _req = _client.build_request(request.method, ext_url, headers=req_headers)
+                    _resp = await _client.send(_req, stream=True)
             if _resp.status_code >= 400:
                 await _resp.aclose()
                 await _client.aclose()

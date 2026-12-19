@@ -3765,6 +3765,86 @@ def register_handlers(bot):
                     if not base_url:
                         return await status.edit_text("❌ No public website URL configured for watch links.")
 
+                    # Case 0: GoFile share link (e.g. https://gofile.io/d/KaIcv8vA)
+                    from app.utils.gofile import is_gofile_url, resolve_gofile_link
+                    if is_gofile_url(dl_url):
+                        gf = await resolve_gofile_link(dl_url, db=db)
+                        if not gf.get("ok"):
+                            return await status.edit_text(
+                                f"❌ <b>GoFile link is invalid / unreachable</b>\n"
+                                f"Reason: <code>{html.escape(str(gf.get('error') or 'Unknown error'))}</code>\n"
+                                f"Watch link cannot be created.",
+                                parse_mode=ParseMode.HTML,
+                            )
+                        gf_files = gf.get("files") or []
+                        gf_headers = gf.get("headers") or {}
+                        gf_cid = str(gf.get("content_id") or "")
+                        gf_share = str(gf.get("share_url") or dl_url)
+                        lines = [f"✅ <b>GoFile link is valid!</b> ({len(gf_files)} file(s) found)\n"]
+                        for idx, item in enumerate(gf_files[:10], start=1):
+                            fname = str(item.get("name") or "video.mp4")
+                            fsize = int(item.get("size") or 0)
+                            fmime = str(item.get("mime_type") or mimetypes.guess_type(fname)[0] or "video/mp4")
+                            direct_url = str(item.get("direct_url") or "")
+                            gf_fid = str(item.get("id") or f"f{idx}")
+                            existing = await files_col.find_one({"source_type": "gofile", "gofile_content_id": gf_cid, "gofile_file_id": gf_fid})
+                            if not existing:
+                                existing = await files_col.find_one({"external_url": direct_url})
+                            if existing and existing.get("short_code"):
+                                sc = existing["short_code"]
+                                await files_col.update_one(
+                                    {"_id": existing["_id"]},
+                                    {"$set": {
+                                        "filename": fname,
+                                        "mime_type": fmime,
+                                        "file_size": fsize,
+                                        "external_url": direct_url,
+                                        "external_headers": gf_headers,
+                                        "source_type": "gofile",
+                                        "gofile_content_id": gf_cid,
+                                        "gofile_file_id": gf_fid,
+                                        "gofile_share_url": gf_share,
+                                    }},
+                                )
+                            else:
+                                sc = generate_short_code()
+                                await files_col.insert_one({
+                                    "file_id": f"gf_{sc}",
+                                    "file_unique_id": f"gf_{gf_cid}_{gf_fid}",
+                                    "filename": fname,
+                                    "mime_type": fmime,
+                                    "file_size": fsize,
+                                    "uploader_id": user.id,
+                                    "created_at": datetime.datetime.utcnow(),
+                                    "expiry_time": None,
+                                    "access_count": 0,
+                                    "short_code": sc,
+                                    "chat_id": 0,
+                                    "message_id": 0,
+                                    "external_url": direct_url,
+                                    "external_headers": gf_headers,
+                                    "source_type": "gofile",
+                                    "gofile_content_id": gf_cid,
+                                    "gofile_file_id": gf_fid,
+                                    "gofile_share_url": gf_share,
+                                })
+                            watch_url = f"{base_url}/watch/{sc}"
+                            size_str = format_bytes(fsize) if fsize else "Unknown"
+                            if len(gf_files) > 1:
+                                lines.append(f"<b>{idx}. {html.escape(fname)}</b> ({size_str})")
+                            else:
+                                lines.append(f"📁 File: <code>{html.escape(fname)}</code>\n📦 Size: <code>{size_str}</code>")
+                            lines.append(f"▶️ <b>Watch Link:</b> <code>{html.escape(watch_url)}</code>")
+                            lines.append(f"⬇️ <b>Download Link:</b> <code>{html.escape(direct_url)}</code>\n")
+                        if len(gf_files) > 10:
+                            lines.append(f"<i>…and {len(gf_files) - 10} more file(s) in this GoFile folder.</i>\n")
+                        lines.append("<i>Note: GoFile direct tokens refresh automatically on playback if expired.</i>")
+                        return await status.edit_text(
+                            "\n".join(lines),
+                            parse_mode=ParseMode.HTML,
+                            disable_web_page_preview=True,
+                        )
+
                     # Case A: Own /dl/<short_code> or /stream/<short_code> link
                     own_m = re.search(r"/(?:dl|stream|watch)/([A-Za-z0-9_-]{3,64})(?:[/?#]|$)", dl_url, re.I)
                     if own_m:
@@ -3772,6 +3852,9 @@ def register_handlers(bot):
                         rec = await files_col.find_one({"short_code": sc})
                         if not rec:
                             return await status.edit_text("❌ **Download link is dead** (file not found). Watch link is also dead.")
+                        if rec.get("source_type") == "gofile" and rec.get("gofile_share_url"):
+                            from app.utils.gofile import refresh_gofile_file_doc
+                            rec, _ = await refresh_gofile_file_doc(rec, db=db, files_col=files_col)
                         ext = rec.get("external_url")
                         if ext:
                             async with httpx.AsyncClient(follow_redirects=True, timeout=12.0) as hc:
@@ -8810,5 +8893,18 @@ def register_handlers(bot):
         )
     except Exception as _eb_exc:
         logger.exception("Failed to register /edutbuttons handlers: %s", _eb_exc)
+
+    # ── /gofile [api_token|clear]: configure GoFile API token for instant refresh ──
+    try:
+        from app.utils.gofile import register_gofile_command
+
+        register_gofile_command(
+            bot,
+            db=db,
+            is_admin_user=_is_admin_user,
+        )
+    except Exception as _gf_exc:
+        logger.exception("Failed to register /gofile command: %s", _gf_exc)
+
 
 
