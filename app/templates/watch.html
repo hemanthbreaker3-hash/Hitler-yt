@@ -1333,128 +1333,6 @@
     }
   }
 
-
-  /* v204: Full-Fill Built-in Player (Zero Empty Bars) + JioHotstar-Style Large Bottom Controls */
-  .p4u-stage-outer{width:100%!important;max-width:100%!important}
-  .p4u-stage{
-    position:relative!important;
-    width:100%!important;
-    aspect-ratio:16/9!important;
-    min-height:240px!important;
-    max-height:86dvh!important;
-    background:#000!important;
-    overflow:hidden!important;
-    --v204-fit:cover;
-  }
-  @media(min-width:961px){
-    .p4u-stage:not(:fullscreen):not(:-webkit-full-screen):not(.is-pseudo-fs){
-      min-height:min(66dvh, 580px)!important;
-    }
-  }
-  .p4u-stage movi-player#moviPlayer{
-    position:absolute!important;
-    inset:0!important;
-    width:100%!important;
-    height:100%!important;
-    max-width:none!important;
-    max-height:none!important;
-    object-fit:var(--v204-fit, cover)!important;
-    display:block!important;
-    background:#000!important;
-  }
-  .p4u-stage movi-player#moviPlayer::part(video),
-  .p4u-stage movi-player#moviPlayer::part(canvas){
-    width:100%!important;
-    height:100%!important;
-    object-fit:var(--v204-fit, cover)!important;
-  }
-  .p4u-stage.v204-fit-contain{--v204-fit:contain!important}
-  .p4u-stage.v204-fit-cover{--v204-fit:cover!important}
-
-  /* JioHotstar-Style Spacious Bottom Bar */
-  .v175-custom-bar{
-    gap:12px!important;
-    padding:46px 22px 18px!important;
-    background:linear-gradient(to top, rgba(4,7,16,.97) 0%, rgba(4,7,16,.80) 52%, rgba(4,7,16,.24) 82%, rgba(4,7,16,0) 100%)!important;
-  }
-  .v175-seek-wrap{height:24px!important}
-  .v175-seek-track{
-    height:6px!important;
-    background:rgba(255,255,255,.26)!important;
-    border-radius:999px!important;
-  }
-  .v175-seek-wrap:hover .v175-seek-track,
-  .v175-seek-wrap:active .v175-seek-track{height:8px!important}
-  .v175-seek-fill{
-    background:linear-gradient(90deg,#0f8bff 0%,#38bdf8 55%,#ff7a00 100%)!important;
-    box-shadow:0 0 10px rgba(56,189,248,.45)!important;
-  }
-  .v175-seek-thumb{
-    width:16px!important;
-    height:16px!important;
-    background:#fff!important;
-    border:3px solid #0f8bff!important;
-    box-shadow:0 0 12px rgba(15,139,255,.85)!important;
-  }
-  .v175-row{gap:10px!important}
-  .v175-left,.v175-right{gap:8px!important}
-  .v175-btn{
-    height:44px!important;
-    min-width:44px!important;
-    padding:0 12px!important;
-    border-radius:10px!important;
-    font-size:14px!important;
-    font-weight:700!important;
-  }
-  .v175-btn svg{width:23px!important;height:23px!important}
-  .v175-btn.v175-play-btn{height:46px!important;min-width:46px!important}
-  .v175-btn.v175-play-btn svg{width:28px!important;height:28px!important}
-  .v175-btn.v175-chip{
-    height:40px!important;
-    padding:0 14px!important;
-    font-size:13.5px!important;
-    border-radius:10px!important;
-    background:rgba(255,255,255,.11)!important;
-    border-color:rgba(255,255,255,.22)!important;
-  }
-  .v175-time{
-    font-size:14px!important;
-    font-weight:700!important;
-    padding:0 8px!important;
-    color:#fff!important;
-  }
-  .v175-vol{width:84px!important;height:5px!important;accent-color:#0f8bff!important}
-  .v175-pop{bottom:86px!important}
-
-  .p4u-stage:fullscreen .v175-custom-bar,
-  .p4u-stage:-webkit-full-screen .v175-custom-bar,
-  .p4u-stage.is-pseudo-fs .v175-custom-bar{
-    padding:56px 28px 24px!important;
-    gap:14px!important;
-  }
-  .p4u-stage:fullscreen .v175-btn,
-  .p4u-stage:-webkit-full-screen .v175-btn,
-  .p4u-stage.is-pseudo-fs .v175-btn{
-    height:48px!important;
-    min-width:48px!important;
-    font-size:15px!important;
-  }
-  .p4u-stage:fullscreen .v175-btn svg,
-  .p4u-stage:-webkit-full-screen .v175-btn svg,
-  .p4u-stage.is-pseudo-fs .v175-btn svg{width:26px!important;height:26px!important}
-
-  @media(max-width:768px){
-    .v175-custom-bar{padding:34px 12px 14px!important;gap:9px!important}
-    .v175-seek-wrap{height:22px!important}
-    .v175-seek-track{height:5px!important}
-    .v175-btn{height:38px!important;min-width:38px!important;padding:0 8px!important;font-size:12.5px!important}
-    .v175-btn svg{width:21px!important;height:21px!important}
-    .v175-btn.v175-play-btn svg{width:25px!important;height:25px!important}
-    .v175-btn.v175-chip{height:34px!important;padding:0 10px!important;font-size:12px!important}
-    .v175-time{font-size:12.5px!important;padding:0 4px!important}
-    .v175-pop{bottom:74px!important}
-  }
-
 </style>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
@@ -2109,38 +1987,35 @@ function bindPlayerEvents(el) {
   el.addEventListener('canplay', () => { if (el === activeEl()) { isBuffering = false; cancelSpinShow(); } });
   el.addEventListener('canplaythrough', () => { if (el === activeEl()) { isBuffering = false; cancelSpinShow(); } });
   el.addEventListener('timeupdate', () => { if (el === activeEl()) { const ct = Number(el.currentTime) || 0; if (Math.abs(ct - lastTimeVal) > 0.1) { if (Math.abs(ct - lastTimeVal) > 0.5) stallRetries = 0; lastTimeVal = ct; lastProgressAt = Date.now(); isBuffering = false; cancelSpinShow(); } if (el.paused === false && !recoveryInFlight) scheduleStallRecovery(); } });
-  /* v204: Keep normal Telegram media 100% original; apply external-only error overlay & auto-retry */
-  const _IS_EXT_MEDIA_V204 = {{ (is_external_media if is_external_media is defined else false)|tojson }};
-  if (_IS_EXT_MEDIA_V204) {
-    (function fixMoviErrorOverlay() {
-      try {
-        const sr = el.shadowRoot;
-        if (sr && !sr.getElementById('v203-err-fix')) {
-          const st = document.createElement('style');
-          st.id = 'v203-err-fix';
-          st.textContent = [
-            '.movi-error-overlay, [class*="error-overlay"], [class*="error-screen"], [class*="movi-error"] {',
-            '  z-index: 9999 !important; pointer-events: auto !important;',
-            '}',
-            '.movi-error-overlay button, [class*="error"] button { pointer-events: auto !important; cursor: pointer !important; position: relative !important; z-index: 10000 !important; }',
-            '.movi-controls-overlay { pointer-events: none !important; }',
-            '.movi-controls-overlay button, .movi-controls-overlay input, .movi-controls-overlay [role="slider"], .movi-controls-overlay [class*="bar"], .movi-controls-overlay [class*="control"] { pointer-events: auto !important; }'
-          ].join('\n');
-          sr.appendChild(st);
-        }
-      } catch (_) {}
-    })();
-  }
-  let _v204ExtRetries = 0;
-  el.addEventListener('playing', () => { _v204ExtRetries = 0; });
+  /* v203: Ensure Movi Player error overlay + Retry button are never blocked by controls overlay */
+  (function fixMoviErrorOverlay() {
+    try {
+      const sr = el.shadowRoot;
+      if (sr && !sr.getElementById('v203-err-fix')) {
+        const st = document.createElement('style');
+        st.id = 'v203-err-fix';
+        st.textContent = [
+          '.movi-error-overlay, [class*="error-overlay"], [class*="error-screen"], [class*="movi-error"] {',
+          '  z-index: 9999 !important; pointer-events: auto !important;',
+          '}',
+          '.movi-error-overlay button, [class*="error"] button { pointer-events: auto !important; cursor: pointer !important; position: relative !important; z-index: 10000 !important; }',
+          '.movi-controls-overlay { pointer-events: none !important; }',
+          '.movi-controls-overlay button, .movi-controls-overlay input, .movi-controls-overlay [role="slider"], .movi-controls-overlay [class*="bar"], .movi-controls-overlay [class*="control"] { pointer-events: auto !important; }'
+        ].join('\n');
+        sr.appendChild(st);
+      }
+    } catch (_) {}
+  })();
+  let _v203AutoRetries = 0;
+  el.addEventListener('playing', () => { _v203AutoRetries = 0; });
   el.addEventListener('error', () => {
     if (el !== activeEl()) return;
     clearStallWatch();
     hideLoading();
-    if (_IS_EXT_MEDIA_V204 && _v204ExtRetries < 2) {
-      _v204ExtRetries += 1;
-      const delayMs = _v204ExtRetries * 1500;
-      showToast('Reconnecting external stream (' + _v204ExtRetries + '/2)...');
+    if (_v203AutoRetries < 2) {
+      _v203AutoRetries += 1;
+      const delayMs = _v203AutoRetries * 1500;
+      showToast('Reconnecting stream (' + _v203AutoRetries + '/2)...');
       setTimeout(() => {
         if (el !== activeEl()) return;
         try {
@@ -7702,73 +7577,96 @@ window.__bootMoviPlayer();
 })();
 </script>
 
+{% endblock %}
 
-<!-- V204_HOTSTAR_FILL_AND_TV_KEYS -->
+
+<!-- V199_MOVI_ONLY_TV_ENGINE -->
 <script>
 (function(){
-  const stage = document.getElementById('playerWrapper');
-  const moviEl = document.getElementById('moviPlayer');
-  const aspectBtn = document.getElementById('v175AspectBtn');
-  if (!stage || !moviEl) return;
-
-  // Default to full-bleed cover fill (zero empty bars), toggled cleanly via Fit button
-  let isCover = true;
-  function applyFillMode(cover) {
-    isCover = !!cover;
-    stage.classList.toggle('v204-fit-cover', isCover);
-    stage.classList.toggle('v204-fit-contain', !isCover);
-    stage.style.setProperty('--v204-fit', isCover ? 'cover' : 'contain');
-    moviEl.style.objectFit = isCover ? 'cover' : 'contain';
-    try {
-      const sr = moviEl.shadowRoot;
-      if (sr) {
-        let st = sr.getElementById('v204-movi-fill-style');
-        if (!st) {
-          st = document.createElement('style');
-          st.id = 'v204-movi-fill-style';
-          sr.appendChild(st);
-        }
-        const fitVal = isCover ? 'cover' : 'contain';
-        st.textContent = [
-          ':host, .movi-player-container, .movi-container, [class*="video-container"], [class*="player-wrapper"] {',
-          '  width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; background: #000 !important;',
-          '}',
-          'video, canvas {',
-          '  position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important;',
-          '  max-width: none !important; max-height: none !important; object-fit: ' + fitVal + ' !important;',
-          '}',
-          /* JioHotstar-style larger built-in Movi bottom bar when Movi controls are shown */
-          '[part="controls-bar"], .movi-controls-bar, [class*="controls-bar"], [class*="bottom-bar"] {',
-          '  min-height: 64px !important; padding: 14px 20px 16px !important;',
-          '  background: linear-gradient(to top, rgba(4,7,16,0.96) 0%, rgba(4,7,16,0.75) 55%, transparent 100%) !important;',
-          '}',
-          '[part="controls-bar"] button, .movi-controls-bar button { min-width: 42px !important; min-height: 42px !important; }',
-          '[part="controls-bar"] svg, .movi-controls-bar svg { width: 24px !important; height: 24px !important; }',
-          '[class*="progress-bar"], [class*="seek-bar"] { height: 6px !important; }'
-        ].join('\n');
-      }
-    } catch (_) {}
-    if (aspectBtn) {
-      const lbl = aspectBtn.querySelector('.v175-lbl-desktop');
-      if (lbl) lbl.textContent = isCover ? ' Fill' : ' Fit';
-    }
-  }
-
-  applyFillMode(true);
-  setTimeout(() => applyFillMode(isCover), 350);
-  setTimeout(() => applyFillMode(isCover), 1400);
-  moviEl.addEventListener('loadedmetadata', () => applyFillMode(isCover));
-  if (aspectBtn) {
-    aspectBtn.addEventListener('click', () => {
-      setTimeout(() => {
-        const curFit = (moviEl.style.objectFit || '').toLowerCase();
-        applyFillMode(curFit !== 'contain');
-      }, 40);
-    });
-  }
-
-  // Smart TV Remote / Media Keys
+  const IS_EXT_MEDIA = {{ (is_external_media if is_external_media is defined else false)|tojson }};
+  const EXT_DIRECT_FALLBACK = {{ (external_direct_fallback if external_direct_fallback is defined else '')|tojson }};
   const IS_TV = document.documentElement.classList.contains('is-tv');
+  const moviEl = document.getElementById('moviPlayer');
+  const loadEl = document.getElementById('playerLoading');
+  const wrap = document.getElementById('playerWrapper');
+  if (!moviEl || !wrap) return;
+
+  let playbackStarted = false;
+  let retryCount = 0;
+  let triedDirect = false;
+
+  function clearLoading(){
+    try {
+      if (typeof hideLoading === 'function') hideLoading();
+      else if (loadEl) { loadEl.style.opacity = '0'; loadEl.style.display = 'none'; }
+    } catch (_) {}
+  }
+
+  function toast(msg){
+    try { if (typeof showToast === 'function') showToast(msg); } catch (_) {}
+  }
+
+  function getProxyUrl(){
+    const code = (typeof SHORT_CODE !== 'undefined' && SHORT_CODE) ? SHORT_CODE : '';
+    return code ? (window.location.origin + '/stream/' + code) : '';
+  }
+
+  function reloadInMovi(srcUrl, reason){
+    if (!srcUrl || !moviEl) return;
+    const prevTime = (() => {
+      try { return Number(moviEl.currentTime || 0); } catch (_) { return 0; }
+    })();
+    try {
+      moviEl.style.display = '';
+      if (moviEl.src !== srcUrl) {
+        moviEl.src = srcUrl;
+      } else {
+        const sep = srcUrl.includes('?') ? '&' : '?';
+        moviEl.src = srcUrl + sep + '_r=' + Date.now();
+      }
+      if (typeof moviEl.load === 'function') moviEl.load();
+      if (prevTime > 1) {
+        moviEl.addEventListener('loadedmetadata', () => {
+          try { moviEl.currentTime = prevTime; } catch (_) {}
+        }, { once: true });
+      }
+      if (typeof moviEl.play === 'function') moviEl.play().catch(() => {});
+    } catch (_) {}
+    clearLoading();
+    if (reason) toast(reason);
+  }
+
+  moviEl.addEventListener('loadedmetadata', () => { playbackStarted = true; retryCount = 0; clearLoading(); });
+  moviEl.addEventListener('canplay', () => { playbackStarted = true; clearLoading(); });
+  moviEl.addEventListener('playing', () => { playbackStarted = true; retryCount = 0; clearLoading(); });
+  moviEl.addEventListener('error', () => {
+    const proxyUrl = getProxyUrl();
+    if (retryCount < 2 && proxyUrl) {
+      retryCount++;
+      setTimeout(() => reloadInMovi(proxyUrl, 'Retrying stream in Movi Player…'), 700 * retryCount);
+    } else if (IS_EXT_MEDIA && EXT_DIRECT_FALLBACK && !triedDirect) {
+      triedDirect = true;
+      reloadInMovi(EXT_DIRECT_FALLBACK, 'Loading direct link in Movi Player…');
+    } else {
+      clearLoading();
+      toast('Stream failed to load — tap Retry or Download');
+    }
+  });
+
+  // External download-link watch pages: keep strictly in Movi Player and retry once if stalled > 8s
+  if (IS_EXT_MEDIA) {
+    setTimeout(() => {
+      if (!playbackStarted && retryCount === 0) {
+        const proxyUrl = getProxyUrl();
+        if (proxyUrl) {
+          retryCount++;
+          reloadInMovi(proxyUrl, 'Refreshing stream in Movi Player…');
+        }
+      }
+    }, 8000);
+  }
+
+  // Smart TV Remote / D-Pad controls directly on Movi Player
   document.addEventListener('keydown', (e) => {
     const tag = (e.target && e.target.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
@@ -7782,13 +7680,13 @@ window.__bootMoviPlayer();
     } else if (k === 'MediaFastForward') {
       e.preventDefault();
       try { moviEl.currentTime = (moviEl.currentTime || 0) + 10; } catch (_) {}
-    } else if (IS_TV && (k === 'ArrowLeft' || k === 'ArrowRight') && (e.target === document.body || e.target === moviEl || e.target === stage)) {
+    } else if (IS_TV && (k === 'ArrowLeft' || k === 'ArrowRight') && (e.target === document.body || e.target === moviEl || e.target === wrap)) {
       e.preventDefault();
       const delta = k === 'ArrowRight' ? 10 : -10;
-      try { moviEl.currentTime = Math.max(0, (moviEl.currentTime || 0) + delta); } catch (_) {}
+      try { moviEl.currentTime = Math.max(0, (moviEl.currentTime || 0) + delta); toast((delta > 0 ? '⏩ +' : '⏪ ') + Math.abs(delta) + 's'); } catch (_) {}
+    } else if (k === 'Escape' || k === 'BrowserBack') {
+      if (typeof window.__closeOtherPops === 'function') window.__closeOtherPops('');
     }
   });
 })();
 </script>
-
-{% endblock %}
