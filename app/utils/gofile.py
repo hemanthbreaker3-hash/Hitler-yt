@@ -1,12 +1,18 @@
-"""GoFile link resolver, instant auto-refresh & /gofile API token command (v195).
+"""GoFile link resolver, dynamic X-Website-Token, rate-limit backoff & /gofile command (v196).
 
 Supports public GoFile share links such as:
     https://gofile.io/d/KaIcv8vA
+    https://gofile.io/d/mnK6TpNw
 
 Token priority:
     1. Admin-configured token saved via `/gofile <api_token>` (MongoDB db.site_settings _id="gofile")
     2. `GOFILE_API_TOKEN` environment variable
-    3. Automatic free guest account token from `POST https://api.gofile.io/accounts`
+    3. Automatic guest account token from `POST https://api.gofile.io/accounts` (cached 12h)
+
+Dynamic X-Website-Token:
+    sha256(f"{user_agent}::{language}::{account_token}::{time_window}::{salt}")
+    where time_window = int(time.time() // 14400).
+    Overridable via env vars: GOFILE_USER_AGENT, GOFILE_LANGUAGE, GOFILE_WT_SALT.
 """
 from __future__ import annotations
 
@@ -15,6 +21,7 @@ import hashlib
 import html
 import logging
 import os
+import random
 import re
 import time
 from datetime import datetime, timezone
@@ -25,9 +32,14 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-_GOFILE_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+_DEFAULT_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+_DEFAULT_LANG = "en-US"
+_DEFAULT_WT_SALT = "gf2026x"
+_WT_FALLBACK_STATIC = "4fd6sg89d7s6"
 _GOFILE_ID_RE = re.compile(r"^/d/([A-Za-z0-9_-]{4,32})(?:/|$)")
-_WT_FALLBACK = "4fd6sg89d7s6"
 _VIDEO_EXTS = (".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".ts", ".flv")
 
 _CACHE: dict[str, Any] = {
@@ -35,12 +47,43 @@ _CACHE: dict[str, Any] = {
     "token_at": 0.0,
     "db_token": None,
     "db_token_at": 0.0,
-    "wt": None,
-    "wt_at": 0.0,
+    "wt_static": None,
+    "wt_static_at": 0.0,
+    "rl_until": 0.0,
 }
 
-# Per-share-link refresh locks to prevent thundering herd when concurrent players hit an expired link
 _REFRESH_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+def _get_ua() -> str:
+    return (os.environ.get("GOFILE_USER_AGENT") or _DEFAULT_UA).strip()
+
+
+def _get_lang() -> str:
+    return (os.environ.get("GOFILE_LANGUAGE") or _DEFAULT_LANG).strip()
+
+
+def _get_wt_salt() -> str:
+    return (os.environ.get("GOFILE_WT_SALT") or _DEFAULT_WT_SALT).strip()
+
+
+def generate_website_token(
+    account_token: str,
+    *,
+    user_agent: Optional[str] = None,
+    language: Optional[str] = None,
+    salt: Optional[str] = None,
+    tw_offset: int = 0,
+    now_ts: Optional[float] = None,
+) -> str:
+    """Compute GoFile's dynamic SHA-256 X-Website-Token."""
+    ua = user_agent or _get_ua()
+    lang = language or _get_lang()
+    s = salt or _get_wt_salt()
+    ts = float(now_ts if now_ts is not None else time.time())
+    tw = int(ts // 14400) + int(tw_offset)
+    raw = f"{ua}::{lang}::{account_token}::{tw}::{s}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def _get_refresh_lock(key: str) -> asyncio.Lock:
@@ -65,9 +108,9 @@ def set_runtime_gofile_token(token: Optional[str]) -> None:
     clean = str(token or "").strip() or None
     _CACHE["db_token"] = clean
     _CACHE["db_token_at"] = time.monotonic()
-    # Also reset guest cache so changes take effect immediately
     _CACHE["token"] = None
     _CACHE["token_at"] = 0.0
+    _CACHE["rl_until"] = 0.0
 
 
 async def load_saved_gofile_token(db=None, *, force: bool = False) -> Optional[str]:
@@ -108,29 +151,38 @@ def is_gofile_url(url: str) -> bool:
     return extract_gofile_content_id(url) is not None
 
 
-async def _get_website_token(client: httpx.AsyncClient) -> str:
+async def _get_legacy_static_wt(client: httpx.AsyncClient) -> str:
     now = time.monotonic()
-    if _CACHE["wt"] and (now - _CACHE["wt_at"]) < 21600:
-        return str(_CACHE["wt"])
+    if _CACHE["wt_static"] and (now - _CACHE["wt_static_at"]) < 21600:
+        return str(_CACHE["wt_static"])
+    ua = _get_ua()
     for js_url in (
         "https://gofile.io/dist/js/config.js",
         "https://gofile.io/dist/js/global.js",
     ):
         try:
-            r = await client.get(js_url, headers={"User-Agent": _GOFILE_UA})
+            r = await client.get(js_url, headers={"User-Agent": ua})
             if r.status_code == 200 and r.text:
                 m = re.search(r'appdata\.wt\s*=\s*["\']([^"\']+)["\']', r.text)
                 if not m:
                     m = re.search(r'["\']wt["\']\s*:\s*["\']([A-Za-z0-9_-]{6,32})["\']', r.text)
                 if m:
-                    _CACHE["wt"] = m.group(1)
-                    _CACHE["wt_at"] = now
-                    return str(_CACHE["wt"])
+                    _CACHE["wt_static"] = m.group(1)
+                    _CACHE["wt_static_at"] = now
+                    return str(_CACHE["wt_static"])
         except Exception:
             continue
-    _CACHE["wt"] = _WT_FALLBACK
-    _CACHE["wt_at"] = now
-    return _WT_FALLBACK
+    _CACHE["wt_static"] = _WT_FALLBACK_STATIC
+    _CACHE["wt_static_at"] = now
+    return _WT_FALLBACK_STATIC
+
+
+def _retry_after_seconds(resp: Optional[httpx.Response], attempt: int) -> float:
+    if resp is not None:
+        ra = (resp.headers.get("retry-after") or "").strip()
+        if ra.isdigit():
+            return min(8.0, max(1.0, float(ra)))
+    return min(6.0, 1.5 * (2 ** attempt) + random.uniform(0.2, 0.7))
 
 
 async def _get_account_token(
@@ -139,36 +191,50 @@ async def _get_account_token(
     db=None,
     explicit_token: str = "",
     force_new_guest: bool = False,
-) -> tuple[Optional[str], bool]:
-    """Return (token, is_custom_token). Priority: explicit > /gofile DB > GOFILE_API_TOKEN env > guest."""
+) -> tuple[Optional[str], bool, str]:
+    """Return (token, is_custom_token, error_msg)."""
     tok = (explicit_token or "").strip()
     if tok:
-        return tok, True
+        return tok, True, ""
     db_tok = await load_saved_gofile_token(db)
     if db_tok:
-        return db_tok, True
+        return db_tok, True, ""
     env_tok = (os.environ.get("GOFILE_API_TOKEN") or "").strip()
     if env_tok:
-        return env_tok, True
+        return env_tok, True, ""
 
     now = time.monotonic()
-    if not force_new_guest and _CACHE["token"] and (now - _CACHE["token_at"]) < 14400:
-        return str(_CACHE["token"]), False
-    try:
-        r = await client.post(
-            "https://api.gofile.io/accounts",
-            headers={"User-Agent": _GOFILE_UA, "Accept": "application/json"},
-        )
-        data = r.json() if r.content else {}
-        if r.status_code == 200 and data.get("status") == "ok":
-            new_tok = str((data.get("data") or {}).get("token") or "").strip()
-            if new_tok:
-                _CACHE["token"] = new_tok
-                _CACHE["token_at"] = now
-                return new_tok, False
-    except Exception as exc:
-        logger.warning("gofile: guest token creation failed: %s", exc)
-    return None, False
+    if not force_new_guest and _CACHE["token"] and (now - _CACHE["token_at"]) < 43200:  # 12h cache
+        return str(_CACHE["token"]), False, ""
+
+    ua = _get_ua()
+    last_err = "Could not obtain GoFile guest token."
+    for attempt in range(3):
+        try:
+            r = await client.post(
+                "https://api.gofile.io/accounts",
+                headers={"User-Agent": ua, "Accept": "application/json"},
+            )
+            if r.status_code == 429 or "rateLimit" in (r.text or ""):
+                _CACHE["rl_until"] = time.monotonic() + 30.0
+                last_err = "GoFile rate-limited guest account creation (error-rateLimit)."
+                if attempt < 2:
+                    await asyncio.sleep(_retry_after_seconds(r, attempt))
+                    continue
+                return None, False, last_err
+            data = r.json() if r.content else {}
+            if r.status_code == 200 and data.get("status") == "ok":
+                new_tok = str((data.get("data") or {}).get("token") or "").strip()
+                if new_tok:
+                    _CACHE["token"] = new_tok
+                    _CACHE["token_at"] = time.monotonic()
+                    return new_tok, False, ""
+            last_err = f"GoFile token error: {data.get('status') or f'HTTP {r.status_code}'}"
+        except Exception as exc:
+            last_err = f"GoFile token request failed ({type(exc).__name__})."
+        if attempt < 2:
+            await asyncio.sleep(_retry_after_seconds(None, attempt))
+    return None, False, last_err
 
 
 def _is_video_item(item: dict[str, Any]) -> bool:
@@ -217,7 +283,7 @@ async def resolve_gofile_link(
     db=None,
     password: str = "",
     api_token: str = "",
-    timeout: float = 15.0,
+    timeout: float = 20.0,
 ) -> dict[str, Any]:
     """Validate a GoFile share link and extract direct download URL(s) + streaming headers."""
     content_id = extract_gofile_content_id(url)
@@ -225,77 +291,129 @@ async def resolve_gofile_link(
         return {"ok": False, "error": "Invalid GoFile link format (expected https://gofile.io/d/<id>)."}
 
     share_url = f"https://gofile.io/d/{content_id}"
-    params: dict[str, str] = {}
+    ua = _get_ua()
+    lang = _get_lang()
+    params: dict[str, str] = {
+        "cache": "true",
+        "contentFilter": "",
+        "page": "1",
+        "pageSize": "1000",
+        "sortField": "name",
+        "sortDirection": "1",
+    }
     if password:
         params["password"] = hashlib.sha256(password.encode("utf-8")).hexdigest()
 
     async with httpx.AsyncClient(follow_redirects=True, timeout=timeout) as client:
-        wt = await _get_website_token(client)
+        token, is_custom, tok_err = await _get_account_token(
+            client,
+            db=db,
+            explicit_token=api_token,
+            force_new_guest=False,
+        )
+        if not token:
+            hint = " Set your own token with /gofile <api_token> to bypass guest rate limits." if "rateLimit" in tok_err else ""
+            return {"ok": False, "error": f"{tok_err}{hint}"}
+
+        # Try: (0) current dynamic WT, (1) previous 4h window WT, (2) legacy static WT
         last_err = "Could not resolve GoFile content."
-        for attempt in range(2):
-            token, is_custom = await _get_account_token(
-                client,
-                db=db,
-                explicit_token=api_token,
-                force_new_guest=(attempt == 1),
-            )
-            if not token:
-                return {"ok": False, "error": "Could not obtain GoFile API token."}
+        wt_candidates = [
+            ("dyn0", generate_website_token(token, user_agent=ua, language=lang, tw_offset=0)),
+            ("dyn-1", generate_website_token(token, user_agent=ua, language=lang, tw_offset=-1)),
+            ("static", None),
+        ]
+
+        for label, wt_val in wt_candidates:
+            if wt_val is None:
+                wt_val = await _get_legacy_static_wt(client)
 
             headers = {
-                "User-Agent": _GOFILE_UA,
+                "User-Agent": ua,
                 "Authorization": f"Bearer {token}",
-                "X-Website-Token": wt,
-                "Accept": "application/json",
+                "X-Website-Token": wt_val,
+                "X-BL": lang,
+                "Accept": "*/*",
+                "Origin": "https://gofile.io",
                 "Referer": "https://gofile.io/",
             }
-            try:
-                r = await client.get(
-                    f"https://api.gofile.io/contents/{content_id}",
-                    params=params,
-                    headers=headers,
-                )
-            except Exception as exc:
-                return {"ok": False, "error": f"GoFile API unreachable ({type(exc).__name__})."}
 
-            if r.status_code in (401, 403) and attempt == 0 and not is_custom:
-                continue
+            for rl_attempt in range(3):
+                try:
+                    r = await client.get(
+                        f"https://api.gofile.io/contents/{content_id}",
+                        params=params,
+                        headers=headers,
+                    )
+                except Exception as exc:
+                    last_err = f"GoFile API unreachable ({type(exc).__name__})."
+                    if rl_attempt < 2:
+                        await asyncio.sleep(_retry_after_seconds(None, rl_attempt))
+                        continue
+                    return {"ok": False, "error": last_err}
 
-            try:
-                payload = r.json()
-            except Exception:
-                return {"ok": False, "error": f"Unexpected GoFile response (HTTP {r.status_code})."}
+                try:
+                    payload = r.json()
+                except Exception:
+                    last_err = f"Unexpected GoFile response (HTTP {r.status_code})."
+                    break
 
-            status = str(payload.get("status") or "")
-            if status != "ok":
+                status = str(payload.get("status") or "")
+                if status == "ok":
+                    files = _extract_files_from_data(payload.get("data") or {})
+                    if not files:
+                        return {"ok": False, "error": "No downloadable files found inside this GoFile link."}
+                    stream_headers = {
+                        "Cookie": f"accountToken={token}",
+                        "Referer": "https://gofile.io/",
+                        "User-Agent": ua,
+                    }
+                    return {
+                        "ok": True,
+                        "content_id": content_id,
+                        "share_url": share_url,
+                        "token": token,
+                        "used_custom_token": is_custom,
+                        "wt_mode": label,
+                        "headers": stream_headers,
+                        "primary": files[0],
+                        "files": files,
+                    }
+
+                if status == "error-rateLimit" or r.status_code == 429:
+                    _CACHE["rl_until"] = time.monotonic() + 20.0
+                    last_err = (
+                        "GoFile error: error-rateLimit (guest IP temporarily rate-limited by GoFile). "
+                        "Wait 1–2 minutes or set an API token via /gofile <api_token>."
+                    )
+                    if rl_attempt < 2:
+                        await asyncio.sleep(_retry_after_seconds(r, rl_attempt))
+                        continue
+                    return {"ok": False, "error": last_err}
+
                 if status == "error-passwordRequired":
                     return {"ok": False, "error": "GoFile link is password-protected."}
                 if status == "error-passwordWrong":
                     return {"ok": False, "error": "GoFile password is incorrect."}
                 if status in ("error-notFound", "error-notPublic"):
                     return {"ok": False, "error": f"GoFile link is dead or private ({status})."}
+
+                if status == "error-notPremium":
+                    last_err = (
+                        "GoFile rejected website token (error-notPremium). "
+                        "Set GOFILE_WT_SALT env or configure /gofile <api_token>."
+                    )
+                    break  # Try next WT candidate
+
+                if status == "error-token" and not is_custom:
+                    # Guest token rejected — refresh once
+                    new_tok, _, _ = await _get_account_token(client, db=db, force_new_guest=True)
+                    if new_tok:
+                        token = new_tok
+                        headers["Authorization"] = f"Bearer {token}"
+                        headers["X-Website-Token"] = generate_website_token(token, user_agent=ua, language=lang)
+                        continue
                 last_err = f"GoFile error: {status or f'HTTP {r.status_code}'}"
-                continue
-
-            files = _extract_files_from_data(payload.get("data") or {})
-            if not files:
-                return {"ok": False, "error": "No downloadable files found inside this GoFile link."}
-
-            stream_headers = {
-                "Cookie": f"accountToken={token}",
-                "Referer": "https://gofile.io/",
-                "User-Agent": _GOFILE_UA,
-            }
-            return {
-                "ok": True,
-                "content_id": content_id,
-                "share_url": share_url,
-                "token": token,
-                "used_custom_token": is_custom,
-                "headers": stream_headers,
-                "primary": files[0],
-                "files": files,
-            }
+                break
 
         return {"ok": False, "error": last_err}
 
@@ -304,7 +422,7 @@ async def _is_direct_url_alive(url: str, headers: Optional[dict[str, Any]] = Non
     if not url or not url.startswith(("http://", "https://")):
         return False
     req_hdrs = {str(k): str(v) for k, v in (headers or {}).items() if k and v}
-    req_hdrs.setdefault("User-Agent", _GOFILE_UA)
+    req_hdrs.setdefault("User-Agent", _get_ua())
     try:
         async with httpx.AsyncClient(follow_redirects=True, timeout=timeout) as client:
             r = await client.head(url, headers=req_hdrs)
@@ -326,10 +444,7 @@ async def refresh_gofile_file_doc(
     files_col=None,
     force: bool = False,
 ) -> tuple[Optional[dict[str, Any]], bool]:
-    """Ensure a GoFile-backed file_data dict has a live, non-expired direct download URL.
-
-    Returns (updated_file_data, was_refreshed).
-    """
+    """Ensure a GoFile-backed file_data dict has a live, non-expired direct download URL."""
     if not file_data or file_data.get("source_type") != "gofile":
         return file_data, False
     share_url = str(file_data.get("gofile_share_url") or "").strip()
@@ -344,7 +459,6 @@ async def refresh_gofile_file_doc(
 
     lock_key = f"{share_url}:{file_data.get('gofile_file_id') or ''}"
     async with _get_refresh_lock(lock_key):
-        # Double-check after acquiring lock (another request may have just refreshed DB)
         short_code = str(file_data.get("short_code") or "")
         if files_col is not None and short_code and not force:
             try:
@@ -423,9 +537,10 @@ def register_gofile_command(bot, *, db, is_admin_user) -> None:
             return await message.reply(
                 "<b>🔑 GoFile API Token Settings</b>\n\n"
                 f"• <b>Current Mode:</b> {mode}\n"
-                "• <b>Auto-Refresh:</b> Enabled (expired GoFile watch/download links refresh instantly)\n\n"
+                "• <b>Auto-Refresh:</b> Enabled (expired GoFile watch/download links refresh instantly)\n"
+                "• <b>Website Token:</b> Dynamic SHA-256 + backoff retry\n\n"
                 "<b>Commands:</b>\n"
-                "• <code>/gofile &lt;your_api_token&gt;</code> — Save your GoFile API token\n"
+                "• <code>/gofile &lt;your_api_token&gt;</code> — Save your GoFile API token (bypasses guest rate limits)\n"
                 "• <code>/gofile clear</code> — Remove saved token and use guest tokens",
                 parse_mode=ParseMode.HTML,
             )
@@ -458,7 +573,6 @@ def register_gofile_command(bot, *, db, is_admin_user) -> None:
             upsert=True,
         )
         set_runtime_gofile_token(token)
-        # Try deleting the admin's message containing the raw token for security
         try:
             await message.delete()
         except Exception:
