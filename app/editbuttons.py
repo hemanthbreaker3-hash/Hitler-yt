@@ -11,7 +11,10 @@ from urllib.parse import urlparse
 from bson import ObjectId
 from pyrogram import filters
 from pyrogram.enums import ParseMode
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from app.utils.button_build import (
+    build_button as InlineKeyboardButton,
+    build_markup as InlineKeyboardMarkup,
+)
 
 logger = logging.getLogger(__name__)
 

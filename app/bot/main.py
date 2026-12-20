@@ -6523,22 +6523,22 @@ def register_handlers(bot):
         p = max(1, min(TRAFFIC_TOTAL_PAGES, int(current_page or 1)))
         prev_p = TRAFFIC_TOTAL_PAGES if p <= 1 else p - 1
         next_p = 1 if p >= TRAFFIC_TOTAL_PAGES else p + 1
-        return InlineKeyboardMarkup([
+        return _kb([
             [
-                InlineKeyboardButton("• Overview •" if p == 1 else "Overview", callback_data="traffic:1"),
-                InlineKeyboardButton("• Traffic •" if p == 2 else "Traffic", callback_data="traffic:2"),
+                build_button("• Overview •" if p == 1 else "Overview", callback_data="traffic:1", style="success" if p == 1 else "primary"),
+                build_button("• Traffic •" if p == 2 else "Traffic", callback_data="traffic:2", style="success" if p == 2 else "primary"),
             ],
             [
-                InlineKeyboardButton("• System •" if p == 3 else "System", callback_data="traffic:3"),
-                InlineKeyboardButton("• Database •" if p == 4 else "Database", callback_data="traffic:4"),
+                build_button("• System •" if p == 3 else "System", callback_data="traffic:3", style="success" if p == 3 else "primary"),
+                build_button("• Database •" if p == 4 else "Database", callback_data="traffic:4", style="success" if p == 4 else "primary"),
             ],
             [
-                InlineKeyboardButton("◀ Prev", callback_data=f"traffic:{prev_p}"),
-                InlineKeyboardButton(f"{p}/{TRAFFIC_TOTAL_PAGES}", callback_data=f"traffic:{p}"),
-                InlineKeyboardButton("Next ▶", callback_data=f"traffic:{next_p}"),
+                build_button("◀ Prev", callback_data=f"traffic:{prev_p}", style="primary"),
+                build_button(f"{p}/{TRAFFIC_TOTAL_PAGES}", callback_data=f"traffic:{p}", style="primary"),
+                build_button("Next ▶", callback_data=f"traffic:{next_p}", style="primary"),
             ],
             [
-                InlineKeyboardButton("🔄 Refresh", callback_data=f"traffic:{p}:refresh"),
+                build_button("🔄 Refresh", callback_data=f"traffic:{p}:refresh", style="success"),
             ],
         ])
 

@@ -27,7 +27,10 @@ from urllib.parse import urlparse
 
 from pyrogram import filters
 from pyrogram.enums import ChatMemberStatus, ParseMode
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from app.utils.button_build import (
+    build_button as InlineKeyboardButton,
+    build_markup as InlineKeyboardMarkup,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -87,38 +90,38 @@ _QUALITY_RE = re.compile(
 # Strict Season & Episode patterns (underscore-safe!)
 # Order matters: most specific first.
 _SE_PATTERNS = [
-    # S02E12, S2_E12, S02.E12, S02 - E12, S02EP12, S2 Ep 12
+    # S02E12, S2_E12, S02.E12, S02 - E12, S02EP12, S2 Ep 12, S01E1122
     re.compile(
-        r"(?<![a-z0-9])S(?P<season>\d{1,2})[\s\-_.]*(?:E|EP|Episode)[\s\-_.]*(?P<episode>\d{1,3})(?![0-9])",
+        r"(?<![a-z0-9])S(?P<season>\d{1,2})[\s\-_.]*(?:E|EP|Episode)[\s\-_.]*(?P<episode>\d{1,4})(?![0-9])",
         re.IGNORECASE,
     ),
     # 2nd Season - 12, 2nd Season Episode 12, 3rd Season Ep 05 (MUST precede Season X!)
     re.compile(
-        r"(?<![a-z0-9])(?P<season>\d{1,2})(?:st|nd|rd|th)[\s\-_.]+Season(?:[\s\-_.:|]+(?:Ep(?:isode)?|E)[\s\-_.:]*|[\s\-_.:|]+)(?P<episode>\d{1,3})(?![0-9])",
+        r"(?<![a-z0-9])(?P<season>\d{1,2})(?:st|nd|rd|th)[\s\-_.]+Season(?:[\s\-_.:|]+(?:Ep(?:isode)?|E)[\s\-_.:]*|[\s\-_.:|]+)(?P<episode>\d{1,4})(?![0-9])",
         re.IGNORECASE,
     ),
     # Season 2 Ep 12, Season 02 Episode 12, Season 2 - 12 (never split "Season - 12" into S01E02!)
     re.compile(
-        r"(?<![a-z0-9])Season[\s\-_.:]*(?P<season>\d{1,2})(?:[\s\-_.:|]*(?:Ep(?:isode)?|E)[\s\-_.:]*|[\s\-_.:|]+)(?P<episode>\d{1,3})(?![0-9])",
+        r"(?<![a-z0-9])Season[\s\-_.:]*(?P<season>\d{1,2})(?:[\s\-_.:|]*(?:Ep(?:isode)?|E)[\s\-_.:]*|[\s\-_.:|]+)(?P<episode>\d{1,4})(?![0-9])",
         re.IGNORECASE,
     ),
     # 02x12, 2x12 (avoid 1920x1080!)
     re.compile(
-        r"(?<![a-z0-9])(?P<season>\d{1,2})x(?P<episode>\d{1,3})(?![0-9])",
+        r"(?<![a-z0-9])(?P<season>\d{1,2})x(?P<episode>\d{1,4})(?![0-9])",
         re.IGNORECASE,
     ),
     # S02 - 12 (explicit season + separator + episode number)
     re.compile(
-        r"(?<![a-z0-9])S(?P<season>\d{1,2})\s*[-–—|:]\s*(?P<episode>\d{1,3})(?![0-9pPkK])",
+        r"(?<![a-z0-9])S(?P<season>\d{1,2})\s*[-–—|:]\s*(?P<episode>\d{1,4})(?![0-9pPkK])",
         re.IGNORECASE,
     ),
 ]
 
-# Episode-only fallback (defaults to Season 1)
+# Episode-only fallback (uses rule fallback_season if configured, else defaults to Season 1)
 _EP_ONLY_PATTERNS = [
-    re.compile(r"(?<![a-z0-9])(?:Episode|Ep|E)[\s\-_.:]*(?P<episode>\d{1,3})(?![0-9pPkK])", re.IGNORECASE),
+    re.compile(r"(?<![a-z0-9])(?:Episode|Ep|E)[\s\-_.:]*(?P<episode>\d{1,4})(?![0-9pPkK])", re.IGNORECASE),
     # Fansub style: "Title - 12 (720p)" or "Title - 12 [720p]" or "Title - 12 720p"
-    re.compile(r"\s[-–—]\s*(?P<episode>\d{1,3})(?=\s*(?:[\[\(]|v\d|\d{3,4}p|4k|x26[45]|web|blu|mkv|mp4|$))", re.IGNORECASE),
+    re.compile(r"\s[-–—]\s*(?P<episode>\d{1,4})(?=\s*(?:[\[\(]|v\d|\d{3,4}p|4k|x26[45]|web|blu|mkv|mp4|$))", re.IGNORECASE),
 ]
 
 _SEASON_ONLY_RE = re.compile(
@@ -133,7 +136,7 @@ _LEADING_RELEASE_TAG_RE = re.compile(
 )
 _TRAILING_YEAR_RE = re.compile(r"[\s\-_.]*(?:\(\s*(?:19|20)\d{2}\s*\)|\[\s*(?:19|20)\d{2}\s*\]|(?:19|20)\d{2})\s*$")
 _LEADING_ARTICLE_RE = re.compile(r"^(?:the|a|an)\s+", re.IGNORECASE)
-_GROUP_SE_RE = re.compile(r"^S(\d{1,2})[\s\-_.]*E(\d{1,3})$", re.IGNORECASE)
+_GROUP_SE_RE = re.compile(r"^S(\d{1,2})[\s\-_.]*E(\d{1,4})$", re.IGNORECASE)
 _LABEL_PREFIX_RE = re.compile(
     r"^\s*(?:title|name|anime|show|series|movie|file|filename)\s*[:\-]\s*",
     re.IGNORECASE,
@@ -240,25 +243,51 @@ def _clean_extracted_title(raw_title: str) -> str:
     return s
 
 
+def parse_season_number(raw: Any) -> tuple[Optional[int], bool]:
+    """Parse a fallback season value like '2', 'S02', 'Season 2', or '0'/'none'/'clear' to clear.
+
+    Returns (season_int_or_None, is_valid).
+    """
+    if raw is None:
+        return None, False
+    s = str(raw).strip()
+    if not s:
+        return None, False
+    if s.lower() in ("0", "none", "clear", "off", "null", "remove", "-", "auto"):
+        return None, True
+    m = re.fullmatch(r"(?:(?:fallback|default)\s+)?(?:season[\s\-_.:]*|s)?0*(\d{1,2})", s, re.IGNORECASE)
+    if not m:
+        return None, False
+    val = int(m.group(1))
+    if 1 <= val <= 99:
+        return val, True
+    return None, False
+
+
 def _find_se_in_line(line: str) -> tuple[Optional[int], Optional[int], Optional[re.Match]]:
     for pat in _SE_PATTERNS:
         m = pat.search(line)
         if m:
             s_val = int(m.group("season"))
             e_val = int(m.group("episode"))
-            if 1 <= s_val <= 99 and 0 <= e_val <= 999:
+            if 1 <= s_val <= 99 and 0 <= e_val <= 9999:
                 return s_val, e_val, m
     return None, None, None
 
 
 def _find_ep_only_in_line(line: str) -> tuple[Optional[int], Optional[re.Match]]:
-    for pat in _EP_ONLY_PATTERNS:
+    for idx, pat in enumerate(_EP_ONLY_PATTERNS):
         m = pat.search(line)
         if m:
             e_val = int(m.group("episode"))
-            # Guard against matching a 4-digit year or common video resolutions
-            if 0 <= e_val <= 999 and e_val not in (240, 360, 480, 540, 720):
-                return e_val, m
+            if idx == 0:
+                # Explicit E/Ep/Episode prefix (e.g. E393, E480, E1122): allow all valid episode numbers
+                if 0 <= e_val <= 9999:
+                    return e_val, m
+            else:
+                # Bare fansub "- 12" pattern: guard against years & video resolutions
+                if 0 <= e_val <= 999 and e_val not in (240, 360, 480, 540, 720):
+                    return e_val, m
     return None, None
 
 
@@ -286,6 +315,7 @@ def parse_caption_media_info(caption: str) -> Optional[dict[str, Any]]:
 
     # 1. Try finding explicit Season + Episode on a single line
     season: Optional[int] = None
+    season_explicit: bool = False
     episode: Optional[int] = None
     se_line_idx: Optional[int] = None
     se_match: Optional[re.Match] = None
@@ -294,6 +324,7 @@ def parse_caption_media_info(caption: str) -> Optional[dict[str, Any]]:
         s_val, e_val, m = _find_se_in_line(ln)
         if s_val is not None and e_val is not None:
             season, episode, se_line_idx, se_match = s_val, e_val, idx, m
+            season_explicit = True
             break
 
     # 2. Fallback: Season on one line and Episode on another (multi-line captions)
@@ -309,7 +340,12 @@ def parse_caption_media_info(caption: str) -> Optional[dict[str, Any]]:
             if e_val is not None and episode is None:
                 episode, se_line_idx, se_match = e_val, idx, m
         if episode is not None:
-            season = detected_season if detected_season is not None else 1
+            if detected_season is not None:
+                season = detected_season
+                season_explicit = True
+            else:
+                season = 1
+                season_explicit = False
 
     if season is None or episode is None or se_line_idx is None or se_match is None:
         return None
@@ -358,6 +394,7 @@ def parse_caption_media_info(caption: str) -> Optional[dict[str, Any]]:
         "title": raw_title,
         "norm_title": norm_title,
         "season": season,
+        "season_explicit": season_explicit,
         "episode": episode,
         "group_key": f"S{season:02d}E{episode:02d}",
         "quality": quality,
@@ -466,22 +503,32 @@ def match_rule_for_parsed(parsed: dict[str, Any], rules: list[dict[str, Any]]) -
     return best_rule
 
 
-def parse_manual_rule_entries(raw: str) -> list[tuple[str, str]]:
-    """Parse 1 or UNLIMITED (Name, Page Link) pairs from admin message."""
+def parse_manual_rule_entries(raw: str) -> list[tuple[str, str, Optional[int]]]:
+    """Parse 1 or UNLIMITED (Name, Page Link, Optional Fallback Season) tuples from admin message."""
     text = (raw or "").strip()
     if not text:
         return []
 
-    entries: list[tuple[str, str]] = []
+    entries: list[tuple[str, str, Optional[int]]] = []
     name_matches = list(re.finditer(r"^\s*name\s*[:\-]\s*(.+)$", text, re.IGNORECASE | re.MULTILINE))
     if name_matches:
         for idx, nm in enumerate(name_matches):
             start = nm.end()
             end = name_matches[idx + 1].start() if idx + 1 < len(name_matches) else len(text)
             chunk = text[start:end]
-            lm = re.search(r"^\s*(?:page\s*link|link|url)\s*[:\-]\s*(\S+)$", chunk, re.IGNORECASE | re.MULTILINE)
+            lm = re.search(r"^\s*(?:page\s*link|link|url)\s*[:\-]\s*(\S+)\s*$", chunk, re.IGNORECASE | re.MULTILINE)
             if lm:
-                entries.append((nm.group(1).strip(), lm.group(1).strip()))
+                sm = re.search(
+                    r"^\s*(?:(?:fallback|default)\s*)?season\s*[:\-]\s*(.+?)\s*$",
+                    chunk,
+                    re.IGNORECASE | re.MULTILINE,
+                )
+                fb_season: Optional[int] = None
+                if sm:
+                    s_val, s_ok = parse_season_number(sm.group(1))
+                    if s_ok:
+                        fb_season = s_val
+                entries.append((nm.group(1).strip(), lm.group(1).strip(), fb_season))
         if entries:
             return entries
 
@@ -489,11 +536,19 @@ def parse_manual_rule_entries(raw: str) -> list[tuple[str, str]]:
         ln = line.strip()
         if not ln or "|" not in ln:
             continue
-        left, right = ln.split("|", 1)
-        left = re.sub(r"^\s*name\s*[:\-]\s*", "", left.strip(), flags=re.IGNORECASE).strip()
-        right = re.sub(r"^\s*(?:page\s*link|link|url)\s*[:\-]\s*", "", right.strip(), flags=re.IGNORECASE).strip()
+        parts = [p.strip() for p in ln.split("|")]
+        if len(parts) < 2:
+            continue
+        left = re.sub(r"^\s*name\s*[:\-]\s*", "", parts[0], flags=re.IGNORECASE).strip()
+        right = re.sub(r"^\s*(?:page\s*link|link|url)\s*[:\-]\s*", "", parts[1], flags=re.IGNORECASE).strip()
+        fb_season = None
+        if len(parts) >= 3 and parts[2]:
+            s_raw = re.sub(r"^\s*(?:(?:fallback|default)\s*)?season\s*[:\-]?\s*", "", parts[2], flags=re.IGNORECASE).strip()
+            s_val, s_ok = parse_season_number(s_raw)
+            if s_ok:
+                fb_season = s_val
         if left and right:
-            entries.append((left, right))
+            entries.append((left, right, fb_season))
     return entries
 
 
@@ -620,11 +675,15 @@ async def _render_rules_view(message, db, page_num: int = 1) -> None:
         en = bool(r.get("enabled", True))
         cnt = int(r.get("added_count") or 0)
         last = html.escape(str(r.get("last_match") or "—"))
-        lines.append(f"• {'✅' if en else '⏸'} <b>{nm}</b> → <code>/title/{html.escape(slug)}</code> (Added: {cnt}, Last: {last})")
+        fb_s = r.get("fallback_season")
+        fb_tag = f", Fallback: <b>S{int(fb_s):02d}</b>" if isinstance(fb_s, int) and 1 <= fb_s <= 99 else ""
+        fb_btn_lbl = f"📅 S{int(fb_s):02d}" if isinstance(fb_s, int) and 1 <= fb_s <= 99 else "📅 S--"
+        lines.append(f"• {'✅' if en else '⏸'} <b>{nm}</b> → <code>/title/{html.escape(slug)}</code> (Added: {cnt}, Last: {last}{fb_tag})")
         btns.append([
-            InlineKeyboardButton(f"{'⏸' if en else '▶'} {_safe_short_label(raw_nm, 14)}", callback_data=f"auto:tog_rule:{rid}:{page_num}"),
-            InlineKeyboardButton("✏️ Replace", callback_data=f"auto:rep_rule:{rid}"),
-            InlineKeyboardButton("🗑 Del", callback_data=f"auto:del_rule:{rid}:{page_num}"),
+            InlineKeyboardButton(f"{'⏸' if en else '▶'} {_safe_short_label(raw_nm, 11)}", callback_data=f"auto:tog_rule:{rid}:{page_num}"),
+            InlineKeyboardButton(fb_btn_lbl, callback_data=f"auto:fb_rule:{rid}:{page_num}"),
+            InlineKeyboardButton("✏️", callback_data=f"auto:rep_rule:{rid}"),
+            InlineKeyboardButton("🗑", callback_data=f"auto:del_rule:{rid}:{page_num}"),
         ])
     nav = []
     if page_num > 1:
@@ -746,7 +805,16 @@ async def _process_channel_media(
         season = parsed["season"]
         episode = parsed["episode"]
         quality = parsed["quality"]
-        group_key = parsed["group_key"]
+        fb_season = rule.get("fallback_season")
+        if (not parsed.get("season_explicit")) and isinstance(fb_season, int) and 1 <= fb_season <= 99:
+            season = fb_season
+            logger.info(
+                "automation: caption had no explicit season (found E%s); using fallback season S%02d for %s",
+                episode,
+                season,
+                slug,
+            )
+        group_key = f"S{season:02d}E{episode:02d}"
 
         lock = _get_page_lock(slug)
         async with lock:
@@ -767,6 +835,9 @@ async def _process_channel_media(
             target_group = None
             for g in groups:
                 if not isinstance(g, dict):
+                    continue
+                g_box = str(g.get("box") or "watch").strip().lower()
+                if g_box == "download":
                     continue
                 g_se = _parse_group_se(g.get("name") or "")
                 if g_se == (season, episode) or str(g.get("name") or "").strip().upper() == group_key.upper():
@@ -951,10 +1022,11 @@ def register_automation_handlers(
                 cq.message,
                 "<b>📝 Add Manual Anime Rule(s) — Unlimited</b>\n\n"
                 "Send <b>1 or as many</b> entries as you want in one message:\n\n"
-                "<b>Format 1 (Standard):</b>\n"
-                "<code>Name: The Ramparts of Ice\nPage Link: https://your-site.com/title/the-ramparts-of-ice</code>\n\n"
-                "<b>Format 2 (Bulk Pipe — 1 per line):</b>\n"
-                "<code>The Ramparts of Ice | https://your-site.com/title/the-ramparts-of-ice\nSolo Leveling | /title/solo-leveling</code>\n\n"
+                "<b>Format 1 (Standard — optional Fallback Season):</b>\n"
+                "<code>Name: One Piece\nPage Link: https://your-site.com/title/one-piece\nSeason: 2</code>\n\n"
+                "<b>Format 2 (Bulk Pipe — optional 3rd column for Fallback Season):</b>\n"
+                "<code>One Piece | https://your-site.com/title/one-piece | 2\nSolo Leveling | /title/solo-leveling</code>\n\n"
+                "<i>If a caption only has episode (e.g. <code>E393</code> without season), the page's Fallback Season is used automatically.</i>\n\n"
                 "Detection uses <b>captions only</b>. All rules are monitored automatically.\n"
                 "Send /cancel to abort.",
                 reply_markup=kb,
@@ -1066,6 +1138,78 @@ def register_automation_handlers(
             await _render_rules_view(cq.message, db, pnum)
             return await cq.answer("Rule toggled")
 
+        if data.startswith("auto:fb_rule:"):
+            from bson import ObjectId
+            parts = data.split(":")
+            rid = parts[2]
+            pnum = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 1
+            try:
+                doc = await db.automation_rules.find_one({"_id": ObjectId(rid)})
+            except Exception:
+                doc = None
+            if not doc:
+                return await cq.answer("Rule not found", show_alert=True)
+            cur_fb = doc.get("fallback_season")
+            cur_fb_txt = f"<b>S{int(cur_fb):02d}</b>" if isinstance(cur_fb, int) and 1 <= cur_fb <= 99 else "<i>None (defaults to S01)</i>"
+            _AWAITING_INPUT[user.id] = {
+                "step": "set_fallback_season",
+                "rule_id": rid,
+                "page_num": pnum,
+                "rule_name": str(doc.get("name") or doc.get("slug") or ""),
+            }
+            kb = InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton("S01", callback_data=f"auto:set_fb:{rid}:1:{pnum}"),
+                    InlineKeyboardButton("S02", callback_data=f"auto:set_fb:{rid}:2:{pnum}"),
+                    InlineKeyboardButton("S03", callback_data=f"auto:set_fb:{rid}:3:{pnum}"),
+                    InlineKeyboardButton("S04", callback_data=f"auto:set_fb:{rid}:4:{pnum}"),
+                    InlineKeyboardButton("S05", callback_data=f"auto:set_fb:{rid}:5:{pnum}"),
+                ],
+                [
+                    InlineKeyboardButton("✖ Clear Fallback", callback_data=f"auto:set_fb:{rid}:0:{pnum}"),
+                    InlineKeyboardButton("⬅ Back", callback_data=f"auto:list_rules:{pnum}"),
+                ],
+            ])
+            await _safe_edit(
+                cq.message,
+                f"<b>📅 Fallback Season for Page</b>\n"
+                f"• <b>Rule:</b> {html.escape(str(doc.get('name') or ''))}\n"
+                f"• <b>Page:</b> <code>/title/{html.escape(str(doc.get('slug') or ''))}</code>\n"
+                f"• <b>Current Fallback Season:</b> {cur_fb_txt}\n\n"
+                "When a file caption has only an episode (e.g. <code>E393</code>) and NO season, this fallback season will be used automatically.\n\n"
+                "Tap a quick season button below or send any season number (<code>1</code>–<code>99</code>, e.g. <code>2</code> or <code>S06</code>).\n"
+                "Send <code>0</code> / <code>clear</code> to remove, or /cancel to abort.",
+                reply_markup=kb,
+                parse_mode=ParseMode.HTML,
+            )
+            return await cq.answer()
+
+        if data.startswith("auto:set_fb:"):
+            from bson import ObjectId
+            parts = data.split(":")
+            rid = parts[2]
+            s_num = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 0
+            pnum = int(parts[4]) if len(parts) > 4 and parts[4].isdigit() else 1
+            _AWAITING_INPUT.pop(user.id, None)
+            try:
+                oid = ObjectId(rid)
+                if 1 <= s_num <= 99:
+                    await db.automation_rules.update_one(
+                        {"_id": oid},
+                        {"$set": {"fallback_season": s_num, "updated_at": datetime.now(timezone.utc)}},
+                    )
+                    toast = f"Fallback season set to S{s_num:02d}"
+                else:
+                    await db.automation_rules.update_one(
+                        {"_id": oid},
+                        {"$unset": {"fallback_season": ""}, "$set": {"updated_at": datetime.now(timezone.utc)}},
+                    )
+                    toast = "Fallback season cleared"
+            except Exception:
+                toast = "Rule not found"
+            await _render_rules_view(cq.message, db, pnum)
+            return await cq.answer(toast)
+
         if data.startswith("auto:rep_rule:"):
             from bson import ObjectId
             rid = data.split(":", 2)[2]
@@ -1075,21 +1219,24 @@ def register_automation_handlers(
                 doc = None
             if not doc:
                 return await cq.answer("Rule not found", show_alert=True)
+            cur_fb = doc.get("fallback_season")
+            fb_line = f" | Fallback: <b>S{int(cur_fb):02d}</b>" if isinstance(cur_fb, int) and 1 <= cur_fb <= 99 else ""
             _AWAITING_INPUT[user.id] = {
                 "step": "manual_replace",
                 "rule_id": rid,
                 "old_name": str(doc.get("name") or ""),
                 "old_link": str(doc.get("page_link") or f"/title/{doc.get('slug') or ''}"),
                 "old_slug": str(doc.get("slug") or ""),
+                "old_fallback_season": cur_fb if isinstance(cur_fb, int) and 1 <= cur_fb <= 99 else None,
             }
             kb = InlineKeyboardMarkup([[InlineKeyboardButton("⬅ Back", callback_data="auto:list_rules:1")]])
             await _safe_edit(
                 cq.message,
                 f"<b>✏️ Replace Manual Rule</b>\n"
-                f"Current: <b>{html.escape(str(doc.get('name') or ''))}</b> → <code>/title/{html.escape(str(doc.get('slug') or ''))}</code>\n\n"
-                "Send new <b>Name</b>, new <b>Page Link</b>, or both:\n"
-                "<code>Name: New Anime Name\nPage Link: https://your-site.com/title/new-anime-slug</code>\n"
-                "<i>Tip: Sending only one field keeps the other unchanged.</i>\n\n"
+                f"Current: <b>{html.escape(str(doc.get('name') or ''))}</b> → <code>/title/{html.escape(str(doc.get('slug') or ''))}</code>{fb_line}\n\n"
+                "Send new <b>Name</b>, <b>Page Link</b>, <b>Season</b> (fallback), or any combination:\n"
+                "<code>Name: New Anime Name\nPage Link: https://your-site.com/title/new-anime-slug\nSeason: 2</code>\n"
+                "<i>Tip: Sending only one field keeps the others unchanged. Use Season: 0 to clear fallback season.</i>\n\n"
                 "Send /cancel to abort.",
                 reply_markup=kb,
                 parse_mode=ParseMode.HTML,
@@ -1155,11 +1302,15 @@ def register_automation_handlers(
                 slug = str(r.get("slug") or "")
                 raw_nm = str(r.get("name") or slug)
                 en = bool(r.get("enabled", True))
-                lines.append(f"• {'✅' if en else '⏸'} <b>{html.escape(raw_nm)}</b> → <code>/title/{html.escape(slug)}</code>")
+                fb_s = r.get("fallback_season")
+                fb_tag = f" [Fallback: <b>S{int(fb_s):02d}</b>]" if isinstance(fb_s, int) and 1 <= fb_s <= 99 else ""
+                fb_btn_lbl = f"📅 S{int(fb_s):02d}" if isinstance(fb_s, int) and 1 <= fb_s <= 99 else "📅 S--"
+                lines.append(f"• {'✅' if en else '⏸'} <b>{html.escape(raw_nm)}</b> → <code>/title/{html.escape(slug)}</code>{fb_tag}")
                 btns.append([
-                    InlineKeyboardButton(f"{'⏸' if en else '▶'} {_safe_short_label(raw_nm, 14)}", callback_data=f"auto:tog_rule:{rid}:1"),
-                    InlineKeyboardButton("✏️ Replace", callback_data=f"auto:rep_rule:{rid}"),
-                    InlineKeyboardButton("🗑 Del", callback_data=f"auto:del_rule:{rid}:1"),
+                    InlineKeyboardButton(f"{'⏸' if en else '▶'} {_safe_short_label(raw_nm, 11)}", callback_data=f"auto:tog_rule:{rid}:1"),
+                    InlineKeyboardButton(fb_btn_lbl, callback_data=f"auto:fb_rule:{rid}:1"),
+                    InlineKeyboardButton("✏️", callback_data=f"auto:rep_rule:{rid}"),
+                    InlineKeyboardButton("🗑", callback_data=f"auto:del_rule:{rid}:1"),
                 ])
             btns.append([InlineKeyboardButton("🎬 All Rules", callback_data="auto:list_rules:1")])
             return await message.reply("\n".join(lines), reply_markup=InlineKeyboardMarkup(btns), parse_mode=ParseMode.HTML)
@@ -1233,16 +1384,71 @@ def register_automation_handlers(
                 parse_mode=ParseMode.HTML,
             )
 
+        if step == "set_fallback_season":
+            from bson import ObjectId
+            s_val, s_ok = parse_season_number(raw)
+            if not s_ok:
+                return await message.reply(
+                    "❌ Invalid season. Send a number from <code>1</code> to <code>99</code> (e.g. <code>2</code> or <code>S02</code>), or <code>0</code> / <code>clear</code> to remove (or /cancel):",
+                    parse_mode=ParseMode.HTML,
+                )
+            rid = state.get("rule_id")
+            pnum = int(state.get("page_num") or 1)
+            rname = str(state.get("rule_name") or "Rule")
+            _AWAITING_INPUT.pop(user.id, None)
+            now_dt = datetime.now(timezone.utc)
+            if s_val is not None:
+                await db.automation_rules.update_one(
+                    {"_id": ObjectId(rid)},
+                    {"$set": {"fallback_season": s_val, "updated_at": now_dt}},
+                )
+                msg_txt = (
+                    f"✅ <b>Fallback Season Updated</b>\n"
+                    f"• <b>Rule:</b> {html.escape(rname)}\n"
+                    f"• <b>Fallback Season:</b> <code>S{s_val:02d}</code>\n\n"
+                    "Captions with only episode (e.g. <code>E393</code>) will now automatically use this season."
+                )
+            else:
+                await db.automation_rules.update_one(
+                    {"_id": ObjectId(rid)},
+                    {"$unset": {"fallback_season": ""}, "$set": {"updated_at": now_dt}},
+                )
+                msg_txt = (
+                    f"✅ <b>Fallback Season Cleared</b>\n"
+                    f"• <b>Rule:</b> {html.escape(rname)}\n"
+                    "Captions without a season will default to <code>S01</code>."
+                )
+            return await message.reply(
+                msg_txt,
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("🎬 Manage Rules", callback_data=f"auto:list_rules:{pnum}")],
+                    [InlineKeyboardButton("⬅ Menu", callback_data="auto:menu")],
+                ]),
+                parse_mode=ParseMode.HTML,
+            )
+
         if step == "manual_replace":
             from bson import ObjectId
             name_m = re.search(r"^\s*name\s*[:\-]\s*(.+)$", raw, re.IGNORECASE | re.MULTILINE)
-            link_m = re.search(r"^\s*(?:page\s*link|link|url)\s*[:\-]\s*(\S+)$", raw, re.IGNORECASE | re.MULTILINE)
-            pipe_entries = parse_manual_rule_entries(raw) if not (name_m or link_m) else []
+            link_m = re.search(r"^\s*(?:page\s*link|link|url)\s*[:\-]\s*(\S+)\s*$", raw, re.IGNORECASE | re.MULTILINE)
+            season_m = re.search(r"^\s*(?:(?:fallback|default)\s*)?season\s*[:\-]\s*(.+?)\s*$", raw, re.IGNORECASE | re.MULTILINE)
+            pipe_entries = parse_manual_rule_entries(raw) if not (name_m or link_m or season_m) else []
+            fb_season = state.get("old_fallback_season")
             if pipe_entries:
-                name, page_link = pipe_entries[0]
+                name, page_link, p_fb = pipe_entries[0]
+                if p_fb is not None:
+                    fb_season = p_fb
             else:
                 name = name_m.group(1).strip() if name_m else str(state.get("old_name") or "")
                 page_link = link_m.group(1).strip() if link_m else str(state.get("old_link") or "")
+                if season_m:
+                    s_val, s_ok = parse_season_number(season_m.group(1))
+                    if not s_ok:
+                        return await message.reply(
+                            "❌ Invalid Season value. Use <code>1</code>–<code>99</code> (e.g. <code>Season: 2</code>) or <code>Season: 0</code> to clear.",
+                            parse_mode=ParseMode.HTML,
+                        )
+                    fb_season = s_val
 
             if not name or not page_link:
                 return await message.reply(
@@ -1274,31 +1480,35 @@ def register_automation_handlers(
             now_dt = datetime.now(timezone.utc)
             oid = ObjectId(replace_rid)
             clash = await db.automation_rules.find_one({"slug": slug, "norm_name": norm_name, "_id": {"$ne": oid}})
+            _fb_set = {"fallback_season": fb_season} if isinstance(fb_season, int) and 1 <= fb_season <= 99 else {}
+            _fb_unset = {} if _fb_set else {"fallback_season": ""}
             if clash:
                 await db.automation_rules.delete_one({"_id": oid})
-                await db.automation_rules.update_one(
-                    {"_id": clash["_id"]},
-                    {"$set": {"name": name, "page_link": page_link, "enabled": True, "added_by": user.id, "updated_at": now_dt}},
-                )
+                _op: dict[str, Any] = {"$set": {"name": name, "page_link": page_link, "enabled": True, "added_by": user.id, "updated_at": now_dt, **_fb_set}}
+                if _fb_unset:
+                    _op["$unset"] = _fb_unset
+                await db.automation_rules.update_one({"_id": clash["_id"]}, _op)
             else:
-                await db.automation_rules.update_one(
-                    {"_id": oid},
-                    {
-                        "$set": {
-                            "name": name,
-                            "norm_name": norm_name,
-                            "slug": slug,
-                            "page_link": page_link,
-                            "enabled": True,
-                            "added_by": user.id,
-                            "updated_at": now_dt,
-                        }
-                    },
-                )
+                _op = {
+                    "$set": {
+                        "name": name,
+                        "norm_name": norm_name,
+                        "slug": slug,
+                        "page_link": page_link,
+                        "enabled": True,
+                        "added_by": user.id,
+                        "updated_at": now_dt,
+                        **_fb_set,
+                    }
+                }
+                if _fb_unset:
+                    _op["$unset"] = _fb_unset
+                await db.automation_rules.update_one({"_id": oid}, _op)
+            fb_info = f"\n• <b>Fallback Season:</b> <code>S{fb_season:02d}</code>" if _fb_set else ""
             return await message.reply(
                 f"✅ <b>Manual Rule Replaced</b>\n"
                 f"• <b>Name:</b> {html.escape(name)}\n"
-                f"• <b>Page Slug:</b> <code>/title/{html.escape(slug)}</code>\n"
+                f"• <b>Page Slug:</b> <code>/title/{html.escape(slug)}</code>{fb_info}\n"
                 f"• <b>Mode:</b> Caption-only detection (watch links only)",
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("🎬 Manage Rules", callback_data="auto:list_rules:1")],
@@ -1321,7 +1531,7 @@ def register_automation_handlers(
             saved = []
             errors = []
             now_dt = datetime.now(timezone.utc)
-            for name, page_link in entries:
+            for name, page_link, fb_season in entries:
                 slug = extract_slug_from_page_link(page_link)
                 if not slug:
                     errors.append(f"{html.escape(name)} — invalid link")
@@ -1334,31 +1544,35 @@ def register_automation_handlers(
                 if not norm_name:
                     errors.append(f"{html.escape(name)} — invalid name")
                     continue
+                set_doc: dict[str, Any] = {
+                    "name": name,
+                    "norm_name": norm_name,
+                    "slug": slug,
+                    "page_link": page_link,
+                    "enabled": True,
+                    "added_by": user.id,
+                    "updated_at": now_dt,
+                }
+                if isinstance(fb_season, int) and 1 <= fb_season <= 99:
+                    set_doc["fallback_season"] = fb_season
                 await db.automation_rules.update_one(
                     {"slug": slug, "norm_name": norm_name},
                     {
-                        "$set": {
-                            "name": name,
-                            "norm_name": norm_name,
-                            "slug": slug,
-                            "page_link": page_link,
-                            "enabled": True,
-                            "added_by": user.id,
-                            "updated_at": now_dt,
-                        },
+                        "$set": set_doc,
                         "$setOnInsert": {"created_at": now_dt, "added_count": 0},
                     },
                     upsert=True,
                 )
-                saved.append((name, slug))
+                saved.append((name, slug, fb_season))
 
             if saved:
                 _AWAITING_INPUT.pop(user.id, None)
             lines = []
             if saved:
                 lines.append(f"✅ <b>Saved {len(saved)} Manual Rule(s)</b> (ALL monitored automatically):")
-                for nm, sl in saved[:15]:
-                    lines.append(f"• <b>{html.escape(nm)}</b> → <code>/title/{html.escape(sl)}</code>")
+                for nm, sl, fb_s in saved[:15]:
+                    fb_note = f" [Fallback: <b>S{fb_s:02d}</b>]" if isinstance(fb_s, int) and 1 <= fb_s <= 99 else ""
+                    lines.append(f"• <b>{html.escape(nm)}</b> → <code>/title/{html.escape(sl)}</code>{fb_note}")
                 if len(saved) > 15:
                     lines.append(f"• …and {len(saved) - 15} more")
             if errors:

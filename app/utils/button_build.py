@@ -42,23 +42,59 @@ def infer_button_style(
     text: str,
     callback_data: str | None = None,
     url: str | None = None,
-) -> str | None:
-    """Infer a native Telegram button style (primary/success/danger) from label/action."""
+) -> str:
+    """Infer a native Telegram button style (primary/success/danger) — always returns a style."""
     t = (text or "").lower()
     c = (callback_data or "").lower()
-    if any(k in t for k in ("delete", "remove", "cancel", "disable", "ban", "clear", "trash", "off", "🔴", "🗑", "❌")) or any(
-        k in c for k in ("del", "delete", "remove", "cancel", "clear")
-    ):
+    if any(
+        k in t
+        for k in (
+            "delete",
+            "remove",
+            "cancel",
+            "close",
+            "disable",
+            "ban",
+            "clear",
+            "trash",
+            "pause",
+            "stop",
+            "all off",
+            "🔴",
+            "🗑",
+            "❌",
+            "✖",
+            "⏸",
+        )
+    ) or any(k in c for k in ("del", "delete", "remove", "cancel", "clear", "close")):
         return "danger"
-    if any(k in t for k in ("add", "save", "enable", "download", "done", "confirm", "refresh", "post to", "bold: on", "retry", "🟢", "✅", "➕", "⚡", "📥", "⬇")) or any(
-        k in c for k in ("confirm", "add", "save", "enable", "refresh")
-    ):
+    if any(
+        k in t
+        for k in (
+            "add",
+            "save",
+            "enable",
+            "download",
+            "done",
+            "confirm",
+            "refresh",
+            "post to",
+            "bold: on",
+            "all on",
+            "retry",
+            "resume",
+            "yes,",
+            "🟢",
+            "✅",
+            "➕",
+            "⚡",
+            "📥",
+            "⬇",
+            "🔄",
+        )
+    ) or any(k in c for k in ("confirm", "add", "save", "enable", "refresh")):
         return "success"
-    if any(k in t for k in ("watch", "open", "channel", "font", "back", "help", "search", "panel", "settings", "edit", "next", "prev", "get file", "🍿", "▶", "📢", "🔤", "⬅", "🌐", "🛠", "✏")):
-        return "primary"
-    if url:
-        return "primary"
-    return None
+    return "primary"
 
 
 def build_button(
@@ -98,8 +134,16 @@ def build_markup(rows: list[list[Any]]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
+def _is_inline_markup(reply_markup: Any) -> bool:
+    if reply_markup is None or isinstance(reply_markup, type):
+        return False
+    if hasattr(reply_markup, "inline_keyboard"):
+        return True
+    return isinstance(reply_markup, (InlineKeyboardMarkup, list, tuple))
+
+
 def serialize_inline_keyboard(rows: list[list[Any]] | InlineKeyboardMarkup | None) -> list[list[dict[str, Any]]]:
-    """Convert button dicts or InlineKeyboardButton rows into Telegram Bot API JSON."""
+    """Convert button dicts or InlineKeyboardButton rows into Telegram Bot API JSON with styles."""
     if rows is None or isinstance(rows, type):
         return []
     raw_rows = getattr(rows, "inline_keyboard", rows)
@@ -150,14 +194,23 @@ def serialize_inline_keyboard(rows: list[list[Any]] | InlineKeyboardMarkup | Non
 
 
 def parse_button_lines(raw_text: str) -> tuple[list[list[dict[str, Any]]], str | None]:
-    """Parse lines like: B1{blue}: BUTTON NAME : BUTTON URL -r1"""
+    """Parse lines with optional {blue}/{green}/{red}/{primary}/{success}/{danger} anywhere on the line.
+
+    Supported formats:
+      B1{blue}: BUTTON NAME : https://example.com -r1
+      B1: {green} BUTTON NAME : https://example.com
+      {red} BUTTON NAME : https://example.com -r2
+      BUTTON NAME {blue} : https://example.com
+      BUTTON NAME : https://example.com
+    """
     lines = [ln.strip() for ln in (raw_text or "").splitlines() if ln.strip()]
     if not lines:
         return [], "No button lines found."
 
     row_buckets: dict[int, list[dict[str, Any]]] = {}
     auto_row = 1000
-    line_re = re.compile(r"^(?:B\d+\s*)?(?:\{\s*([a-zA-Z]+)\s*\})?\s*:\s*(.+)$", re.I)
+    prefix_re = re.compile(r"^(?:B\d+\s*)?(?:\{\s*([a-zA-Z]+)\s*\}\s*)?:\s*(.+)$", re.I)
+    any_color_tag_re = re.compile(r"\{\s*([a-zA-Z]+)\s*\}")
     row_flag_re = re.compile(r"(?:^|\s)-r\s*(\d+)\s*$", re.I)
     url_split_re = re.compile(r"\s*:\s*(?=(?:https?|tg)://)", re.I)
 
@@ -171,7 +224,7 @@ def parse_button_lines(raw_text: str) -> tuple[list[list[dict[str, Any]]], str |
 
         style = None
         rest = ln
-        m_prefix = line_re.match(ln)
+        m_prefix = prefix_re.match(ln)
         if m_prefix:
             color_raw = (m_prefix.group(1) or "").strip().lower()
             if color_raw:
@@ -188,10 +241,28 @@ def parse_button_lines(raw_text: str) -> tuple[list[list[dict[str, Any]]], str |
             return [], f"Line {idx}: invalid format. Use:\n<code>B{idx}{{blue}}: BUTTON NAME : https://example.com</code>"
         btn_name = parts[0].strip()
         btn_url = parts[1].strip()
+
+        # Also support {color} placed anywhere in the button name or after the URL
+        if not style:
+            m_tag = any_color_tag_re.search(btn_name) or any_color_tag_re.search(btn_url)
+            if m_tag:
+                color_raw = m_tag.group(1).strip().lower()
+                style = normalize_btn_style(color_raw)
+                if not style:
+                    return [], (
+                        f"Line {idx}: unsupported color <code>{{{html.escape(color_raw)}}}</code>. "
+                        "Use <code>{blue}</code>, <code>{green}</code>, or <code>{red}</code>."
+                    )
+        btn_name = re.sub(r"\s+", " ", any_color_tag_re.sub(" ", btn_name)).strip()
+        btn_url = any_color_tag_re.sub("", btn_url).strip()
+
         if not btn_name:
             return [], f"Line {idx}: button name cannot be empty."
         if not re.match(r"^(?:https?|tg)://\S+$", btn_url, re.I):
             return [], f"Line {idx}: invalid URL <code>{html.escape(btn_url)}</code>."
+
+        if not style:
+            style = infer_button_style(btn_name, url=btn_url)
 
         target_row = row_num if row_num is not None else (auto_row := auto_row + 1)
         row_buckets.setdefault(target_row, []).append({
@@ -344,8 +415,20 @@ def install_bot_api_colored_buttons(client: Any, bot_token: str) -> None:
     orig_edit_text = client.edit_message_text
     orig_edit_markup = client.edit_message_reply_markup
 
+    async def _post_bot_api(method: str, payload: dict[str, Any], inline_kb: list[list[dict[str, Any]]]) -> dict[str, Any]:
+        async with httpx.AsyncClient(timeout=15.0) as hc:
+            resp = await hc.post(f"https://api.telegram.org/bot{bot_token}/{method}", json=payload)
+            data = resp.json()
+            if not data.get("ok") and inline_kb and "style" in str(data.get("description") or "").lower():
+                for r in inline_kb:
+                    for it in r:
+                        it.pop("style", None)
+                resp2 = await hc.post(f"https://api.telegram.org/bot{bot_token}/{method}", json=payload)
+                data = resp2.json()
+            return data
+
     async def _colored_send_message(chat_id, text, *args, reply_markup=None, parse_mode=None, disable_web_page_preview=None, reply_to_message_id=None, **kwargs):
-        if isinstance(reply_markup, (InlineKeyboardMarkup, list, tuple)) and not args and not kwargs.get("entities"):
+        if _is_inline_markup(reply_markup) and not args and not kwargs.get("entities"):
             inline_kb = serialize_inline_keyboard(reply_markup)
             if inline_kb:
                 send_txt, pm = _resolve_bot_api_parse_mode(str(text or ""), parse_mode)
@@ -361,9 +444,7 @@ def install_bot_api_colored_buttons(client: Any, bot_token: str) -> None:
                 if reply_to_message_id is not None:
                     payload["reply_parameters"] = {"message_id": int(reply_to_message_id)}
                 try:
-                    async with httpx.AsyncClient(timeout=15.0) as hc:
-                        resp = await hc.post(f"https://api.telegram.org/bot{bot_token}/sendMessage", json=payload)
-                        data = resp.json()
+                    data = await _post_bot_api("sendMessage", payload, inline_kb)
                     if data.get("ok"):
                         return _BotApiMsgProxy(client, bot_token, data.get("result") or {}, chat_id)
                 except Exception:
@@ -380,7 +461,7 @@ def install_bot_api_colored_buttons(client: Any, bot_token: str) -> None:
         )
 
     async def _colored_edit_text(chat_id, message_id, text, *args, reply_markup=None, parse_mode=None, disable_web_page_preview=None, **kwargs):
-        if isinstance(reply_markup, (InlineKeyboardMarkup, list, tuple)) and not args and not kwargs.get("entities"):
+        if _is_inline_markup(reply_markup) and not args and not kwargs.get("entities"):
             inline_kb = serialize_inline_keyboard(reply_markup)
             if inline_kb:
                 send_txt, pm = _resolve_bot_api_parse_mode(str(text or ""), parse_mode)
@@ -395,13 +476,13 @@ def install_bot_api_colored_buttons(client: Any, bot_token: str) -> None:
                 if disable_web_page_preview is not None:
                     payload["disable_web_page_preview"] = bool(disable_web_page_preview)
                 try:
-                    async with httpx.AsyncClient(timeout=15.0) as hc:
-                        resp = await hc.post(f"https://api.telegram.org/bot{bot_token}/editMessageText", json=payload)
-                        data = resp.json()
+                    data = await _post_bot_api("editMessageText", payload, inline_kb)
                     if data.get("ok"):
                         res = data.get("result")
                         if isinstance(res, dict):
                             return _BotApiMsgProxy(client, bot_token, res, chat_id)
+                        return True
+                    if "message is not modified" in str(data.get("description") or "").lower():
                         return True
                 except Exception:
                     pass
@@ -417,7 +498,7 @@ def install_bot_api_colored_buttons(client: Any, bot_token: str) -> None:
         )
 
     async def _colored_edit_markup(chat_id, message_id, reply_markup=None, **kwargs):
-        if isinstance(reply_markup, (InlineKeyboardMarkup, list, tuple)) and not kwargs:
+        if _is_inline_markup(reply_markup) and not kwargs:
             inline_kb = serialize_inline_keyboard(reply_markup)
             if inline_kb:
                 payload = {
@@ -426,10 +507,8 @@ def install_bot_api_colored_buttons(client: Any, bot_token: str) -> None:
                     "reply_markup": {"inline_keyboard": inline_kb},
                 }
                 try:
-                    async with httpx.AsyncClient(timeout=15.0) as hc:
-                        resp = await hc.post(f"https://api.telegram.org/bot{bot_token}/editMessageReplyMarkup", json=payload)
-                        data = resp.json()
-                    if data.get("ok"):
+                    data = await _post_bot_api("editMessageReplyMarkup", payload, inline_kb)
+                    if data.get("ok") or "message is not modified" in str(data.get("description") or "").lower():
                         return True
                 except Exception:
                     pass

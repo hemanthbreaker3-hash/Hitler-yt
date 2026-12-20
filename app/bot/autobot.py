@@ -14,7 +14,11 @@ from typing import Callable
 
 from cbgram import Client, filters
 from cbgram.enums import ParseMode
-from cbgram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from app.utils.button_build import (
+    build_button as InlineKeyboardButton,
+    build_markup as InlineKeyboardMarkup,
+    install_bot_api_colored_buttons,
+)
 
 from app.database.connection import db, settings
 
@@ -381,6 +385,7 @@ class AutoBotManager:
                     pass
 
         await client.start()
+        install_bot_api_colored_buttons(client, token)
         me = await client.get_me()
         me_id_holder["id"] = int(me.id)
         return client, me
