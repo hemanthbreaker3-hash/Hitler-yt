@@ -3951,13 +3951,32 @@ def register_handlers(bot):
                                 _probe_candidates.append({"User-Agent": _browser_ua, "Accept": "*/*", "Accept-Encoding": "identity", "Referer": _orig + "/", "Origin": _orig})
                             _probe_candidates.append({"User-Agent": "Lavf/60.16.100", "Accept": "*/*", "Accept-Encoding": "identity"})
                             st_code, hdrs, _saved_hdrs = 0, {}, {}
+                            _rate_limited = False
                             async with httpx.AsyncClient(follow_redirects=True, timeout=15.0) as hc:
                                 for _cand in _probe_candidates:
                                     resp = await hc.head(new_dl, headers=_cand)
-                                    if resp.status_code in (400, 401, 403, 405, 406, 501) or not resp.headers.get("content-length"):
+                                    if resp.status_code == 429:
+                                        _ra_raw = str(resp.headers.get("retry-after") or "").strip()
+                                        try:
+                                            _ra_sec = min(max(float(_ra_raw), 0.6), 2.5)
+                                        except Exception:
+                                            _ra_sec = 1.2
+                                        await asyncio.sleep(_ra_sec)
                                         async with hc.stream("GET", new_dl, headers={**_cand, "Range": "bytes=0-0"}) as gresp:
                                             st_code = gresp.status_code
                                             hdrs = dict(gresp.headers)
+                                        if st_code == 429:
+                                            _rate_limited = True
+                                            _saved_hdrs = {k: v for k, v in _cand.items() if k.lower() in ("user-agent", "referer", "origin", "cookie")}
+                                            break
+                                    elif resp.status_code in (400, 401, 403, 405, 406, 501) or (resp.status_code < 400 and not resp.headers.get("content-length") and not str(resp.headers.get("content-type") or "").lower().startswith(("video/", "audio/", "application/octet-stream"))):
+                                        async with hc.stream("GET", new_dl, headers={**_cand, "Range": "bytes=0-0"}) as gresp:
+                                            st_code = gresp.status_code
+                                            hdrs = dict(gresp.headers)
+                                        if st_code == 429:
+                                            _rate_limited = True
+                                            _saved_hdrs = {k: v for k, v in _cand.items() if k.lower() in ("user-agent", "referer", "origin", "cookie")}
+                                            break
                                     else:
                                         st_code = resp.status_code
                                         hdrs = dict(resp.headers)
@@ -3966,11 +3985,13 @@ def register_handlers(bot):
                                         _saved_hdrs = {k: v for k, v in _cand.items() if k.lower() in ("user-agent", "referer", "origin", "cookie")}
                                         break
                             ctype = str(hdrs.get("content-type") or "").split(";")[0].strip().lower()
-                            if st_code >= 400 or ctype.startswith("text/html"):
+                            if not _rate_limited and (st_code >= 400 or ctype.startswith("text/html")):
                                 reason = f"HTTP {st_code}" if st_code >= 400 else "URL returned an HTML page instead of a media file"
                                 return await status.edit_text(
                                     f"❌ <b>Replacement download link is dead / invalid</b> ({reason}).\nExisting watch link was NOT changed."
                                 )
+                            if _rate_limited and ctype.startswith("text/html"):
+                                ctype = ""
                             cd = hdrs.get("content-disposition") or ""
                             fn_m = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";\r\n]+)"?', cd, re.I)
                             fname = _up.unquote(fn_m.group(1).strip()) if fn_m else (_up.unquote(_up.urlparse(new_dl).path.rstrip("/").split("/")[-1]) or existing.get("filename") or "video.mp4")
@@ -4113,7 +4134,7 @@ def register_handlers(bot):
                                 pr = await hc.head(ext)
                                 if pr.status_code in (403, 405):
                                     pr = await hc.get(ext, headers={"Range": "bytes=0-0"})
-                                if pr.status_code >= 400:
+                                if pr.status_code >= 400 and pr.status_code != 429:
                                     return await status.edit_text(
                                         f"❌ **Download link is dead** (HTTP `{pr.status_code}`).\nWatch link is also dead."
                                     )
@@ -4149,13 +4170,32 @@ def register_handlers(bot):
                         _probe_candidates.append({"User-Agent": _browser_ua, "Accept": "*/*", "Accept-Encoding": "identity", "Referer": _orig + "/", "Origin": _orig})
                     _probe_candidates.append({"User-Agent": "Lavf/60.16.100", "Accept": "*/*", "Accept-Encoding": "identity"})
                     st_code, hdrs, _saved_hdrs = 0, {}, {}
+                    _rate_limited = False
                     async with httpx.AsyncClient(follow_redirects=True, timeout=15.0) as hc:
                         for _cand in _probe_candidates:
                             resp = await hc.head(dl_url, headers=_cand)
-                            if resp.status_code in (400, 401, 403, 405, 406, 501) or not resp.headers.get("content-length"):
+                            if resp.status_code == 429:
+                                _ra_raw = str(resp.headers.get("retry-after") or "").strip()
+                                try:
+                                    _ra_sec = min(max(float(_ra_raw), 0.6), 2.5)
+                                except Exception:
+                                    _ra_sec = 1.2
+                                await asyncio.sleep(_ra_sec)
                                 async with hc.stream("GET", dl_url, headers={**_cand, "Range": "bytes=0-0"}) as gresp:
                                     st_code = gresp.status_code
                                     hdrs = dict(gresp.headers)
+                                if st_code == 429:
+                                    _rate_limited = True
+                                    _saved_hdrs = {k: v for k, v in _cand.items() if k.lower() in ("user-agent", "referer", "origin", "cookie")}
+                                    break
+                            elif resp.status_code in (400, 401, 403, 405, 406, 501) or (resp.status_code < 400 and not resp.headers.get("content-length") and not str(resp.headers.get("content-type") or "").lower().startswith(("video/", "audio/", "application/octet-stream"))):
+                                async with hc.stream("GET", dl_url, headers={**_cand, "Range": "bytes=0-0"}) as gresp:
+                                    st_code = gresp.status_code
+                                    hdrs = dict(gresp.headers)
+                                if st_code == 429:
+                                    _rate_limited = True
+                                    _saved_hdrs = {k: v for k, v in _cand.items() if k.lower() in ("user-agent", "referer", "origin", "cookie")}
+                                    break
                             else:
                                 st_code = resp.status_code
                                 hdrs = dict(resp.headers)
@@ -4165,11 +4205,13 @@ def register_handlers(bot):
                                 break
 
                     ctype = str(hdrs.get("content-type") or "").split(";")[0].strip().lower()
-                    if st_code >= 400 or ctype.startswith("text/html"):
+                    if not _rate_limited and (st_code >= 400 or ctype.startswith("text/html")):
                         reason = f"HTTP {st_code}" if st_code >= 400 else "URL returned an HTML page instead of a media file"
                         return await status.edit_text(
                             f"❌ **Download link is dead / invalid** ({reason}).\nWatch link cannot be created."
                         )
+                    if _rate_limited and ctype.startswith("text/html"):
+                        ctype = ""
 
                     cd = hdrs.get("content-disposition") or ""
                     fn_m = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";\r\n]+)"?', cd, re.I)

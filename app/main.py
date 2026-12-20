@@ -952,6 +952,17 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
 
             _resp = await _open_upstream(request.method, ext_url, req_headers)
 
+            # 0. If upstream rate-limits (HTTP 429), back off briefly and retry once
+            if _resp.status_code == 429:
+                _ra_hdr = str(_resp.headers.get("retry-after") or "").strip()
+                try:
+                    _ra_wait = min(max(float(_ra_hdr), 0.5), 2.0)
+                except Exception:
+                    _ra_wait = 0.8
+                await _resp.aclose()
+                await asyncio.sleep(_ra_wait)
+                _resp = await _open_upstream(request.method, ext_url, req_headers)
+
             # 1. If HEAD is rejected by upstream, probe with 1-byte GET Range
             if request.method == "HEAD" and _resp.status_code in (400, 401, 403, 405, 501):
                 await _resp.aclose()
@@ -1049,7 +1060,11 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
                     except Exception:
                         pass
                 logger.warning("external stream failed %s upstream=%s status=%s ct=%s", short_code, ext_url[:90], _bad_status, _resp_ct_low)
-                # Only redirect on /dl/ browser download; NEVER 302 /stream/ to a 401/403 upstream (causes Movi Player "Access Expired")
+                # If upstream rate-limits server IP (HTTP 429), redirect browser/player directly to ext_url so user IP streams cleanly
+                if _bad_status == 429 and file_data.get("source_type") != "gofile":
+                    from fastapi.responses import RedirectResponse as _ExtRedir
+                    return _ExtRedir(url=ext_url, status_code=302, headers={"Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"})
+                # Only redirect on /dl/ browser download for 401/403/406; NEVER 302 /stream/ to a 401/403 upstream (causes Movi Player "Access Expired")
                 if is_dl_path and (_bad_status in (401, 403, 406) or _resp_ct_low.startswith("text/html")) and file_data.get("source_type") != "gofile":
                     from fastapi.responses import RedirectResponse as _ExtRedir
                     return _ExtRedir(url=ext_url, status_code=302, headers={"Cache-Control": "no-store"})
