@@ -358,7 +358,7 @@ async function getSettingsState(db, req = null) {
   const rows = await db
     .collection('settings')
     .find(
-      { key: { $in: ['base_url', 'backend_url', 'ngrok_url', 'cloudflare_url', 'vercel_url', 'website_urls', 'tmdb_api_key', 'admin_panel_token', 'panel_username', 'panel_password_salt', 'panel_password_hash'] } },
+      { key: { $in: ['admin_base_url', 'base_url', 'backend_url', 'ngrok_url', 'cloudflare_url', 'vercel_url', 'website_urls', 'tmdb_api_key', 'admin_panel_token', 'panel_username', 'panel_password_salt', 'panel_password_hash'] } },
       { projection: { key: 1, value: 1 } },
     )
     .toArray()
@@ -372,23 +372,29 @@ async function getSettingsState(db, req = null) {
     : [];
   const websiteUrls = rawWebsiteUrls.filter((u) => !isTryCloudflareUrl(u));
 
+  const isTunnelHost = (u) => {
+    const low = String(u || '').toLowerCase();
+    return low.includes('trycloudflare.com') || low.includes('ngrok-free.app') || low.includes('ngrok-free.dev') || low.includes('ngrok.io');
+  };
+  const adminBaseUrl = validPublicUrl(map.admin_base_url) || '';
   const cfCandidates = [
-    map.ngrok_url,
-    map.ngrok_url,
-    map.cloudflare_url,
-    map.backend_url,
+    adminBaseUrl,
     map.base_url,
-    process.env.BACKEND_URL,
-    process.env.NGROK_URL,
-    process.env.NGROK_URL,
-    process.env.CLOUDFLARE_URL,
     process.env.BASE_URL,
+    map.backend_url,
+    process.env.BACKEND_URL,
+    map.ngrok_url,
+    process.env.NGROK_URL,
+    map.cloudflare_url,
+    process.env.CLOUDFLARE_URL,
   ]
     .map(validPublicUrl)
     .filter(Boolean);
 
   const cloudflareUrl =
-    cfCandidates.find((u) => isTryCloudflareUrl(u)) ||
+    adminBaseUrl ||
+    cfCandidates.find((u) => !isTunnelHost(u) && !isVercelUrl(u)) ||
+    cfCandidates.find((u) => !isTunnelHost(u)) ||
     cfCandidates.find((u) => !isVercelUrl(u)) ||
     cfCandidates[0] ||
     '';
@@ -419,8 +425,8 @@ async function getSettingsState(db, req = null) {
     miniapp_fsub_enabled: Boolean((Array.isArray(runtime.miniapp_fsub) && runtime.miniapp_fsub.length) || (Array.isArray(runtime.runtime_fsub) && runtime.runtime_fsub.length)),
     miniapp_bot_username: String(runtime.miniapp_bot_username || '').trim().replace(/^@+/, ''),
     update_channel_url: String(map.update_channel_url || process.env.UPDATE_CHANNEL_URL || '').trim(),
-    base_url: cloudflareUrl || validPublicUrl(map.base_url) || vercelUrl || '',
-    backend_url: cloudflareUrl || validPublicUrl(map.backend_url) || '',
+    base_url: adminBaseUrl || cloudflareUrl || validPublicUrl(map.base_url) || vercelUrl || '',
+    backend_url: adminBaseUrl || cloudflareUrl || validPublicUrl(map.backend_url) || '',
     ngrok_url: cloudflareUrl,
     cloudflare_url: cloudflareUrl,
     vercel_url: vercelUrl,
@@ -7738,6 +7744,7 @@ export default async function handler(req, res) {
               { upsert: true },
             );
             if (key === 'base_url') {
+              cfTarget = normalized;
               if (!isTryCloudflareUrl(normalized)) {
                 await db.collection('settings').updateOne(
                   { key: 'website_urls' },
@@ -7745,11 +7752,10 @@ export default async function handler(req, res) {
                   { upsert: true },
                 );
               }
-              if (isTryCloudflareUrl(normalized)) {
-                cfTarget = normalized;
-                await db.collection('settings').updateOne({ key: 'backend_url' }, { $set: { value: normalized, updated_at: now } }, { upsert: true });
-                await db.collection('settings').updateOne({ key: 'cloudflare_url' }, { $set: { value: normalized, updated_at: now } }, { upsert: true });
-              }
+              await db.collection('settings').updateOne({ key: 'admin_base_url' }, { $set: { value: normalized, updated_at: now } }, { upsert: true });
+              await db.collection('settings').updateOne({ key: 'backend_url' }, { $set: { value: normalized, updated_at: now } }, { upsert: true });
+              await db.collection('settings').updateOne({ key: 'cloudflare_url' }, { $set: { value: normalized, updated_at: now } }, { upsert: true });
+              await db.collection('site_settings').updateOne({ _id: 'runtime' }, { $set: { admin_base_url: normalized, updated_at: now } }, { upsert: true });
             } else {
               cfTarget = normalized;
               await db.collection('settings').updateOne({ key: 'backend_url' }, { $set: { value: normalized, updated_at: now } }, { upsert: true });

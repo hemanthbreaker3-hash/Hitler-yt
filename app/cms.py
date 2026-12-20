@@ -634,19 +634,19 @@ async def update_settings(data: SettingsUpdate, _: bool = Depends(admin_auth)):
                 )
             settings.BASE_URL = candidate
             os.environ['BASE_URL'] = candidate
-            if is_trycloudflare_url(candidate):
-                cf_target = candidate
-                settings.BACKEND_URL = candidate
+            cf_target = candidate
+            settings.BACKEND_URL = candidate
+            for _k in ('admin_base_url', 'backend_url', 'cloudflare_url'):
                 await settings_col.update_one(
-                    {'key': 'backend_url'},
+                    {'key': _k},
                     {'$set': {'value': candidate, 'updated_at': now}},
                     upsert=True,
                 )
-                await settings_col.update_one(
-                    {'key': 'cloudflare_url'},
-                    {'$set': {'value': candidate, 'updated_at': now}},
-                    upsert=True,
-                )
+            await site_settings.update_one(
+                {'_id': 'runtime'},
+                {'$set': {'admin_base_url': candidate, 'updated_at': now}},
+                upsert=True,
+            )
         elif key in ('backend_url', 'cloudflare_url'):
             settings.BACKEND_URL = candidate
             cf_target = candidate
@@ -663,6 +663,8 @@ async def update_settings(data: SettingsUpdate, _: bool = Depends(admin_auth)):
 
     if cf_target:
         await rewrite_all_stored_catalog_buttons(cf_target)
+    _SETTINGS_CACHE['data'] = None
+    _SETTINGS_CACHE['ts'] = 0.0
 
     return await get_settings()
 

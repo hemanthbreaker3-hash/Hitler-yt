@@ -97,6 +97,17 @@ async def apply_auto_cloudflare_url(raw_url: str, source: str = "auto-tunnel") -
         return None
     if not is_trycloudflare_url(tunnel_url):
         return None
+    # Respect explicit admin_base_url (/baseurl) or non-tunnel BASE_URL — never hijack with Cloudflare!
+    try:
+        from app.database.connection import get_admin_base_url, _is_tunnel_url
+        _adm = await get_admin_base_url()
+        if _adm and not _is_tunnel_url(_adm):
+            return _adm.rstrip("/")
+        _env_b = str(getattr(settings, "BASE_URL", "") or "").strip()
+        if _env_b and not _env_b.startswith(("http://localhost", "http://127.0.0.1")) and not _is_tunnel_url(_env_b):
+            return _env_b.rstrip("/")
+    except Exception:
+        pass
 
     settings.BACKEND_URL = tunnel_url
     os.environ["BACKEND_URL"] = tunnel_url

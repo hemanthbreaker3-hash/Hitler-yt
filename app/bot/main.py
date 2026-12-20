@@ -5348,6 +5348,14 @@ def register_handlers(bot):
                     await _set_miniapp_menu_button(_miniapp_client_token, new_url)
                 except Exception:
                     pass
+            _FS_CFG_CACHE["ts"] = 0.0
+            _FS_CFG_CACHE["val"] = None
+            try:
+                from app.cms import _SETTINGS_CACHE as _cms_sc
+                _cms_sc["data"] = None
+                _cms_sc["ts"] = 0.0
+            except Exception:
+                pass
             rewritten = await rewrite_all_stored_catalog_buttons(new_url)
             await message.reply(
                 "🌐 **Base URL Updated Everywhere!**\n\n"
