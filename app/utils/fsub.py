@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 import logging
 import re
 import time
@@ -21,8 +22,10 @@ ACTIVE = {
     ChatMemberStatus.OWNER,
 }
 
-_CHAT_META_CACHE: dict[str, tuple[float, str, Optional[str]]] = {}
+_BANNED_VALUES = {"banned", "kicked", "chatmemberstatus.banned", "chatmemberstatus.kicked"}
+_CHAT_META_CACHE: dict[str, tuple[float, str, Optional[str], str]] = {}
 _CHAT_META_TTL = 600.0
+_JOIN_REQ_COL = db.fsub_join_requests
 
 
 def _chat_ref(value):
@@ -44,6 +47,79 @@ def _chat_ref(value):
         return int(raw)
     except (TypeError, ValueError):
         return "@" + raw if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{3,31}", raw) else None
+
+
+def invalidate_fsub_meta_cache(channel_id=None) -> None:
+    """Clear cached invite links/titles so join-mode switches apply immediately."""
+    if channel_id is None:
+        _CHAT_META_CACHE.clear()
+        return
+    _CHAT_META_CACHE.pop(str(channel_id), None)
+
+
+def is_banned_fsub_result(body: str, rows: list | None = None) -> bool:
+    """True when an FSub check result represents an explicit channel ban."""
+    if rows:
+        return False
+    low = (body or "").lower()
+    return "you are banned" in low or "banned from a required channel" in low
+
+
+async def get_fsub_modes() -> dict[str, str]:
+    """Return mapping of str(chat_id) -> 'direct' | 'request' from runtime settings."""
+    try:
+        runtime = await db.site_settings.find_one({"_id": "runtime"}, {"runtime_fsub_modes": 1}) or {}
+        raw = runtime.get("runtime_fsub_modes") or {}
+        if isinstance(raw, dict):
+            return {
+                str(k): ("request" if str(v).strip().lower() == "request" else "direct")
+                for k, v in raw.items()
+            }
+    except Exception as e:
+        logger.debug("runtime fsub modes read failed: %s", e)
+    return {}
+
+
+async def set_fsub_channel_mode(channel_id, mode: str) -> str:
+    """Set a channel's FSub join mode ('direct' or 'request') and clear its cached link."""
+    norm_mode = "request" if str(mode or "").strip().lower() == "request" else "direct"
+    key = str(channel_id).strip()
+    await db.site_settings.update_one(
+        {"_id": "runtime"},
+        {"$set": {f"runtime_fsub_modes.{key}": norm_mode}},
+        upsert=True,
+    )
+    invalidate_fsub_meta_cache(key)
+    return norm_mode
+
+
+async def record_fsub_join_request(chat_id: int, user_id: int) -> None:
+    """Record a user's pending join request for a private request-mode FSub channel."""
+    try:
+        await _JOIN_REQ_COL.update_one(
+            {"_id": f"{int(chat_id)}:{int(user_id)}"},
+            {
+                "$set": {
+                    "chat_id": int(chat_id),
+                    "user_id": int(user_id),
+                    "created_at": datetime.datetime.utcnow(),
+                }
+            },
+            upsert=True,
+        )
+    except Exception as e:
+        logger.debug("record_fsub_join_request failed (%s/%s): %s", chat_id, user_id, e)
+
+
+async def has_pending_fsub_join_request(channel_id, user_id: int) -> bool:
+    """Check if the user has already submitted a join request for this channel."""
+    try:
+        doc = await _JOIN_REQ_COL.find_one({"_id": f"{channel_id}:{int(user_id)}"}, {"_id": 1})
+        if doc:
+            return True
+    except Exception as e:
+        logger.debug("has_pending_fsub_join_request failed (%s/%s): %s", channel_id, user_id, e)
+    return False
 
 
 async def get_all_fsub_channel_ids() -> list[int | str]:
@@ -78,50 +154,103 @@ def _get_fallback_client(client):
     return None
 
 
-async def _check_single_channel(client, fallback_client, channel_id, user_id: int) -> bool:
+async def _check_single_channel_state(
+    client,
+    fallback_client,
+    channel_id,
+    user_id: int,
+    join_mode: str = "direct",
+) -> str:
+    """Single-pass membership check returning 'active', 'banned', or 'missing'.
+
+    Banned status always takes priority, even if the user previously submitted a join request.
+    """
+    is_not_member = False
     for cli in (client, fallback_client):
         if cli is None:
             continue
         try:
             member = await cli.get_chat_member(channel_id, user_id)
-            if member.status in ACTIVE:
-                return True
-            st_val = str(getattr(member.status, "value", member.status)).lower()
+            status = getattr(member, "status", None)
+            if status in ACTIVE:
+                return "active"
+            st_val = str(getattr(status, "value", status)).lower()
+            if st_val in _BANNED_VALUES:
+                return "banned"
             if st_val in ("restricted", "chatmemberstatus.restricted") and bool(getattr(member, "is_member", False)):
-                return True
-            return False
+                return "active"
+            is_not_member = True
+            break
         except UserNotParticipant:
-            return False
+            is_not_member = True
+            break
         except (ChatAdminRequired, ChannelPrivate) as e:
             if cli is client and fallback_client is not None:
                 continue
             logger.error(
-                "FSUB ERROR: cannot verify %s in %s (%s). Bot must be admin in the force-sub channel.",
+                "FSUB ERROR: cannot verify %s in %s (%s). The bot must be an administrator in this force-subscribe channel.",
                 user_id, channel_id, e,
             )
-            return False
+            return "missing"
         except Exception as e:
             if cli is client and fallback_client is not None:
                 continue
             logger.debug("fsub check %s/%s: %s", channel_id, user_id, e)
-            return False
-    return False
+            return "missing"
+
+    if is_not_member and join_mode == "request":
+        if await has_pending_fsub_join_request(channel_id, user_id):
+            return "active"
+    return "missing"
 
 
-async def get_missing_fsub_channels(client, user_id: int) -> list[int | str]:
-    """Return channel/group IDs the user has not joined (checked concurrently)."""
-    channels = await get_all_fsub_channel_ids()
+async def _check_channels_states(
+    client,
+    user_id: int,
+    channels: list[int | str],
+    modes: dict[str, str] | None = None,
+) -> tuple[list[int | str], list[int | str]]:
+    """Concurrently check all channels once, returning (missing_ids, banned_ids)."""
     if not channels:
-        return []
+        return [], []
+    if modes is None:
+        modes = await get_fsub_modes()
     fallback = _get_fallback_client(client)
-    results = await asyncio.gather(
-        *(_check_single_channel(client, fallback, cid, user_id) for cid in channels),
+    states = await asyncio.gather(
+        *(
+            _check_single_channel_state(
+                client,
+                fallback,
+                cid,
+                user_id,
+                join_mode=modes.get(str(cid), "direct"),
+            )
+            for cid in channels
+        ),
         return_exceptions=True,
     )
     missing: list[int | str] = []
-    for cid, ok in zip(channels, results):
-        if ok is not True:
-            missing.append(cid)
+    banned: list[int | str] = []
+    for cid, state in zip(channels, states):
+        if state == "active":
+            continue
+        missing.append(cid)
+        if state == "banned":
+            banned.append(cid)
+    return missing, banned
+
+
+async def get_banned_fsub_channels(client, user_id: int) -> list[int | str]:
+    """Return configured channels where Telegram explicitly reports this user as banned."""
+    channels = await get_all_fsub_channel_ids()
+    _, banned = await _check_channels_states(client, user_id, channels)
+    return banned
+
+
+async def get_missing_fsub_channels(client, user_id: int) -> list[int | str]:
+    """Return channel/group IDs the user has not joined yet (checked concurrently)."""
+    channels = await get_all_fsub_channel_ids()
+    missing, _ = await _check_channels_states(client, user_id, channels)
     return missing
 
 
@@ -129,15 +258,15 @@ async def is_user_fsubbed(client, user_id: int) -> bool:
     channels = await get_all_fsub_channel_ids()
     if not channels:
         return True
-    missing = await get_missing_fsub_channels(client, user_id)
-    return len(missing) == 0
+    missing, banned = await _check_channels_states(client, user_id, channels)
+    return len(missing) == 0 and len(banned) == 0
 
 
-async def _resolve_chat_meta(client, chat_id) -> tuple[str, Optional[str]]:
+async def _resolve_chat_meta(client, chat_id, join_mode: str = "direct") -> tuple[str, Optional[str]]:
     key = str(chat_id)
     now = time.monotonic()
     cached = _CHAT_META_CACHE.get(key)
-    if cached and (now - cached[0]) < _CHAT_META_TTL:
+    if cached and (now - cached[0]) < _CHAT_META_TTL and cached[3] == join_mode:
         return cached[1], cached[2]
 
     fallback = _get_fallback_client(client)
@@ -155,21 +284,35 @@ async def _resolve_chat_meta(client, chat_id) -> tuple[str, Optional[str]]:
                 title = str(raw_title).strip()[:40]
             elif uname:
                 title = f"@{uname}"
-            if uname:
-                link = f"https://t.me/{uname}"
-            elif getattr(chat, "invite_link", None):
-                link = str(chat.invite_link)
-            if not link and hasattr(cli, "create_chat_invite_link"):
-                try:
-                    inv = await cli.create_chat_invite_link(chat_id, name="FSUB")
-                    link = str(getattr(inv, "invite_link", None) or getattr(inv, "link", None) or "") or None
-                except Exception:
-                    pass
-            if not link and hasattr(cli, "export_chat_invite_link"):
-                try:
-                    link = str(await cli.export_chat_invite_link(chat_id) or "") or None
-                except Exception:
-                    pass
+
+            if join_mode == "request":
+                if hasattr(cli, "create_chat_invite_link"):
+                    try:
+                        inv = await cli.create_chat_invite_link(
+                            chat_id,
+                            name="FSUB_REQ",
+                            creates_join_request=True,
+                        )
+                        link = str(getattr(inv, "invite_link", None) or getattr(inv, "link", None) or "") or None
+                    except Exception as req_err:
+                        logger.debug("create_chat_invite_link(request) failed for %s: %s", chat_id, req_err)
+
+            if not link:
+                if uname:
+                    link = f"https://t.me/{uname}"
+                elif getattr(chat, "invite_link", None):
+                    link = str(chat.invite_link)
+                if not link and hasattr(cli, "create_chat_invite_link"):
+                    try:
+                        inv = await cli.create_chat_invite_link(chat_id, name="FSUB")
+                        link = str(getattr(inv, "invite_link", None) or getattr(inv, "link", None) or "") or None
+                    except Exception:
+                        pass
+                if not link and hasattr(cli, "export_chat_invite_link"):
+                    try:
+                        link = str(await cli.export_chat_invite_link(chat_id) or "") or None
+                    except Exception:
+                        pass
             if link:
                 break
         except Exception as e:
@@ -178,7 +321,7 @@ async def _resolve_chat_meta(client, chat_id) -> tuple[str, Optional[str]]:
     if not link and settings.UPDATE_CHANNEL_URL:
         link = settings.UPDATE_CHANNEL_URL
 
-    _CHAT_META_CACHE[key] = (now, title, link)
+    _CHAT_META_CACHE[key] = (now, title, link, join_mode)
     return title, link
 
 
@@ -187,8 +330,8 @@ async def resolve_chat_title(client, chat_id) -> str:
     return title
 
 
-async def resolve_chat_invite_link(client, chat_id) -> Optional[str]:
-    _, link = await _resolve_chat_meta(client, chat_id)
+async def resolve_chat_invite_link(client, chat_id, join_mode: str = "direct") -> Optional[str]:
+    _, link = await _resolve_chat_meta(client, chat_id, join_mode=join_mode)
     return link
 
 
@@ -200,17 +343,52 @@ async def check_fsub_status(
     payload_code: str | None = None,
 ) -> tuple[bool, list, str]:
     """Single-pass FSub check returning (is_subscribed, inline_keyboard_rows, message_text)."""
-    missing = await get_missing_fsub_channels(client, user_id)
-    if not missing:
+    channels = await get_all_fsub_channel_ids()
+    if not channels:
         return True, [], ""
 
-    metas = await asyncio.gather(*(_resolve_chat_meta(client, cid) for cid in missing))
+    modes = await get_fsub_modes()
+    missing, banned = await _check_channels_states(client, user_id, channels, modes=modes)
+    if not missing and not banned:
+        return True, [], ""
+
+    if banned:
+        metas = await asyncio.gather(
+            *(_resolve_chat_meta(client, cid, join_mode="direct") for cid in banned),
+            return_exceptions=True,
+        )
+        banned_lines = []
+        for cid, meta in zip(banned, metas):
+            if isinstance(meta, Exception):
+                banned_lines.append(f"• `Channel {cid}`")
+            else:
+                title, _ = meta
+                banned_lines.append(f"• **{title}** (`{cid}`)")
+        body = (
+            "⛔ **You are banned from a required channel.**\n\n"
+            "You cannot access this bot while this ban is active.\n"
+            + "\n".join(banned_lines)
+            + "\n\nPlease contact the channel administrators to request an unban. "
+            "Access remains blocked until the ban is lifted."
+        )
+        return False, [], body
+
+    metas = await asyncio.gather(
+        *(_resolve_chat_meta(client, cid, join_mode=modes.get(str(cid), "direct")) for cid in missing)
+    )
     entries: list[tuple[str, str]] = []
     lines: list[str] = []
+    has_request_mode = False
     for cid, (title, link) in zip(missing, metas):
-        lines.append(f"• **{title}** (`{cid}`)")
+        mode = modes.get(str(cid), "direct")
+        if mode == "request":
+            has_request_mode = True
+            lines.append(f"• **{title}** (`{cid}`) — _Request to Join_")
+            label = f"📩 Request: {title}"
+        else:
+            lines.append(f"• **{title}** (`{cid}`)")
+            label = f"📢 Join {title}"
         if link:
-            label = f"📢 {title}"
             if len(label) > 64:
                 label = label[:61] + "…"
             entries.append((label, link))
@@ -229,9 +407,14 @@ async def check_fsub_status(
         rows.append([build_button("🔄 Try Again", callback_data=cb_data)])
 
     listed = "\n".join(lines)
+    instruction = (
+        "> Join or send a join request to **all** required channels/groups below, then tap **Try Again**."
+        if has_request_mode
+        else "> Join **all** required channels/groups below, then tap **Try Again**."
+    )
     body = (
         "🔒 **Access Restricted**\n\n"
-        "> Join **all** channels/groups below, then tap **Try Again**.\n\n"
+        f"{instruction}\n\n"
         f"{listed}"
     )
     return False, rows, body
@@ -245,11 +428,16 @@ async def get_fsub_invite_buttons(client, user_id: int, *, include_try_again: bo
 async def fsub_restriction_text(client, user_id: int) -> str:
     _, _, body = await check_fsub_status(client, user_id, include_try_again=False)
     if not body:
-        return "🔒 **Access Restricted**\n\n> Join the required channel(s), then tap **Try Again**."
+        return "🔒 **Access Restricted**\n\n> Please join the required channel(s), then tap **Try Again**."
     return body
 
 
-async def check_custom_fsub_status(client, user_id: int, raw_channels: list, callback_data: str = "miniapp:fsub:check") -> tuple[bool, list[list[InlineKeyboardButton]], str]:
+async def check_custom_fsub_status(
+    client,
+    user_id: int,
+    raw_channels: list,
+    callback_data: str = "miniapp:fsub:check",
+) -> tuple[bool, list[list[InlineKeyboardButton]], str]:
     """Check membership against a custom list of channel/group refs (for /miniapp FSub)."""
     channels: list[int | str] = []
     seen = set()
@@ -261,31 +449,51 @@ async def check_custom_fsub_status(client, user_id: int, raw_channels: list, cal
     if not channels:
         return True, [], ""
 
-    fallback = _get_fallback_client(client)
-    results = await asyncio.gather(
-        *(_check_single_channel(client, fallback, cid, user_id) for cid in channels),
-        return_exceptions=True,
-    )
-    missing = [cid for cid, ok in zip(channels, results) if ok is not True]
-    if not missing:
+    modes = await get_fsub_modes()
+    missing, banned = await _check_channels_states(client, user_id, channels, modes=modes)
+    if not missing and not banned:
         return True, [], ""
 
+    if banned:
+        metas = await asyncio.gather(
+            *(_resolve_chat_meta(client, cid, join_mode="direct") for cid in banned),
+            return_exceptions=True,
+        )
+        banned_lines = []
+        for cid, meta in zip(banned, metas):
+            if isinstance(meta, Exception):
+                banned_lines.append(f"• <code>{cid}</code>")
+            else:
+                title, _ = meta
+                banned_lines.append(f"• <b>{title}</b> (<code>{cid}</code>)")
+        return False, [], (
+            "⛔ <b>You are banned from a required channel.</b>\n\n"
+            "Access remains blocked until the channel administrators lift the ban.\n"
+            + "\n".join(banned_lines)
+        )
+
     metas = await asyncio.gather(
-        *(_resolve_chat_meta(client, cid) for cid in missing),
+        *(_resolve_chat_meta(client, cid, join_mode=modes.get(str(cid), "direct")) for cid in missing),
         return_exceptions=True,
     )
     rows: list[list[InlineKeyboardButton]] = []
+    has_request_mode = False
     for cid, meta in zip(missing, metas):
+        mode = modes.get(str(cid), "direct")
+        if mode == "request":
+            has_request_mode = True
         if isinstance(meta, Exception):
             title, link = f"Channel {cid}", settings.UPDATE_CHANNEL_URL or None
         else:
             title, link = meta
         if link:
-            rows.append([build_button(f"📢 Join {title}", url=link)])
+            prefix = "📩 Request: " if mode == "request" else "📢 Join "
+            rows.append([build_button(f"{prefix}{title}", url=link)])
     rows.append([build_button("🔄 Try Again / I Joined", callback_data=callback_data)])
+    action_text = "join or send a join request to" if has_request_mode else "join"
     body = (
         "🔒 <b>Join Required to Open Website</b>\n\n"
-        f"Please join the {len(missing)} required channel/group(s) below first, "
+        f"Please {action_text} the {len(missing)} required channel/group(s) below first, "
         "then tap <b>🔄 Try Again / I Joined</b> to unlock the Website Mini App."
     )
     return False, rows, body

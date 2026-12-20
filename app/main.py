@@ -130,6 +130,11 @@ async def lifespan(app: FastAPI):
                 logger.exception("session_manager.start() failed in background startup: %s", _sm_err)
             from app.bot.main import setup_bot_commands, start_filestore_client, start_miniapp_client, refresh_runtime_admin_cache
             try:
+                from app.bot.autobot import autobot_manager
+                await autobot_manager.restore()
+            except Exception as autobot_err:
+                logger.warning("Autobot restore failed: %s", autobot_err)
+            try:
                 await _asyncio.wait_for(setup_bot_commands(session_manager.bot_client), timeout=12.0)
             except Exception as e:
                 logger.warning("setup_bot_commands skipped/timed out: %s", e)

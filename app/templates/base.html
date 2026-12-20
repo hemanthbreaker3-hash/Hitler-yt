@@ -15,9 +15,10 @@
   <title>{% block title %}{{ BRANDING or 'HiTLER YT' }}{% endblock %}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700;800;900&family=Rajdhani:wght@600;700&family=Space+Grotesk:wght@500;600;700&family=Sora:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700;800;900&family=Rajdhani:wght@600;700&family=Space+Grotesk:wght@500;600;700&family=Sora:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media=\'all\'" />
+  <noscript><link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700;800;900&family=Rajdhani:wght@600;700&family=Space+Grotesk:wght@500;600;700&family=Sora:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" /></noscript>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" media="print" onload="this.media='all'" />
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
   <style>
 :root {
   /* Futuristic Cyber-Obsidian Design System */
@@ -1050,7 +1051,38 @@ body.is-watch-view .side-browse { display: none; }
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
 
-</style>
+
+
+/* Premium responsive refinement: compact phones, tablets, desktop and TV browsers. */
+:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 3px; }
+@media (min-width: 1600px) {
+  :root { --sidebar-w: 82px; --sidebar-expanded-w: 270px; }
+  body { font-size: 17px; }
+  .main-wrap { max-width: 1900px; margin-right: auto; }
+  .row-track, .poster-grid { gap: 22px; }
+}
+@media (min-width: 1920px) {
+  body { font-size: 19px; }
+  .row-track, .poster-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 26px; }
+  button, a, .side-link { min-height: 44px; }
+}
+@media (min-width: 2560px) {
+  body { font-size: 22px; }
+  .main-wrap { max-width: 2200px; }
+  .row-track, .poster-grid { grid-template-columns: repeat(9, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  body { font-size: 14px; }
+  .main-wrap { min-width: 0; width: 100%; }
+  .row-track, .poster-grid { gap: 10px; }
+  img { max-width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+
+  </style>
   {% block head %}{% endblock %}
 
 <!-- V198_SMART_TV_PERF -->
@@ -1065,13 +1097,29 @@ body.is-watch-view .side-browse { display: none; }
 })();
 </script>
 <style id="v198TvPerfCss">
-  /* Universal smooth scrolling & card virtualization */
-  html { scroll-behavior: smooth; }
+  /* Universal crisp card rendering & low-jank scroll */
   .movie-card, .catalog-card, .grid-card, .poster-card, .media-card {
     content-visibility: auto;
     contain-intrinsic-size: auto 320px;
+    contain: layout style paint;
   }
-  img { content-visibility: auto; }
+  html.is-tv { font-size: 18px; }
+  html.is-tv .main-wrap, html.is-tv main { padding-inline: 3vw; }
+  html.is-tv .poster-grid, html.is-tv .row-track { gap: 24px !important; }
+  html.is-tv .poster-card, html.is-tv .movie-card, html.is-tv .catalog-card {
+    border-radius: 14px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  }
+  @media (min-width: 1920px) {
+    .main-wrap, main { padding-inline: 2.5vw; }
+  }
+  @media (max-width: 960px) {
+    /* Lighter blur on mobile prevents scroll stutter */
+    .top-bar, .sidebar, .mobile-drawer, .modal-card {
+      backdrop-filter: blur(8px) !important;
+      -webkit-backdrop-filter: blur(8px) !important;
+    }
+  }
   /* Clean high-contrast D-Pad / keyboard focus rings */
   :focus-visible {
     outline: 3px solid #ff7a00 !important;
@@ -1559,6 +1607,10 @@ body.is-watch-view .side-browse { display: none; }
         const ratio = img.naturalWidth / img.naturalHeight;
         if (ratio > 0.88) {
           posterEl.classList.add('is-autofit');
+          var lowSpec = document.documentElement.classList.contains('is-tv')
+            || (navigator.deviceMemory && navigator.deviceMemory <= 4)
+            || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+          if (lowSpec) return;
           let bg = posterEl.querySelector('.poster-blur-bg');
           if (!bg) {
             bg = document.createElement('div');
@@ -1583,23 +1635,29 @@ body.is-watch-view .side-browse { display: none; }
   if (window.__ottPrewarmBound) return;
   window.__ottPrewarmBound = true;
   const warmed = new Set();
+  let hoverTimer = null;
+  let activeCount = 0;
   function prewarmCode(code) {
-    if (!code || warmed.has(code)) return;
+    if (!code || warmed.has(code) || activeCount >= 2 || document.documentElement.classList.contains('is-tv')) return;
     warmed.add(code);
+    activeCount++;
     try {
-      fetch('/api/prewarm/' + encodeURIComponent(code), { method: 'GET', priority: 'low', keepalive: true }).catch(function(){});
-      fetch('/api/tracks/' + encodeURIComponent(code), { method: 'GET', priority: 'low' }).catch(function(){});
-    } catch (_) {}
+      fetch('/api/prewarm/' + encodeURIComponent(code), { method: 'GET', priority: 'low' })
+        .catch(function(){})
+        .finally(function(){ activeCount = Math.max(0, activeCount - 1); });
+    } catch (_) {
+      activeCount = Math.max(0, activeCount - 1);
+    }
   }
   window.__ottPrewarmCode = prewarmCode;
   function onLinkHover(e) {
+    if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null; }
     const a = e.target && e.target.closest ? e.target.closest('a[href*="/watch/"]') : null;
     if (!a) return;
     const m = (a.getAttribute('href') || '').match(/\/watch\/([A-Za-z0-9_-]{3,64})/);
-    if (m) prewarmCode(m[1]);
+    if (m) hoverTimer = setTimeout(function(){ prewarmCode(m[1]); }, 180);
   }
   document.addEventListener('pointerenter', onLinkHover, true);
-  document.addEventListener('touchstart', onLinkHover, { passive: true, capture: true });
 })();
 </script>
 <script>
@@ -1627,6 +1685,71 @@ body.is-watch-view .side-browse { display: none; }
     ) {
       e.preventDefault();
       e.stopPropagation();
+    }
+  }, true);
+})();
+</script>
+
+<!-- V199_SMART_TV_SPATIAL_NAV -->
+<script>
+(function(){
+  if (window.__tvSpatialNavBound) return;
+  window.__tvSpatialNavBound = true;
+  function isEditable(el) {
+    if (!el || !el.tagName) return false;
+    var t = el.tagName.toLowerCase();
+    return t === 'input' || t === 'textarea' || t === 'select' || !!el.isContentEditable;
+  }
+  function getFocusables() {
+    var nodes = document.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])');
+    var out = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (!el.offsetParent && el.getAttribute('position') !== 'fixed') continue;
+      var r = el.getBoundingClientRect();
+      if (r.width < 12 || r.height < 12) continue;
+      out.push({ el: el, r: r, cx: r.left + r.width / 2, cy: r.top + r.height / 2 });
+    }
+    return out;
+  }
+  document.addEventListener('keydown', function(e) {
+    var k = e.key;
+    if (k !== 'ArrowUp' && k !== 'ArrowDown' && k !== 'ArrowLeft' && k !== 'ArrowRight') return;
+    if (isEditable(e.target)) return;
+    var cur = document.activeElement;
+    var items = getFocusables();
+    if (!items.length) return;
+    if (!cur || cur === document.body || cur === document.documentElement) {
+      e.preventDefault();
+      items[0].el.focus({ preventScroll: false });
+      return;
+    }
+    var cr = cur.getBoundingClientRect();
+    var ccx = cr.left + cr.width / 2;
+    var ccy = cr.top + cr.height / 2;
+    var best = null;
+    var bestScore = Infinity;
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (it.el === cur) continue;
+      var dx = it.cx - ccx;
+      var dy = it.cy - ccy;
+      if (k === 'ArrowRight' && dx <= 8) continue;
+      if (k === 'ArrowLeft' && dx >= -8) continue;
+      if (k === 'ArrowDown' && dy <= 8) continue;
+      if (k === 'ArrowUp' && dy >= -8) continue;
+      var primary = (k === 'ArrowLeft' || k === 'ArrowRight') ? Math.abs(dx) : Math.abs(dy);
+      var secondary = (k === 'ArrowLeft' || k === 'ArrowRight') ? Math.abs(dy) : Math.abs(dx);
+      var score = primary + secondary * 2.2;
+      if (score < bestScore) {
+        bestScore = score;
+        best = it.el;
+      }
+    }
+    if (best) {
+      e.preventDefault();
+      best.focus({ preventScroll: true });
+      try { best.scrollIntoView({ behavior: document.documentElement.classList.contains('is-tv') ? 'auto' : 'smooth', block: 'nearest', inline: 'nearest' }); } catch (_) {}
     }
   }, true);
 })();

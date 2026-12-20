@@ -56,7 +56,7 @@ from app.utils.helpers import (
     extract_any_playable_short_code,
     filestore_deep_link,
 )
-from app.utils.fsub import is_user_fsubbed, get_fsub_invite_buttons, fsub_restriction_text, check_fsub_status
+from app.utils.fsub import is_user_fsubbed, get_fsub_invite_buttons, fsub_restriction_text, check_fsub_status, is_banned_fsub_result, get_all_fsub_channel_ids, get_fsub_modes, set_fsub_channel_mode, record_fsub_join_request
 from app.utils.rate_limit import check_rate_limit
 from app.utils.proxies import (
     clear_all_proxies,
@@ -77,6 +77,7 @@ from app.utils.media_tools import (
     local_tg_stream_url,
 )
 from app.utils.mediainfo_fmt import extract_mediainfo, format_output
+from app.bot.autobot import autobot_manager, register_autobot_admin_handlers, handle_autobot_token_input
 import io
 import json
 import zipfile
@@ -608,6 +609,108 @@ async def _resolve_preferred_base_url() -> str:
     return ""
 
 
+
+# ------------------------------------------------------------------
+# Fast in-memory TTL caches for FileStore delivery (strict order, max speed)
+# ------------------------------------------------------------------
+_FS_CFG_CACHE: dict = {"ts": 0.0, "val": None}
+_FS_CFG_TTL = 30.0
+_FS_FILE_CACHE: dict[str, tuple[float, dict]] = {}
+_FS_FILE_TTL = 300.0
+_FS_FILE_MAX = 5000
+_FS_BUNDLE_CACHE: dict[str, tuple[float, tuple]] = {}
+_FS_BUNDLE_TTL = 120.0
+_FS_BUNDLE_MAX = 1000
+
+
+async def _fs_get_delivery_cfg() -> dict:
+    now = time.monotonic()
+    cached = _FS_CFG_CACHE.get("val")
+    if cached is not None and (now - _FS_CFG_CACHE.get("ts", 0.0)) < _FS_CFG_TTL:
+        return cached
+    base_doc, runtime, watch_fallback, media_base = await asyncio.gather(
+        settings_col.find_one({"key": "base_url"}, {"value": 1}),
+        db.site_settings.find_one({"_id": "runtime"}),
+        get_watch_page_base_url(),
+        get_active_cloudflare_url(),
+    )
+    runtime = runtime or {}
+    configured_base = ""
+    raw_cfg_base = str((base_doc or {}).get("value") or settings.BASE_URL or "").strip()
+    if raw_cfg_base and not raw_cfg_base.startswith(("http://localhost", "http://127.0.0.1")):
+        try:
+            configured_base = normalize_public_base_url(raw_cfg_base)
+        except Exception:
+            configured_base = raw_cfg_base.rstrip("/")
+    pref_base = await _resolve_preferred_base_url()
+    watch_base = configured_base or pref_base or watch_fallback
+    dl_base = configured_base or pref_base or watch_base or media_base
+    cfg = {
+        "watch_base": watch_base or "",
+        "dl_base": dl_base or "",
+        "downloads_enabled": runtime.get("downloads_enabled", True),
+        "streaming_enabled": runtime.get("streaming_enabled", True),
+        "fs_username": (runtime.get("filestore_bot_username") or "").strip().lstrip("@"),
+    }
+    _FS_CFG_CACHE["ts"] = now
+    _FS_CFG_CACHE["val"] = cfg
+    return cfg
+
+
+def _fs_cache_file(sc: str, doc: dict) -> None:
+    if not sc or not isinstance(doc, dict):
+        return
+    if len(_FS_FILE_CACHE) >= _FS_FILE_MAX:
+        # Evict oldest 10%
+        oldest = sorted(_FS_FILE_CACHE.items(), key=lambda kv: kv[1][0])[: max(1, _FS_FILE_MAX // 10)]
+        for k, _ in oldest:
+            _FS_FILE_CACHE.pop(k, None)
+    _FS_FILE_CACHE[sc] = (time.monotonic(), doc)
+
+
+async def _fs_get_file_cached(short_code: str) -> dict | None:
+    sc = str(short_code or "").strip()
+    if not sc:
+        return None
+    now = time.monotonic()
+    hit = _FS_FILE_CACHE.get(sc)
+    if hit and (now - hit[0]) < _FS_FILE_TTL:
+        return hit[1]
+    doc = await files_col.find_one({"short_code": sc})
+    if doc:
+        _fs_cache_file(sc, doc)
+    return doc
+
+
+async def _fs_batch_get_files_ordered(codes: list[str]) -> list[dict]:
+    """Fetch all files in ONE Mongo query (plus RAM cache), preserving 100% STRICT input order."""
+    ordered_codes = [str(c).strip() for c in codes if str(c).strip()]
+    if not ordered_codes:
+        return []
+    now = time.monotonic()
+    result_map: dict[str, dict] = {}
+    missing: list[str] = []
+    seen_missing: set[str] = set()
+    for sc in ordered_codes:
+        hit = _FS_FILE_CACHE.get(sc)
+        if hit and (now - hit[0]) < _FS_FILE_TTL:
+            result_map[sc] = hit[1]
+        elif sc not in seen_missing:
+            seen_missing.add(sc)
+            missing.append(sc)
+    if missing:
+        try:
+            docs = await files_col.find({"short_code": {"$in": missing}}).to_list(length=len(missing))
+            for doc in docs:
+                sc = str(doc.get("short_code") or "").strip()
+                if sc:
+                    result_map[sc] = doc
+                    _fs_cache_file(sc, doc)
+        except Exception as exc:
+            logger.debug("_fs_batch_get_files_ordered failed: %s", exc)
+    return [result_map[sc] for sc in ordered_codes if sc in result_map]
+
+
 async def deliver_filestore_file(client, user_id: int, file_data: dict, reply_to_message: Message | None = None) -> bool:
     """
     Deliver the stored Telegram file directly to the user with colored Watch/Download buttons attached (no separate message).
@@ -645,26 +748,12 @@ async def deliver_filestore_file(client, user_id: int, file_data: dict, reply_to
 
     button_rows = []
     try:
-        base_doc, runtime, watch_fallback, media_base = await asyncio.gather(
-            settings_col.find_one({"key": "base_url"}, {"value": 1}),
-            db.site_settings.find_one({"_id": "runtime"}),
-            get_watch_page_base_url(),
-            get_active_cloudflare_url(),
-        )
-        runtime = runtime or {}
-        configured_base = ""
-        raw_cfg_base = str((base_doc or {}).get("value") or settings.BASE_URL or "").strip()
-        if raw_cfg_base and not raw_cfg_base.startswith(("http://localhost", "http://127.0.0.1")):
-            try:
-                configured_base = normalize_public_base_url(raw_cfg_base)
-            except Exception:
-                configured_base = raw_cfg_base.rstrip("/")
-        pref_base = await _resolve_preferred_base_url()
-        watch_base = configured_base or pref_base or watch_fallback
-        dl_base = configured_base or pref_base or watch_base or media_base
-        downloads_enabled = runtime.get("downloads_enabled", True)
-        streaming_enabled = runtime.get("streaming_enabled", True)
-        fs_username = (runtime.get("filestore_bot_username") or "").strip().lstrip("@")
+        _fs_cfg = await _fs_get_delivery_cfg()
+        watch_base = _fs_cfg["watch_base"]
+        dl_base = _fs_cfg["dl_base"]
+        downloads_enabled = _fs_cfg["downloads_enabled"]
+        streaming_enabled = _fs_cfg["streaming_enabled"]
+        fs_username = _fs_cfg["fs_username"]
 
         row1 = []
         if file_data.get("content_type") != "text" and streaming_enabled and watch_base and short_code:
@@ -857,7 +946,7 @@ async def deliver_filestore_bundle(client, user_id: int, bundle_token: str, repl
         try:
             await deliver_filestore_file(client, user_id, fdata, reply_to_message=reply_to_message)
             delivered += 1
-            await asyncio.sleep(0.15)
+            pass
         except Exception as exc:
             last_err = str(exc)
             logger.warning("Bundle delivery failed for code=%s: %s", code, exc)
@@ -1162,7 +1251,7 @@ async def _fs_show_bundle_entry(client, user_id: int, bundle_token: str, reply_t
     if len(groups) == 1:
         if len(groups[0]["buttons"]) == 1:
             sc = groups[0]["buttons"][0].get("code")
-            fdata = await files_col.find_one({"short_code": str(sc)}) if sc else None
+            fdata = await _fs_get_file_cached(str(sc)) if sc else None
             if not fdata:
                 return 0, "File missing from database."
             await deliver_filestore_file(client, user_id, fdata, reply_to_message=reply_to_message)
@@ -1185,12 +1274,10 @@ async def _fs_show_bundle_entry(client, user_id: int, bundle_token: str, reply_t
                     break
         if matched_codes:
             sent_cnt = 0
-            for mc in matched_codes:
-                fdata = await files_col.find_one({"short_code": mc})
-                if fdata:
-                    await deliver_filestore_file(client, user_id, fdata, reply_to_message=reply_to_message)
-                    sent_cnt += 1
-                    await asyncio.sleep(0.15)
+            ordered_files = await _fs_batch_get_files_ordered(matched_codes)
+            for fdata in ordered_files:
+                await deliver_filestore_file(client, user_id, fdata, reply_to_message=reply_to_message)
+                sent_cnt += 1
             if sent_cnt > 0:
                 await _send_autodelete_notice(client, user_id, reply_to_message=reply_to_message)
                 return sent_cnt, None
@@ -1274,15 +1361,13 @@ async def _handle_fsnav_callback(client, callback: CallbackQuery) -> None:
             return await callback.answer("No files matched that quality.", show_alert=True)
         await callback.answer(f"📤 Sending {len(codes_to_send)} {quals[q_idx]} {'file' if len(codes_to_send) == 1 else 'files'}…")
         sent_cnt = 0
-        for sc in codes_to_send:
-            fdata = await files_col.find_one({"short_code": sc})
-            if fdata:
-                try:
-                    await deliver_filestore_file(client, uid, fdata)
-                    sent_cnt += 1
-                    await asyncio.sleep(0.15)
-                except Exception as exc:
-                    logger.warning("bulkq delivery failed for %s: %s", sc, exc)
+        ordered_files = await _fs_batch_get_files_ordered(codes_to_send)
+        for fdata in ordered_files:
+            try:
+                await deliver_filestore_file(client, uid, fdata)
+                sent_cnt += 1
+            except Exception as exc:
+                logger.warning("bulkq delivery failed for %s: %s", fdata.get("short_code"), exc)
         if sent_cnt > 0:
             await _send_autodelete_notice(client, uid)
             await record_filestore_user(user, delivered=True)
@@ -1299,7 +1384,7 @@ async def _handle_fsnav_callback(client, callback: CallbackQuery) -> None:
         code = str(btns[b_idx].get("code") or "")
         if _is_duplicate_fs_delivery(uid, f"nav_{code}", ttl=2.0):
             return await callback.answer("Already sending…")
-        fdata = await files_col.find_one({"short_code": code})
+        fdata = await _fs_get_file_cached(code)
         if not fdata:
             return await callback.answer("❌ File missing from database.", show_alert=True)
         await callback.answer("📤 Sending file…")
@@ -1977,8 +2062,9 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
                     return
                 ok, invite_rows, body = await check_fsub_status(c, uid, payload_code=f"grp_{gtok}")
                 if not ok:
+                    _msg_text = body if is_banned_fsub_result(body, invite_rows) else (body + "\n\n> Join all channels, then tap **🔄 Try Again** to get your files.")
                     await message.reply(
-                        body + "\n\n> Join all channels, then tap **🔄 Try Again** to get your files.",
+                        _msg_text,
                         reply_markup=_kb(invite_rows) if invite_rows else None,
                     )
                     return
@@ -1996,14 +2082,15 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
                 return
             if _is_duplicate_fs_delivery(uid, code):
                 return
-            file_data = await files_col.find_one({"short_code": code})
+            file_data = await _fs_get_file_cached(code)
             if not file_data:
                 await message.reply("❌ File not found or link expired.")
                 return
             ok, invite_rows, body = await check_fsub_status(c, uid, payload_code=code)
             if not ok:
+                _msg_text = body if is_banned_fsub_result(body, invite_rows) else (body + "\n\n> Join all channels, then tap **🔄 Try Again** to get your file.")
                 await message.reply(
-                    body + "\n\n> Join all channels, then tap **🔄 Try Again** to get your file.",
+                    _msg_text,
                     reply_markup=_kb(invite_rows) if invite_rows else None,
                 )
                 return
@@ -2038,7 +2125,8 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
             ok, invite_rows, body = await check_fsub_status(c, uid, payload_code=code or None)
             if not ok:
                 try:
-                    await callback.answer("Still missing a channel — join all, then Try Again.", show_alert=True)
+                    _alert_txt = "⛔ You are banned from a required channel. Access is blocked." if is_banned_fsub_result(body, invite_rows) else "Still missing a channel — join all, then Try Again."
+                    await callback.answer(_alert_txt, show_alert=True)
                 except Exception:
                     pass
                 try:
@@ -2060,7 +2148,7 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
                     await callback.message.reply(f"❌ <b>Could not deliver files:</b> <code>{html.escape(str(b_err or 'Unknown error')[:200])}</code>", parse_mode=ParseMode.HTML)
                 return
             if code and not _is_duplicate_fs_delivery(uid, code):
-                file_data = await files_col.find_one({"short_code": code})
+                file_data = await _fs_get_file_cached(code)
                 if file_data:
                     try:
                         await callback.message.edit_text("✅ **Verified!** Sending your file…")
@@ -2756,6 +2844,7 @@ async def _process_and_verify_proxies(raw_text: str, user_id: int, status_msg: M
 
 def register_handlers(bot):
     install_bot_api_colored_buttons(bot, settings.BOT_TOKEN)
+    register_autobot_admin_handlers(bot)
     _ensure_autodelete_sweeper()
     """Register cbgram (Pyrogram-compatible) handlers on the bot client."""
 
@@ -2938,15 +3027,16 @@ def register_handlers(bot):
                 code = code[5:]
             code = code.strip()
             if code:
-                file_data = await files_col.find_one({"short_code": code})
+                file_data = await _fs_get_file_cached(code)
                 if file_data:
                     if _is_duplicate_fs_delivery(user_id, code):
                         return
                     await record_filestore_user(message.from_user, delivered=False)
                     fsub_ok, invite_rows, body = await check_fsub_status(client, user_id, payload_code=code)
                     if not fsub_ok:
+                        _msg_text = body if is_banned_fsub_result(body, invite_rows) else (body + "\n\n> Join all channels, then tap **🔄 Try Again** to get your file.")
                         return await message.reply(
-                            body + "\n\n> Join all channels, then tap **🔄 Try Again** to get your file.",
+                            _msg_text,
                             reply_markup=_kb(invite_rows) if invite_rows else None,
                         )
                     try:
@@ -2979,11 +3069,11 @@ def register_handlers(bot):
                     # Unknown code — fall through to normal greeting (avoid leaking existence)
                     pass
 
-        if not await is_user_fsubbed(client, user_id):
-            invite_rows = await get_fsub_invite_buttons(client, user_id)
-            body = await fsub_restriction_text(client, user_id)
+        _fsub_ok, invite_rows, body = await check_fsub_status(client, user_id)
+        if not _fsub_ok:
+            _msg_text = body if is_banned_fsub_result(body, invite_rows) else (body + "\n\n> Then send /start again.")
             return await message.reply(
-                body + "\n\n> Then send /start again.",
+                _msg_text,
                 reply_markup=_kb(invite_rows) if invite_rows else None,
             )
 
@@ -3466,11 +3556,11 @@ def register_handlers(bot):
                 "> Please wait a few seconds before uploading more files."
             )
 
-        if not await is_user_fsubbed(client, user.id):
-            invite_rows = await get_fsub_invite_buttons(client, user.id)
-            body = await fsub_restriction_text(client, user.id)
+        _fsub_ok, invite_rows, body = await check_fsub_status(client, user.id)
+        if not _fsub_ok:
+            _msg_text = body if is_banned_fsub_result(body, invite_rows) else (body + "\n\n> Then upload your file again.")
             return await message.reply(
-                body + "\n\n> Then upload your file again.",
+                _msg_text,
                 reply_markup=_kb(invite_rows) if invite_rows else None,
             )
 
@@ -3666,6 +3756,8 @@ def register_handlers(bot):
         # Check /miniapp pending setup BEFORE _maybe_handle_bot_token_input so Mini App bot tokens aren't stolen by /addbots
         if raw_override is None and user.id in _awaiting_miniapp and _is_admin_user(user.id):
             await _handle_miniapp_text_input(client, message, user)
+            return
+        if raw_override is None and await handle_autobot_token_input(message, user, _is_admin_user):
             return
         if raw_override is None and await _maybe_handle_bot_token_input(client, message, user):
             return
@@ -4136,9 +4228,11 @@ def register_handlers(bot):
             return await message.reply("🚫 Your account has been suspended.")
         if not _is_admin_user(user.id) and not await check_rate_limit(user.id):
             return await message.reply("⏳ Please wait a few seconds before requesting another link.")
-        if not _is_admin_user(user.id) and not await is_user_fsubbed(client, user.id):
-            invite_rows = await get_fsub_invite_buttons(client, user.id)
-            body = await fsub_restriction_text(client, user.id)
+        if not _is_admin_user(user.id):
+            _fsub_ok, invite_rows, body = await check_fsub_status(client, user.id)
+        else:
+            _fsub_ok, invite_rows, body = True, [], ""
+        if not _fsub_ok:
             return await message.reply(
                 body,
                 reply_markup=_kb(invite_rows) if invite_rows else None,
@@ -4279,8 +4373,10 @@ def register_handlers(bot):
         user = callback.from_user
         if not user or user.is_bot:
             return
-        if not await is_user_fsubbed(client, user.id):
-            return await callback.answer("🔒 Join the required channel(s) first, then try again.", show_alert=True)
+        _fsub_ok, _fsub_rows, _fsub_body = await check_fsub_status(client, user.id)
+        if not _fsub_ok:
+            _alert_txt = "⛔ You are banned from a required channel. Access is blocked." if is_banned_fsub_result(_fsub_body, _fsub_rows) else "🔒 Join the required channel(s) first, then try again."
+            return await callback.answer(_alert_txt, show_alert=True)
 
         short_code = callback.data.split("_", 1)[1]
         file_data = await files_col.find_one({"short_code": short_code})
@@ -5614,7 +5710,12 @@ def register_handlers(bot):
         else:
             adel_txt = f"{adel} sec"
         admin_lines = ", ".join(f"`{a}`" for a in admins) or "*(none)*"
-        fsub_lines = ", ".join(f"`{c}`" for c in fsubs) or "*(none)*"
+        _fsub_modes = await get_fsub_modes()
+        _all_fsubs = await get_all_fsub_channel_ids()
+        fsub_lines = ", ".join(
+            f"`{c}` ({'Request' if _fsub_modes.get(str(c), 'direct') == 'request' else 'Direct'})"
+            for c in (_all_fsubs or fsubs)
+        ) or "*(none)*"
         text = (
             "🛠 **FileStore Panel** (admins only)\n\n"
             f"> 📦 FileStore bot: `@{fs_user}`\n"
@@ -5629,7 +5730,8 @@ def register_handlers(bot):
             [build_button("🔄 Replace Admins", callback_data="fsp:setadmins")],
             [build_button("➕ Add FSub", callback_data="fsp:addfsub"),
              build_button("➖ Remove FSub", callback_data="fsp:delfsub")],
-            [build_button("🔄 Replace FSub list", callback_data="fsp:setfsub")],
+            [build_button("🔄 Replace FSub List", callback_data="fsp:setfsub"),
+             build_button("🔀 FSub Join Mode", callback_data="fsp:modes")],
             [build_button("⏱ Auto-delete time", callback_data="fsp:autodel")],
             [build_button("🔄 Refresh", callback_data="fsp:refresh")],
         ])
@@ -5658,7 +5760,7 @@ def register_handlers(bot):
             except Exception:
                 pass
             if code and not _is_duplicate_fs_delivery(user.id, code):
-                file_data = await files_col.find_one({"short_code": code})
+                file_data = await _fs_get_file_cached(code)
                 if file_data:
                     try:
                         await callback.message.edit_text("✅ **Verified!** Sending your file…")
@@ -5685,10 +5787,9 @@ def register_handlers(bot):
                     "> Send /start or open your download link again."
                 )
             return
-        invite_rows = await get_fsub_invite_buttons(client, user.id)
-        body = await fsub_restriction_text(client, user.id)
         try:
-            await callback.answer("Still missing a channel — join all, then Try Again.", show_alert=True)
+            _alert_txt = "⛔ You are banned from a required channel. Access is blocked." if is_banned_fsub_result(body, invite_rows) else "Still missing a channel — join all, then Try Again."
+            await callback.answer(_alert_txt, show_alert=True)
         except Exception:
             pass
         try:
@@ -6039,6 +6140,33 @@ def register_handlers(bot):
                 parse_mode=ParseMode.HTML,
             )
 
+    async def _fspanel_modes_view() -> tuple[str, InlineKeyboardMarkup]:
+        from app.utils.fsub import get_all_fsub_channel_ids, get_fsub_modes
+        channels = await get_all_fsub_channel_ids()
+        modes = await get_fsub_modes()
+        if not channels:
+            text = (
+                "🔀 **FSub Join Mode**\n\n"
+                "No Force-Subscribe channels are configured yet.\n"
+                "Add a channel first from the FileStore Panel."
+            )
+            return text, _kb([[build_button("⬅️ Back", callback_data="fsp:refresh")]])
+        lines = [
+            "🔀 **FSub Join Mode** (Private Channels)\n",
+            "Tap any channel below to toggle between:",
+            "• **Direct Join** — Users join directly (must be a member).",
+            "• **Request to Join** — Users send a join request via a request invite link.",
+            "",
+        ]
+        rows = []
+        for cid in channels:
+            mode = modes.get(str(cid), "direct")
+            badge = "📩 Request" if mode == "request" else "📢 Direct"
+            lines.append(f"• `{cid}` — **{badge}**")
+            rows.append([build_button(f"{badge} · {cid}"[:60], callback_data=f"fsp:togglemode:{cid}")])
+        rows.append([build_button("⬅️ Back", callback_data="fsp:refresh")])
+        return "\n".join(lines), _kb(rows)
+
     @bot.on_message(filters.command("fspanel") & filters.private)
     async def fspanel_handler(client, message: Message):
         """FileStore management panel: admins, fsub, auto-delete (admin only)."""
@@ -6050,6 +6178,17 @@ def register_handlers(bot):
             return await message.reply("🚫 Admins only.")
         text, kb = await _fspanel_home_text()
         await message.reply(text, reply_markup=kb)
+
+    @bot.on_chat_join_request()
+    async def fsub_join_request_handler(client, join_request):
+        """Record pending join requests for request-mode Force-Subscribe channels."""
+        try:
+            chat = getattr(join_request, "chat", None)
+            from_user = getattr(join_request, "from_user", None)
+            if chat and from_user and not getattr(from_user, "is_bot", False):
+                await record_fsub_join_request(int(chat.id), int(from_user.id))
+        except Exception as _jr_err:
+            logger.debug("fsub_join_request_handler error: %s", _jr_err)
 
     @bot.on_callback_query(filters.regex(r"^fsp:"))
     async def fspanel_callback(client, callback: CallbackQuery):
@@ -6079,6 +6218,25 @@ def register_handlers(bot):
             "setfsub": ("Send channel/group IDs, @usernames, or t.me links separated by comma or space (replaces runtime FSub list).", "setfsub"),
             "autodel": ("Send auto-delete time for FileStore deliveries:\n`5m` · `10m` · `1h` · `300` (seconds) · `off`", "autodel"),
         }
+        if data == "modes":
+            text, kb = await _fspanel_modes_view()
+            try:
+                await callback.message.edit_text(text, reply_markup=kb)
+            except Exception:
+                await callback.message.reply(text, reply_markup=kb)
+            return await callback.answer("FSub Join Modes")
+        if data.startswith("togglemode:"):
+            cid_str = data.split(":", 1)[1].strip()
+            modes_now = await get_fsub_modes()
+            next_mode = "direct" if modes_now.get(cid_str, "direct") == "request" else "request"
+            await set_fsub_channel_mode(cid_str, next_mode)
+            label = "Request to Join" if next_mode == "request" else "Direct Join"
+            text, kb = await _fspanel_modes_view()
+            try:
+                await callback.message.edit_text(text, reply_markup=kb)
+            except Exception:
+                await callback.message.reply(text, reply_markup=kb)
+            return await callback.answer(f"Switched {cid_str} to {label}", show_alert=True)
         if data not in prompts:
             return await callback.answer("Unknown action", show_alert=True)
         prompt, state = prompts[data]
@@ -8245,9 +8403,8 @@ def register_handlers(bot):
             return
         if not _is_admin_user(user.id) and not await is_access_allowed(user.id):
             return await message.reply("🔒 This bot is restricted by the administrator.")
-        if not await is_user_fsubbed(client, user.id):
-            invite_rows = await get_fsub_invite_buttons(client, user.id)
-            body = await fsub_restriction_text(client, user.id)
+        _fsub_ok, invite_rows, body = await check_fsub_status(client, user.id)
+        if not _fsub_ok:
             return await message.reply(
                 body,
                 reply_markup=_kb(invite_rows) if invite_rows else None,
@@ -8286,9 +8443,8 @@ def register_handlers(bot):
             return
         if not _is_admin_user(user.id) and not await is_access_allowed(user.id):
             return await message.reply("🔒 This bot is restricted by the administrator.")
-        if not await is_user_fsubbed(client, user.id):
-            invite_rows = await get_fsub_invite_buttons(client, user.id)
-            body = await fsub_restriction_text(client, user.id)
+        _fsub_ok, invite_rows, body = await check_fsub_status(client, user.id)
+        if not _fsub_ok:
             return await message.reply(
                 body,
                 reply_markup=_kb(invite_rows) if invite_rows else None,
@@ -8433,9 +8589,8 @@ def register_handlers(bot):
             return
         if not _is_admin_user(user.id) and not await is_access_allowed(user.id):
             return await message.reply("🔒 This bot is restricted by the administrator.")
-        if not await is_user_fsubbed(client, user.id):
-            invite_rows = await get_fsub_invite_buttons(client, user.id)
-            body = await fsub_restriction_text(client, user.id)
+        _fsub_ok, invite_rows, body = await check_fsub_status(client, user.id)
+        if not _fsub_ok:
             return await message.reply(
                 body,
                 reply_markup=_kb(invite_rows) if invite_rows else None,

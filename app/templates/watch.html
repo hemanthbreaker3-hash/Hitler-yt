@@ -3709,16 +3709,33 @@ function loadScript(src) {
     japanese: ['ja', 'jpn', 'japanese'],
     korean: ['ko', 'kor', 'korean']
   };
+  function _resolveCanonicalLangKey(raw) {
+    const k = String(raw || '').trim().toLowerCase();
+    if (!k || k === 'auto') return 'auto';
+    if (CP_LANG_ALIASES[k]) return k;
+    const base = k.split(/[-_\s]/)[0];
+    if (CP_LANG_ALIASES[base]) return base;
+    for (const [canon, arr] of Object.entries(CP_LANG_ALIASES)) {
+      if (Array.isArray(arr) && arr.some(a => a === k || a === base)) return canon;
+    }
+    return k;
+  }
   function matchAudioTrackByLang(tracks, langKey) {
     if (!Array.isArray(tracks) || !tracks.length || !langKey || langKey === 'auto') return null;
-    const aliases = CP_LANG_ALIASES[langKey] || [String(langKey).toLowerCase()];
+    const canon = _resolveCanonicalLangKey(langKey);
+    const aliases = (CP_LANG_ALIASES[canon] || [canon]).map(a => String(a).toLowerCase());
     const fullNames = aliases.filter(a => a.length >= 4);
+    // Pass 1: exact ISO language code match (highest confidence)
     for (const tr of tracks) {
       const rawCode = String(tr.language || tr.lang || '').trim().toLowerCase();
-      const baseCode = rawCode.split(/[-_]/)[0];
-      if (rawCode && aliases.some(a => rawCode === a || baseCode === a)) return tr;
+      if (!rawCode) continue;
+      const baseCode = rawCode.split(/[-_\s]/)[0];
+      if (aliases.some(a => rawCode === a || baseCode === a)) return tr;
+    }
+    // Pass 2: word-boundary match in track label / title
+    for (const tr of tracks) {
       const text = (String(tr.label || '') + ' ' + String(tr.title || '')).toLowerCase();
-      if (fullNames.some(w => new RegExp('(^|[^a-z])' + w + '([^a-z]|$)').test(text))) return tr;
+      if (text && fullNames.some(w => new RegExp('(^|[^a-z])' + w + '([^a-z]|$)').test(text))) return tr;
     }
     return null;
   }
@@ -3726,7 +3743,8 @@ function loadScript(src) {
     try {
       const p = JSON.parse(localStorage.getItem('cp_prefs_v1') || '{}');
       const dq = ['auto', '480p', '720p', '1080p'].includes(p.defaultQuality) ? p.defaultQuality : 'auto';
-      const dl = CP_LANG_LIST.some(x => x[0] === p.defaultLang) ? p.defaultLang : 'auto';
+      const _canonDl = _resolveCanonicalLangKey(p.defaultLang);
+      const dl = CP_LANG_LIST.some(x => x[0] === _canonDl) ? _canonDl : 'auto';
       return {
         skipSec: [5, 10, 15, 30].includes(Number(p.skipSec)) ? Number(p.skipSec) : 10,
         subSize: ['small', 'normal', 'large', 'xl'].includes(p.subSize) ? p.subSize : 'normal',
@@ -5031,7 +5049,8 @@ function loadScript(src) {
         this._showHud('Default Lang: ' + (lSel.options[lSel.selectedIndex]?.textContent || this._prefs.defaultLang));
         if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
         if (this._prefs.defaultLang !== 'auto' && this._audioTracks.length) {
-          const matched = matchAudioTrackByLang(this._audioTracks, this._prefs.defaultLang) || this._audioTracks[0];
+          this._appliedDefaultLangForCode = '';
+          const matched = matchAudioTrackByLang(this._audioTracks, this._prefs.defaultLang);
           if (matched && matched.id !== this._activeAudioIdx) {
             this._manualAudioForCode = '';
             this.setAudioTrack(matched.id);
@@ -5217,13 +5236,15 @@ function loadScript(src) {
         if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
 
         if (this._prefs.defaultLang && this._prefs.defaultLang !== 'auto' && !this._manualAudioForCode && this._audioTracks.length > 0) {
-          const matched = matchAudioTrackByLang(this._audioTracks, this._prefs.defaultLang) || this._audioTracks[0];
-          if (matched && matched.id !== this._activeAudioIdx) {
-            this.setAudioTrack(matched.id);
-            this._syncBarUI();
-            if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
-            this._showHud('Audio: ' + matched.label);
-            return;
+          const matched = matchAudioTrackByLang(this._audioTracks, this._prefs.defaultLang);
+          if (matched) {
+            const switched = this.setAudioTrack(matched.id);
+            if (switched) {
+              this._appliedDefaultLangForCode = this._shortCode + ':' + this._prefs.defaultLang;
+              this._syncBarUI();
+              if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
+              this._showHud('Audio: ' + matched.label);
+            }
           }
         }
 
@@ -5288,10 +5309,13 @@ function loadScript(src) {
           t.enabled = (t === activeAud);
           t.active = (t === activeAud);
         });
-        if (this._prefs.defaultLang && this._prefs.defaultLang !== 'auto' && !this._manualAudioForCode && this._audioTracks.length > 1) {
-          const matched = matchAudioTrackByLang(this._audioTracks, this._prefs.defaultLang) || this._audioTracks[0];
-          if (matched && matched.id !== this._activeAudioIdx) {
-            this.setAudioTrack(matched.id);
+        if (this._prefs.defaultLang && this._prefs.defaultLang !== 'auto' && !this._manualAudioForCode && this._audioTracks.length > 0) {
+          const prefKey = this._shortCode + ':' + this._prefs.defaultLang;
+          const matched = matchAudioTrackByLang(this._audioTracks, this._prefs.defaultLang);
+          if (matched && (String(matched.id) !== String(this._activeAudioIdx) || this._appliedDefaultLangForCode !== prefKey)) {
+            if (this.setAudioTrack(matched.id)) {
+              this._appliedDefaultLangForCode = prefKey;
+            }
           }
         }
         this._syncBarUI();
