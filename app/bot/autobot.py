@@ -57,7 +57,7 @@ def _score(query_norm: str, query_tokens: set[str], title_norm: str, title_token
     if query_norm == title_norm:
         return 1.0
     # Phrase substring match on page title only.
-    if len(query_norm) >= 3 and re.search(rf"(?<![a-z0-9]){re.escape(query_norm)}(?![a-z0-9])", title_norm):
+    if len(query_norm) >= 2 and re.search(rf"(?<![a-z0-9]){re.escape(query_norm)}(?![a-z0-9])", title_norm):
         return 0.96
     if len(query_norm) >= 3 and query_norm in title_norm:
         return 0.91
@@ -71,7 +71,8 @@ def _score(query_norm: str, query_tokens: set[str], title_norm: str, title_token
             q_cov = len(common) / len(query_tokens)
             t_cov = len(common) / len(title_tokens)
             if len(query_tokens) == 1:
-                if q_cov == 1.0 and len(next(iter(common))) >= 3:
+                tok = next(iter(common))
+                if q_cov == 1.0 and len(tok) >= 2:
                     return 0.86
             elif q_cov >= 0.75:
                 return 0.78 + 0.12 * min(q_cov, t_cov)
@@ -157,8 +158,10 @@ class AutoBotManager:
         async def _is_bot_group_admin(c, chat_id: int) -> bool:
             now = time.monotonic()
             cached = admin_cache.get(chat_id)
-            if cached and (now - cached[0]) < _ADMIN_CHECK_TTL:
-                return cached[1]
+            if cached:
+                ttl = _ADMIN_CHECK_TTL if cached[1] else 5.0
+                if (now - cached[0]) < ttl:
+                    return cached[1]
             try:
                 uid = me_id_holder["id"]
                 if not uid:
@@ -188,7 +191,7 @@ class AutoBotManager:
                 if len(q_norm) < 2 or q_norm in _STOPWORDS:
                     return
                 q_tokens = _meaningful_tokens(q_norm)
-                if not q_tokens and len(q_norm) < 4:
+                if not q_tokens and len(q_norm) < 2:
                     return
 
                 chat_id = message.chat.id
@@ -242,25 +245,98 @@ class AutoBotManager:
                 if not page:
                     return await callback.answer("Page no longer exists.", show_alert=True)
 
-                await callback.answer("Triggering /autoubdate channels…")
-                from app.utils.autoupdate import broadcast_autoupdate
+                await callback.answer("Posting to channel…")
+                from app.utils.autoupdate import broadcast_autoupdate_and_get_post
 
-                # Try primary bot client first (client=None -> session_manager.bot_client + BOT_TOKEN);
-                # if nothing was posted, fall back to this autobot client in case it is the channel admin.
-                sent = await broadcast_autoupdate(page, client=None, force=True)
+                # Pick ONE configured /autoubdate channel randomly if multiple exist.
+                sent, post_info = await broadcast_autoupdate_and_get_post(
+                    page, client=None, force=True, random_one=True
+                )
                 if sent == 0:
-                    sent = await broadcast_autoupdate(page, client=c, force=True)
+                    sent, post_info = await broadcast_autoupdate_and_get_post(
+                        page, client=c, force=True, random_one=True
+                    )
 
                 safe_title = html.escape(str(page.get("title") or slug))
-                if sent > 0:
-                    await callback.message.reply_text(
-                        f"✅ Update sent for <b>{safe_title}</b>.\n"
-                        f"Channel posts sent: <b>{sent}</b>",
-                        parse_mode=ParseMode.HTML,
+                click_user = getattr(callback, "from_user", None)
+                if click_user and getattr(click_user, "id", None):
+                    uname_txt = html.escape(
+                        str(getattr(click_user, "first_name", None) or getattr(click_user, "username", None) or "User")
                     )
+                    mention = f'<a href="tg://user?id={int(click_user.id)}">{uname_txt}</a>'
+                else:
+                    mention = "User"
+
+                if sent > 0 and post_info:
+                    target_cid = post_info.get("chat_id")
+                    ch_title = html.escape(str(post_info.get("title") or "Channel"))
+                    post_url = post_info.get("post_url")
+                    invite_url = post_info.get("invite_url")
+
+                    is_member = False
+                    if click_user and getattr(click_user, "id", None) and target_cid is not None:
+                        fb_cli = None
+                        try:
+                            from app.streamer.manager import session_manager
+                            fb_cli = getattr(session_manager, "bot_client", None)
+                        except Exception:
+                            fb_cli = None
+                        for check_cli in (fb_cli, c):
+                            if check_cli is None:
+                                continue
+                            try:
+                                mem = await check_cli.get_chat_member(target_cid, int(click_user.id))
+                                st = str(getattr(getattr(mem, "status", ""), "value", getattr(mem, "status", ""))).lower()
+                                if st in ("member", "administrator", "owner", "creator") or (
+                                    st == "restricted" and bool(getattr(mem, "is_member", False))
+                                ):
+                                    is_member = True
+                                break
+                            except Exception:
+                                continue
+
+                    if is_member and post_url:
+                        kb_post = InlineKeyboardMarkup(
+                            [[InlineKeyboardButton("🎬 Open Post", url=post_url)]]
+                        )
+                        await callback.message.reply_text(
+                            f"✅ {mention}, <b>{safe_title}</b> has been posted in <b>{ch_title}</b>!\n"
+                            f'👉 <a href="{html.escape(post_url, quote=True)}">View Post</a>',
+                            parse_mode=ParseMode.HTML,
+                            reply_markup=kb_post,
+                            disable_web_page_preview=True,
+                        )
+                    elif not is_member and invite_url:
+                        kb_join = InlineKeyboardMarkup(
+                            [[InlineKeyboardButton(f"📢 Join {str(post_info.get('title') or 'Channel')[:45]}", url=invite_url)]]
+                        )
+                        await callback.message.reply_text(
+                            f"✅ {mention}, <b>{safe_title}</b> has been posted in <b>{ch_title}</b>!\n"
+                            f"You are not a member of <b>{ch_title}</b> yet. Join directly using the link below:\n"
+                            f'👉 <a href="{html.escape(invite_url, quote=True)}">Join {ch_title}</a>',
+                            parse_mode=ParseMode.HTML,
+                            reply_markup=kb_join,
+                            disable_web_page_preview=True,
+                        )
+                    else:
+                        fallback_url = post_url or invite_url
+                        if fallback_url:
+                            btn_label = "🎬 Open Post" if post_url else "📢 Join Channel"
+                            await callback.message.reply_text(
+                                f"✅ {mention}, <b>{safe_title}</b> has been posted in <b>{ch_title}</b>!\n"
+                                f'👉 <a href="{html.escape(fallback_url, quote=True)}">{btn_label}</a>',
+                                parse_mode=ParseMode.HTML,
+                                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(btn_label, url=fallback_url)]]),
+                                disable_web_page_preview=True,
+                            )
+                        else:
+                            await callback.message.reply_text(
+                                f"✅ {mention}, <b>{safe_title}</b> has been posted in <b>{ch_title}</b>!",
+                                parse_mode=ParseMode.HTML,
+                            )
                 else:
                     await callback.message.reply_text(
-                        f"⚠️ Triggered update for <b>{safe_title}</b>, but <b>0</b> channel posts were sent.\n"
+                        f"⚠️ {mention}, triggered update for <b>{safe_title}</b>, but <b>0</b> channel posts were sent.\n"
                         "Check that channels are configured in /autoubdate and the bot has Post Messages permission.",
                         parse_mode=ParseMode.HTML,
                     )

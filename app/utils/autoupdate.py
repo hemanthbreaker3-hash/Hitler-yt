@@ -950,3 +950,238 @@ async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None, new_gr
         except Exception as exc:
             logger.warning("Auto-update post to %s failed: %s", cid, exc)
     return sent
+
+
+def _build_channel_post_link(chat_id: int, message_id: int | None, username: str | None = None) -> str | None:
+    if not message_id:
+        return None
+    uname = str(username or "").strip().lstrip("@")
+    if uname:
+        return f"https://t.me/{uname}/{int(message_id)}"
+    cid_str = str(chat_id)
+    if cid_str.startswith("-100") and len(cid_str) > 4:
+        return f"https://t.me/c/{cid_str[4:]}/{int(message_id)}"
+    return None
+
+
+async def _resolve_channel_direct_join_link(client, chat_id: int, username: str | None = None) -> str | None:
+    uname = str(username or "").strip().lstrip("@")
+    if uname:
+        return f"https://t.me/{uname}"
+    fallback = None
+    try:
+        from app.streamer.manager import session_manager
+        fb = getattr(session_manager, "bot_client", None)
+        if fb is not None and fb is not client and getattr(fb, "is_connected", False):
+            fallback = fb
+    except Exception:
+        pass
+    for cli in (client, fallback):
+        if cli is None:
+            continue
+        try:
+            chat = await cli.get_chat(chat_id)
+            cu = getattr(chat, "username", None)
+            if cu:
+                return f"https://t.me/{str(cu).lstrip('@')}"
+            inv_existing = getattr(chat, "invite_link", None)
+            if inv_existing:
+                return str(inv_existing)
+            if hasattr(cli, "create_chat_invite_link"):
+                try:
+                    inv = await cli.create_chat_invite_link(chat_id, name="AUTOUPDATE")
+                    link = str(getattr(inv, "invite_link", None) or getattr(inv, "link", None) or "")
+                    if link:
+                        return link
+                except Exception:
+                    pass
+            if hasattr(cli, "export_chat_invite_link"):
+                try:
+                    link = str(await cli.export_chat_invite_link(chat_id) or "")
+                    if link:
+                        return link
+                except Exception:
+                    pass
+        except Exception:
+            continue
+    return None
+
+
+async def broadcast_autoupdate_and_get_post(
+    page_doc: dict | None,
+    client=None,
+    new_groups: list[dict] | None = None,
+    force: bool = False,
+    random_one: bool = False,
+) -> tuple[int, dict | None]:
+    """Post the formatted update to configured channel(s) and return (sent_count, first_post_info).
+
+    When random_one=True and multiple channels are configured, picks ONE channel randomly.
+    """
+    import random
+    import base64
+    from app.utils.button_build import send_colored_message
+
+    if not isinstance(page_doc, dict) or (not force and not page_doc.get("published")):
+        return 0, None
+    if not force:
+        has_any_buttons = any(
+            isinstance(g, dict) and bool(g.get("buttons"))
+            for g in (page_doc.get("groups") or [])
+        )
+        if not has_any_buttons:
+            return 0, None
+    cfg = await get_autoupdate_config()
+    channels = list(cfg.get("channels") or [])
+    if not channels or (not force and not cfg.get("enabled")):
+        return 0, None
+
+    if random_one and len(channels) > 1:
+        channels = [random.choice(channels)]
+
+    if client is None:
+        try:
+            from app.streamer.manager import session_manager
+            client = getattr(session_manager, "bot_client", None)
+        except Exception:
+            client = None
+    if client is None:
+        return 0, None
+
+    from app.database.connection import get_admin_base_url
+    base_url = (
+        (await get_admin_base_url())
+        or (await get_watch_page_base_url())
+        or (await get_active_cloudflare_url())
+        or settings.BASE_URL
+        or settings.WEBSITE_URL
+        or ""
+    ).rstrip("/")
+    if not base_url:
+        return 0, None
+
+    detected_audio_label = await _detect_audio_languages(page_doc, client=client)
+    all_groups_pre = [g for g in (page_doc.get("groups") or []) if isinstance(g, dict)]
+    watch_groups_pre = [g for g in all_groups_pre if str(g.get("box") or "watch").strip().lower() in ("watch", "")]
+    extras = await _collect_post_extras(page_doc, watch_groups_pre or all_groups_pre)
+    text = format_autoupdate_post(page_doc, base_url, detected_audio_label=detected_audio_label, extras=extras)
+    slug = str(page_doc.get("slug") or "").strip()
+    page_url = f"{base_url}/title/{slug}" if slug else base_url
+
+    all_groups = [g for g in (page_doc.get("groups") or []) if isinstance(g, dict)]
+    get_files_url = await _build_autoupdate_get_files_url(page_doc, all_groups, client=client)
+
+    runtime_doc = await db.site_settings.find_one({"_id": "runtime"}) or {}
+    ma_bot = str(runtime_doc.get("miniapp_bot_username") or "").strip().lstrip("@")
+    if runtime_doc.get("miniapp_force") and ma_bot:
+        target_path = f"/title/{slug}" if slug else "/"
+        b64 = base64.urlsafe_b64encode(target_path.encode("utf-8")).decode("ascii").rstrip("=")
+        start_param = f"p_{b64}"
+        if len(start_param) > 64:
+            import secrets
+            code = secrets.token_hex(4)
+            try:
+                await db.miniapp_handoffs.insert_one({
+                    "_id": code,
+                    "path": target_path[:512],
+                    "created_at": datetime.datetime.utcnow(),
+                })
+                start_param = f"h_{code}"
+            except Exception:
+                start_param = "web"
+        stream_dl_url = f"https://t.me/{ma_bot}?start={start_param}"
+        stream_btn_label = "🚀 𝗦𝗧𝗥𝗘𝗔𝗠 & 𝗗𝗢𝗪𝗡𝗟𝗢𝗔𝗗"
+    else:
+        stream_dl_url = page_url
+        stream_btn_label = "🎬 𝗦𝗧𝗥𝗘𝗔𝗠 & 𝗗𝗢𝗪𝗡𝗟𝗢𝗔𝗗"
+
+    kb_rows = []
+    if get_files_url:
+        kb_rows.append([build_button("📦 𝗚𝗘𝗧 𝗙𝗜𝗟𝗘𝗦", url=get_files_url, style="success")])
+    kb_rows.append([build_button(stream_btn_label, url=stream_dl_url, style="primary")])
+    kb = build_markup(kb_rows)
+
+    season_counts, _ = _parse_seasons_and_episodes(all_groups)
+    is_movie = _is_movie_doc(page_doc, sorted(season_counts.keys()))
+    img_mode = cfg.get("movie_image_mode" if is_movie else "series_image_mode", "landscape")
+
+    if img_mode == "portrait":
+        img = page_doc.get("poster_path") or page_doc.get("backdrop_path") or ""
+        tmdb_size = "w780"
+    else:
+        img = page_doc.get("backdrop_path") or page_doc.get("poster_path") or ""
+        tmdb_size = "w1280"
+
+    if img and not str(img).startswith("http"):
+        img_str = str(img).strip()
+        if img_str.startswith("/static/"):
+            img = f"{base_url.rstrip('/')}{img_str}"
+        elif img_str.startswith("/"):
+            img = f"https://image.tmdb.org/t/p/{tmdb_size}{img_str}"
+        else:
+            img = f"https://image.tmdb.org/t/p/{tmdb_size}/{img_str}"
+
+    sent = 0
+    post_info: dict | None = None
+    seen_cids: set[str] = set()
+    for ch in channels:
+        cid = int(ch["chat_id"])
+        cid_key = str(cid).strip()
+        if cid_key in seen_cids:
+            continue
+        seen_cids.add(cid_key)
+        uname = ch.get("username") or None
+        ch_title = str(ch.get("title") or cid)
+        sent_msg_id: int | None = None
+        try:
+            if img and len(text) <= 1024:
+                ok_api, res_api, err_api = await send_colored_message(
+                    settings.BOT_TOKEN,
+                    cid,
+                    text=text,
+                    media_type="photo",
+                    file_id=str(img),
+                    button_rows=kb_rows,
+                    parse_mode="HTML",
+                )
+                if ok_api:
+                    sent += 1
+                    sent_msg_id = int(res_api.get("message_id")) if isinstance(res_api, dict) and res_api.get("message_id") else None
+                else:
+                    logger.warning("Auto-update photo Bot API to %s failed: %s", cid, err_api)
+                    try:
+                        m = await client.send_photo(chat_id=cid, photo=str(img), caption=text, reply_markup=kb, parse_mode=ParseMode.HTML)
+                        sent += 1
+                        sent_msg_id = int(getattr(m, "id", 0) or getattr(m, "message_id", 0) or 0) or None
+                    except Exception:
+                        pass
+            if sent_msg_id is None and sent == 0:
+                ok_api2, res_api2, _ = await send_colored_message(
+                    settings.BOT_TOKEN,
+                    cid,
+                    text=text,
+                    button_rows=kb_rows,
+                    parse_mode="HTML",
+                )
+                if ok_api2:
+                    sent += 1
+                    sent_msg_id = int(res_api2.get("message_id")) if isinstance(res_api2, dict) and res_api2.get("message_id") else None
+                else:
+                    m2 = await client.send_message(chat_id=cid, text=text, reply_markup=kb, disable_web_page_preview=False, parse_mode=ParseMode.HTML)
+                    sent += 1
+                    sent_msg_id = int(getattr(m2, "id", 0) or getattr(m2, "message_id", 0) or 0) or None
+
+            if sent > 0 and post_info is None:
+                post_url = _build_channel_post_link(cid, sent_msg_id, uname)
+                invite_url = await _resolve_channel_direct_join_link(client, cid, uname)
+                post_info = {
+                    "chat_id": cid,
+                    "title": ch_title,
+                    "username": uname,
+                    "message_id": sent_msg_id,
+                    "post_url": post_url,
+                    "invite_url": invite_url,
+                }
+        except Exception as exc:
+            logger.warning("Auto-update post to %s failed: %s", cid, exc)
+    return sent, post_info

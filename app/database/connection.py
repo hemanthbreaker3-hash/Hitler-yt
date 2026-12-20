@@ -164,6 +164,11 @@ def _valid_public_candidate(value: str | None) -> str | None:
         return None
 
 
+def _is_tunnel_url(url: str | None) -> bool:
+    u = str(url or "").lower()
+    return ("trycloudflare.com" in u) or ("ngrok-free.app" in u) or ("ngrok.io" in u)
+
+
 async def get_admin_base_url() -> str | None:
     """Return the explicit admin-configured Base URL (/baseurl) if set in MongoDB."""
     try:

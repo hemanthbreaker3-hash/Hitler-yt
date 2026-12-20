@@ -588,22 +588,36 @@ async def _resolve_preferred_base_url() -> str:
             get_active_website_url(),
             get_active_cloudflare_url(),
         )
-        for cand in (
-            admin_url,
-            watch_fb,
-            web_fb,
-            (base_doc or {}).get("value"),
-            cf_fb,
-            getattr(settings, "BASE_URL", None),
-            getattr(settings, "WEBSITE_URL", None),
-        ):
-            s = str(cand or "").strip()
+        def _clean_base(val):
+            s = str(val or "").strip()
             if not s or s.startswith(("http://localhost", "http://127.0.0.1")):
-                continue
+                return ""
             try:
                 return normalize_public_base_url(s).rstrip("/")
             except Exception:
                 return s.rstrip("/")
+
+        def _is_tunnel(u):
+            low = u.lower()
+            return ("trycloudflare.com" in low) or ("ngrok-free.app" in low) or ("ngrok.io" in low)
+
+        # Strictly prefer non-tunnel Base URLs (admin /baseurl -> env BASE_URL -> stored base_url -> watch/web)
+        strict_cands = [
+            admin_url,
+            getattr(settings, "BASE_URL", None),
+            (base_doc or {}).get("value"),
+            watch_fb,
+            web_fb,
+            getattr(settings, "WEBSITE_URL", None),
+        ]
+        for cand in strict_cands:
+            u = _clean_base(cand)
+            if u and not _is_tunnel(u):
+                return u
+        for cand in (*strict_cands, cf_fb):
+            u = _clean_base(cand)
+            if u:
+                return u
     except Exception:
         pass
     return ""
@@ -628,23 +642,17 @@ async def _fs_get_delivery_cfg() -> dict:
     cached = _FS_CFG_CACHE.get("val")
     if cached is not None and (now - _FS_CFG_CACHE.get("ts", 0.0)) < _FS_CFG_TTL:
         return cached
-    base_doc, runtime, watch_fallback, media_base = await asyncio.gather(
-        settings_col.find_one({"key": "base_url"}, {"value": 1}),
+    admin_url, runtime, watch_fallback, media_base = await asyncio.gather(
+        get_admin_base_url(),
         db.site_settings.find_one({"_id": "runtime"}),
         get_watch_page_base_url(),
         get_active_cloudflare_url(),
     )
     runtime = runtime or {}
-    configured_base = ""
-    raw_cfg_base = str((base_doc or {}).get("value") or settings.BASE_URL or "").strip()
-    if raw_cfg_base and not raw_cfg_base.startswith(("http://localhost", "http://127.0.0.1")):
-        try:
-            configured_base = normalize_public_base_url(raw_cfg_base)
-        except Exception:
-            configured_base = raw_cfg_base.rstrip("/")
     pref_base = await _resolve_preferred_base_url()
-    watch_base = configured_base or pref_base or watch_fallback
-    dl_base = configured_base or pref_base or watch_base or media_base
+    strict_base = (admin_url or "").strip().rstrip("/") or pref_base
+    watch_base = strict_base or watch_fallback or media_base
+    dl_base = strict_base or watch_base or media_base
     cfg = {
         "watch_base": watch_base or "",
         "dl_base": dl_base or "",

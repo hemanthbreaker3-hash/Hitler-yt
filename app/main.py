@@ -204,6 +204,11 @@ async def lifespan(app: FastAPI):
         await stop_cloudflare_auto_tunnel()
         await stop_server_download_cleanup()
         await stop_analytics_flusher(db)
+        try:
+            from app.bot.autobot import autobot_manager
+            await autobot_manager.stop_all()
+        except Exception as _ab_stop_err:
+            logger.debug("Autobot shutdown warning: %s", _ab_stop_err)
         await session_manager.stop()
         mongo_client.close()
         logger.info("HITLER YT service stopped")
