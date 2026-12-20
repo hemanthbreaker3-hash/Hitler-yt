@@ -185,13 +185,19 @@ class AutoBotManager:
                 if sender is not None and getattr(sender, "is_bot", False):
                     return
                 query = (message.text or "").strip()
-                if not query or len(query) > 120:
+                if not query or len(query) > 400:
                     return
                 q_norm = _norm(query)
                 if len(q_norm) < 2 or q_norm in _STOPWORDS:
                     return
                 q_tokens = _meaningful_tokens(q_norm)
-                if not q_tokens and len(q_norm) < 2:
+                ordered_words: list[str] = []
+                seen_w: set[str] = set()
+                for w in q_norm.split():
+                    if len(w) >= 2 and w not in _STOPWORDS and w not in seen_w:
+                        seen_w.add(w)
+                        ordered_words.append(w)
+                if not ordered_words:
                     return
 
                 chat_id = message.chat.id
@@ -203,27 +209,54 @@ class AutoBotManager:
                 if not entries:
                     return
 
-                matches: list[tuple[float, str, str]] = []
+                best_by_slug: dict[str, tuple[float, str, str, str]] = {}
+
+                # Pass 1: full phrase match (highest priority)
                 for title, slug, t_norm, t_tokens in entries:
                     sc = _score(q_norm, q_tokens, t_norm, t_tokens)
                     if sc >= 0.76:
-                        matches.append((sc, title, slug))
+                        prev = best_by_slug.get(slug)
+                        if not prev or sc > prev[0]:
+                            best_by_slug[slug] = (sc + 0.1, title, slug, q_norm)
 
-                if not matches:
-                    return  # Strictly silent when no matching page title is found.
+                # Pass 2: individual word search (finds real title words inside noisy messages)
+                for word in ordered_words[:20]:
+                    w_re = re.compile(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])")
+                    for title, slug, t_norm, t_tokens in entries:
+                        if slug in best_by_slug:
+                            continue
+                        if w_re.search(t_norm):
+                            w_score = 0.92 if word == t_norm else 0.84
+                            best_by_slug[slug] = (w_score, title, slug, word)
 
-                matches.sort(key=lambda x: (-x[0], x[1].casefold()))
+                if not best_by_slug:
+                    return  # Strictly silent when no word matches any website page title.
+
+                matches = sorted(best_by_slug.values(), key=lambda x: (-x[0], x[1].casefold()))
                 rows = []
                 shown = matches[:_MAX_RESULT_BUTTONS]
-                for _, title, slug in shown:
+                for _, title, slug, _ in shown:
                     key = _store_choice(choice_map, slug)
-                    label = title if len(title) <= 60 else title[:59] + "…"
+                    label = f"🎬 {title}"
+                    if len(label) > 60:
+                        label = label[:59] + "…"
                     rows.append([InlineKeyboardButton(text=label, callback_data=f"absel:{key}")])
 
+                matched_words = list(dict.fromkeys(m[3] for m in shown if m[3] != q_norm))
+                word_hint = (
+                    f"\nMatched: <i>{html.escape(', '.join(matched_words[:6]))}</i>"
+                    if matched_words
+                    else ""
+                )
+                count_txt = f"{len(matches)} match" if len(matches) == 1 else f"{len(matches)} matches"
                 header = (
-                    f"<b>Matching titles ({len(matches)}):</b>\nSelect a title to trigger auto-update:"
+                    f"<b>🔍 {count_txt} found</b>{word_hint}\n"
+                    "Tap a title below to post it to the update channel:"
                     if len(matches) <= _MAX_RESULT_BUTTONS
-                    else f"<b>Matching titles ({len(matches)} found, showing top {_MAX_RESULT_BUTTONS}):</b>\nSelect a title to trigger auto-update:"
+                    else (
+                        f"<b>🔍 {len(matches)} matches found (showing top {_MAX_RESULT_BUTTONS})</b>{word_hint}\n"
+                        "Tap a title below to post it to the update channel:"
+                    )
                 )
                 await message.reply_text(
                     header,
@@ -336,8 +369,8 @@ class AutoBotManager:
                             )
                 else:
                     await callback.message.reply_text(
-                        f"⚠️ {mention}, triggered update for <b>{safe_title}</b>, but <b>0</b> channel posts were sent.\n"
-                        "Check that channels are configured in /autoubdate and the bot has Post Messages permission.",
+                        f"⚠️ {mention}, the update for <b>{safe_title}</b> could not be posted.\n"
+                        "Please verify that channels are configured in /autoubdate and the bot has Post Messages permission.",
                         parse_mode=ParseMode.HTML,
                     )
             except Exception as exc:
@@ -463,7 +496,7 @@ async def _render_menu(page: int = 0) -> tuple[str, InlineKeyboardMarkup]:
 
     running_count = sum(1 for d in docs if str(d.get("bot_id")) in autobot_manager.clients)
     lines = [
-        "<b>🤖 Autobot Manager</b>",
+        "<b>🤖 Autobot Manager</b>\n<i>Manage group title-search bots</i>",
         f"Configured bots: <b>{total}</b>  |  Running: <b>{running_count}</b>",
     ]
     if total == 0:

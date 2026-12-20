@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import datetime
 import html
 import logging
@@ -1943,7 +1944,12 @@ async def start_miniapp_client(token: str, username: str | None = None) -> dict:
                     )
                     if not ok:
                         try:
-                            await callback.answer("Still missing a channel/group — join all, then Try Again.", show_alert=True)
+                            _ma_alert = (
+                                "⛔ You are banned from a required channel. Access is blocked."
+                                if is_banned_fsub_result(body, invite_rows)
+                                else "You still need to join all required channels/groups, then tap Try Again."
+                            )
+                            await callback.answer(_ma_alert, show_alert=True)
                         except Exception:
                             pass
                         try:
@@ -2133,7 +2139,7 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
             ok, invite_rows, body = await check_fsub_status(c, uid, payload_code=code or None)
             if not ok:
                 try:
-                    _alert_txt = "⛔ You are banned from a required channel. Access is blocked." if is_banned_fsub_result(body, invite_rows) else "Still missing a channel — join all, then Try Again."
+                    _alert_txt = "⛔ You are banned from a required channel. Access is blocked." if is_banned_fsub_result(body, invite_rows) else "Please join all required channels first, then tap Try Again."
                     await callback.answer(_alert_txt, show_alert=True)
                 except Exception:
                     pass
@@ -5796,7 +5802,7 @@ def register_handlers(bot):
                 )
             return
         try:
-            _alert_txt = "⛔ You are banned from a required channel. Access is blocked." if is_banned_fsub_result(body, invite_rows) else "Still missing a channel — join all, then Try Again."
+            _alert_txt = "⛔ You are banned from a required channel. Access is blocked." if is_banned_fsub_result(body, invite_rows) else "Please join all required channels first, then tap Try Again."
             await callback.answer(_alert_txt, show_alert=True)
         except Exception:
             pass
