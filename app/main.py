@@ -777,6 +777,7 @@ async def watch_page(request: Request, short_code: str):
             "filestore_bot_username": fs_user,
             "is_external_media": bool(file_data.get("external_url") and not (file_data.get("chat_id") or file_data.get("storage_chat_id"))),
             "external_direct_fallback": (str(file_data.get("external_url") or "") if (file_data.get("external_url") and file_data.get("source_type") != "gofile") else ""),
+            "tracks_info": (file_data.get("tracks_info") if isinstance(file_data.get("tracks_info"), dict) else {}),
         },
     )
 

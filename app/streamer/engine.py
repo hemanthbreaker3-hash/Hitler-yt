@@ -944,7 +944,7 @@ async def get_streaming_response(
 def _build_ffmpeg_cmd(audio_track: int, force_aac: bool = True, start_time: float = 0.0, input_src: str = "pipe:0") -> list[str]:
     cmd = [
         "ffmpeg", "-hide_banner", "-loglevel", "error",
-        "-fflags", "+genpts+discardcorrupt+nobuffer", "-probesize", "2M", "-analyzeduration", "2000000", "-threads", "0",
+        "-fflags", "+genpts+discardcorrupt", "-probesize", "4M", "-analyzeduration", "3000000", "-threads", "0",
     ]
     if input_src != "pipe:0":
         cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "2"]
@@ -954,11 +954,14 @@ def _build_ffmpeg_cmd(audio_track: int, force_aac: bool = True, start_time: floa
         "-i", input_src,
         "-map", "0:v:0?", "-map", f"0:a:{audio_track}?",
         "-c:v", "copy",
+        "-avoid_negative_ts", "make_zero",
+        "-max_muxing_queue_size", "2048",
     ]
-    if start_time and start_time > 0.5:
-        cmd += ["-avoid_negative_ts", "make_zero"]
     if force_aac:
-        cmd += ["-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000", "-profile:a", "aac_low"]
+        cmd += [
+            "-af", "aresample=async=1000:min_hard_comp=0.100000:first_pts=0",
+            "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000", "-profile:a", "aac_low",
+        ]
     else:
         cmd += ["-c:a", "copy"]
     cmd += ["-flush_packets", "1", "-movflags", "frag_keyframe+empty_moov+default_base_moof+faststart", "-f", "mp4", "pipe:1"]
