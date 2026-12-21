@@ -1346,6 +1346,19 @@ async def remux_file(request: Request, short_code: str, audio: int = 0, aac: int
     clients = session_manager.get_all_clients()
     if not is_ext_media and not clients and session_manager.bot_client is None:
         raise HTTPException(status_code=503, detail="Telegram sessions are unavailable")
+    if request.method.upper() == "HEAD":
+        return Response(
+            status_code=200,
+            media_type="video/mp4",
+            headers={
+                "Content-Type": "video/mp4",
+                "Accept-Ranges": "none",
+                "Cache-Control": "no-store, no-transform",
+                "X-Accel-Buffering": "no",
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Expose-Headers": "Content-Type, Content-Disposition",
+            },
+        )
     try:
         async with _REMUX_SEM:
             return await get_remux_response(
