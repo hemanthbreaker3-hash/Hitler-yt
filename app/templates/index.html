@@ -168,7 +168,7 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([], true)|tojson }
       nm.textContent = item.title || 'Continue Watching';
       const sub = document.createElement('div');
       sub.className = 'poster-sub';
-      sub.textContent = item.group || 'Tap to resume';
+      sub.textContent = [item.group, item.quality, item.audioLabel].filter(Boolean).join(' · ') || 'Tap to resume';
       meta.append(nm, sub);
       a.append(poster, meta);
       cGrid.appendChild(a);

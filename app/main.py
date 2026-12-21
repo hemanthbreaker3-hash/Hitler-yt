@@ -1089,6 +1089,11 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
             resp_headers["Access-Control-Allow-Origin"] = "*"
             resp_headers["Access-Control-Expose-Headers"] = "Content-Length, Content-Range, Accept-Ranges, Content-Type"
             resp_headers["Cache-Control"] = "no-transform"
+            resp_headers["Content-Encoding"] = "identity"
+            resp_headers["X-Accel-Buffering"] = "no"
+            resp_headers["Vary"] = "Range"
+            resp_headers["Connection"] = "keep-alive"
+            resp_headers["Keep-Alive"] = "timeout=120, max=1000"
 
             _fname = str(file_data.get("filename") or "video.mp4")
             _inferred_ct = _mt.guess_type(_fname)[0] or file_data.get("mime_type") or "video/mp4"
@@ -1136,8 +1141,45 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
                     except Exception:
                         pass
 
+            # If client sent a Range request but upstream ignored it and returned 200 OK,
+            # synthesize an exact RFC 7233 206 Partial Content slice so Movi Player never retries/stalls.
+            _req_range = (request.headers.get("range") or request.headers.get("Range") or "").strip()
+            if _req_range and _resp.status_code == 200 and not is_dl_path:
+                _rm = re.search(r"bytes=(\d+)-(\d*)", _req_range, flags=re.I)
+                _tot_len = int(resp_headers.get("content-length") or file_data.get("file_size") or 0)
+                if _rm and _tot_len > 0:
+                    _r_start = int(_rm.group(1))
+                    _r_end = int(_rm.group(2)) if _rm.group(2) else (_tot_len - 1)
+                    _r_end = min(_r_end, _tot_len - 1)
+                    if 0 <= _r_start <= _r_end and _r_start <= 16 * 1024 * 1024:
+                        resp_headers["content-range"] = f"bytes {_r_start}-{_r_end}/{_tot_len}"
+                        resp_headers["content-length"] = str(_r_end - _r_start + 1)
+
+                        async def _slice_206(_r=_resp, _s=_r_start, _e=_r_end):
+                            pos = 0
+                            async for chunk in _r.aiter_bytes(chunk_size=524288):
+                                if not chunk:
+                                    continue
+                                c_end = pos + len(chunk) - 1
+                                if c_end >= _s and pos <= _e:
+                                    lo = max(0, _s - pos)
+                                    hi = min(len(chunk), _e - pos + 1)
+                                    if hi > lo:
+                                        yield chunk[lo:hi]
+                                pos += len(chunk)
+                                if pos > _e:
+                                    break
+
+                        return StreamingResponse(
+                            _slice_206(),
+                            status_code=206,
+                            headers=resp_headers,
+                            media_type=_media_type,
+                            background=BackgroundTask(_cleanup),
+                        )
+
             return StreamingResponse(
-                _resp.aiter_bytes(chunk_size=262144),
+                _resp.aiter_bytes(chunk_size=524288),
                 status_code=_resp.status_code,
                 headers=resp_headers,
                 media_type=_media_type,
@@ -1300,18 +1342,16 @@ async def remux_file(request: Request, short_code: str, audio: int = 0, aac: int
         raise HTTPException(status_code=404, detail="File not found")
     if audio < 0 or audio > 32:
         raise HTTPException(status_code=400, detail="Invalid audio track")
-    if file_data.get("external_url") and not (file_data.get("chat_id") or file_data.get("storage_chat_id")):
-        raise HTTPException(status_code=422, detail="Remux is only required for Telegram-hosted media")
-
+    is_ext_media = bool(file_data.get("external_url") and not (file_data.get("chat_id") or file_data.get("storage_chat_id")))
     clients = session_manager.get_all_clients()
-    if not clients and session_manager.bot_client is None:
+    if not is_ext_media and not clients and session_manager.bot_client is None:
         raise HTTPException(status_code=503, detail="Telegram sessions are unavailable")
     try:
         async with _REMUX_SEM:
             return await get_remux_response(
                 clients=clients,
-                chat_id=file_data["chat_id"],
-                message_id=file_data["message_id"],
+                chat_id=int(file_data.get("chat_id") or 0),
+                message_id=int(file_data.get("message_id") or 0),
                 file_size=int(file_data.get("file_size") or 0),
                 filename=file_data.get("filename") or "media.mp4",
                 audio_track=audio,
@@ -1322,6 +1362,7 @@ async def remux_file(request: Request, short_code: str, audio: int = 0, aac: int
                 storage_chat_id=file_data.get("storage_chat_id"),
                 storage_message_id=file_data.get("storage_message_id"),
                 bot_client=session_manager.bot_client,
+                force_http_input=is_ext_media,
             )
     except HTTPException:
         raise

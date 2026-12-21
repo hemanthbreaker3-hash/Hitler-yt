@@ -696,14 +696,14 @@ async def media_streamer(
     total = end - start + 1
     active_pairs = _current_pairs()
 
-    # MOVI_PROXY_2MB_HOT_V157: serve <=2 MiB Range requests from 1 MiB hot RAM cache + 4-chunk background prefetch
-    if total <= 2 * TG_CHUNK:
+    # MOVI_PROXY_4MB_HOT_V205: serve <=4 MiB Range requests from 1 MiB hot RAM cache + 6-chunk lookahead prefetch
+    if total <= 4 * TG_CHUNK:
         first_c = start // TG_CHUNK
         last_c = end // TG_CHUNK
         try:
             cur_pairs = _current_pairs()
-            # Deduplicated background prefetch: only fetch chunks not already in RAM/inflight
-            prefetch_cnt = 5 if is_download else 3
+            # Deduplicated background prefetch: keep Movi Player's next Range reads hot in RAM
+            prefetch_cnt = 8 if is_download else 6
             for p_off in range(1, prefetch_cnt + 1):
                 p_idx = last_c + p_off
                 p_best = _pick_fastest_pair_idx(cur_pairs, offset=p_off)
@@ -771,7 +771,8 @@ async def media_streamer(
             cur_pairs_now = _current_pairs()
             if len(cur_pairs_now) > 1 and not task.done():
                 try:
-                    data = await asyncio.wait_for(asyncio.shield(task), timeout=3.5)
+                    _hedge_timeout = 3.5 if is_download else 1.8
+                    data = await asyncio.wait_for(asyncio.shield(task), timeout=_hedge_timeout)
                 except asyncio.TimeoutError:
                     hedge_idx = _pick_fastest_pair_idx(cur_pairs_now, offset=(c_idx - first_chunk + 1))
                     hedge_task = asyncio.create_task(
@@ -977,11 +978,12 @@ async def remux_streamer(
     storage_chat_id: int | None = None,
     storage_message_id: int | None = None,
     bot_client: Client | None = None,
+    force_http_input: bool = False,
 ):
     if audio_track < 0 or audio_track > 32:
         raise HTTPException(status_code=400, detail="Invalid audio track")
 
-    use_http_input = bool(local_stream_url and start_time and start_time > 0.5)
+    use_http_input = bool(local_stream_url and (force_http_input or (start_time and start_time > 0.5)))
     if use_http_input:
         cmd = _build_ffmpeg_cmd(audio_track, force_aac=force_aac, start_time=start_time, input_src=local_stream_url)
         logger.info("Starting fast-seek remux ffmpeg: %s", " ".join(cmd))
@@ -1111,6 +1113,7 @@ async def get_remux_response(
     storage_chat_id: int | None = None,
     storage_message_id: int | None = None,
     bot_client: Client | None = None,
+    force_http_input: bool = False,
 ):
     base_name = (filename or "media").rsplit(".", 1)[0]
     safe_name = re.sub(r'[\r\n"\\]', "_", f"{base_name}.mp4")[:180]
@@ -1128,6 +1131,7 @@ async def get_remux_response(
             storage_chat_id=storage_chat_id,
             storage_message_id=storage_message_id,
             bot_client=bot_client,
+            force_http_input=force_http_input,
         ),
         media_type="video/mp4",
         headers={
