@@ -1226,11 +1226,15 @@
 
   /* v184: Premium Glassmorphic Controls Polish, Clean Emojis & Micro-Effects */
   .v175-custom-bar{
-    padding:34px 14px 12px!important;
+    box-sizing:border-box!important;
+    width:100%!important;
+    max-width:100%!important;
+    padding:34px max(14px, env(safe-area-inset-right)) 12px max(14px, env(safe-area-inset-left))!important;
     background:linear-gradient(to top, rgba(4,6,12,.96) 0%, rgba(4,6,12,.72) 52%, rgba(4,6,12,0) 100%)!important;
     backdrop-filter:none;
     -webkit-backdrop-filter:none;
   }
+  .v175-play-btn{flex-shrink:0!important}
   .v175-seek-track{
     height:4px!important;
     background:rgba(255,255,255,.18)!important;
@@ -1652,7 +1656,7 @@
       {% if _bg %}<div class="p4u-backdrop" style="background-image:url('{{ _bg }}')"></div>{% endif %}
       <img id="p4uFramePreview" class="p4u-frame-preview" src="{{ _bg or '/static/images/poster.jpg' }}" alt="" aria-hidden="true">
 
-      <movi-player id="moviPlayer" {% if _bg %}poster="{{ _bg }}"{% endif %} autoplay fastseek stablevolume buffersize="64" playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" theme="dark" themecolor="#ff7a00" tabindex="0"></movi-player>
+      <movi-player id="moviPlayer" {% if _bg %}poster="{{ _bg }}"{% endif %} autoplay fastseek stablevolume buffersize="64" playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" objectfit="contain" theme="dark" themecolor="#ff7a00" tabindex="0"></movi-player>
       <div class="v205-buf-pill" id="v205BufPill" role="status" aria-live="polite"><span class="v205-buf-dot"></span><span id="v205BufText">Buffering…</span></div>
 <!-- v171: Custom spinner removed; Movi Player handles playback natively -->
 
@@ -1839,7 +1843,7 @@
       </div>
       <div class="sdl-panel" id="serverDlPanel" hidden>
         <div class="sdl-head">
-          <span class="sdl-status" id="sdlStatus">Preparing server download…</span>
+          <span class="sdl-status" id="sdlStatus"></span>
           <span id="sdlPct">0%</span>
         </div>
         <div class="sdl-bar-track"><div class="sdl-bar-fill" id="sdlBarFill"></div></div>
@@ -7382,14 +7386,27 @@ window.__bootMoviPlayer();
     return false;
   }
 
+  function cleanTrackTitle(raw) {
+    return String(raw || '')
+      .replace(/https?:\/\/\S+/gi, '')
+      .replace(/(?:t\.me|telegram\.me|www\.)\S*/gi, '')
+      .replace(/@[A-Za-z0-9_]{3,}/g, '')
+      .replace(/[\[\(\{]\s*[\]\)\}]/g, '')
+      .replace(/^[\s\-_|·:\/]+|[\s\-_|·:\/]+$/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  }
+
   function labelForTrack(t, idx, kind) {
     if (!t) return (kind === 'sub' ? 'Subtitle ' : 'Track ') + (idx + 1);
     const code = String(t.language || t.lang || '').trim().toLowerCase();
     const mapped = LANG_MAP[code] || '';
-    const title = String(t.title || t.label || t.name || '').trim();
+    const title = cleanTrackTitle(t.title || t.label || t.name || '');
     const codec = String(t.codec || '').trim().toUpperCase();
-    let base = title || mapped || (code ? code.toUpperCase() : ((kind === 'sub' ? 'Subtitle ' : 'Audio ') + (idx + 1)));
-    if (title && mapped && !title.toLowerCase().includes(mapped.toLowerCase())) base = mapped + ' · ' + title;
+    let base = mapped || title || (code ? code.toUpperCase() : ((kind === 'sub' ? 'Subtitle ' : 'Audio ') + (idx + 1)));
+    if (title && mapped && !title.toLowerCase().includes(mapped.toLowerCase()) && title.length <= 24) {
+      base = mapped + ' · ' + title;
+    }
     if (kind === 'audio' && codec && !base.toUpperCase().includes(codec)) base += ' (' + codec + ')';
     return base;
   }
@@ -8354,6 +8371,59 @@ window.__bootMoviPlayer();
       hideBufPill();
     }
   });
+  let swFallbackApplied = false;
+  function trySoftwareDecodeRescue(reason) {
+    if (swFallbackApplied || !moviEl) return;
+    swFallbackApplied = true;
+    const curT = (() => { try { return Number(moviEl.currentTime || 0); } catch (_) { return 0; } })();
+    try {
+      moviEl.setAttribute('sw', 'true');
+      const curSrc = String(moviEl.src || getProxyUrl() || '');
+      if (curSrc) {
+        const cleanSrc = curSrc.replace(/([?&])_sw=\d+/g, '').replace(/[?&]$/, '');
+        const sep = cleanSrc.includes('?') ? '&' : '?';
+        moviEl.src = cleanSrc + sep + '_sw=' + Date.now();
+        if (typeof moviEl.load === 'function') moviEl.load();
+        if (curT > 1) {
+          moviEl.addEventListener('loadedmetadata', () => {
+            try { moviEl.currentTime = curT; } catch (_) {}
+          }, { once: true });
+        }
+        if (typeof moviEl.play === 'function') moviEl.play().catch(() => {});
+      }
+    } catch (_) {}
+    if (reason) toast(reason);
+  }
+
+  moviEl.addEventListener('errordisplay', (ev) => {
+    try {
+      const d = (ev && ev.detail) || {};
+      if (d.canTrySoftware && !swFallbackApplied) {
+        trySoftwareDecodeRescue('Switching to software decoder…');
+      }
+    } catch (_) {}
+  });
+
+  // Detect black/zero-dimension hardware decode while timeline advances -> auto-switch to software FFmpeg WASM decode
+  let blackFrameChecked = false;
+  moviEl.addEventListener('timeupdate', () => {
+    if (blackFrameChecked || swFallbackApplied) return;
+    const cur = Number(moviEl.currentTime || 0);
+    if (cur < 2.6 || moviEl.paused) return;
+    blackFrameChecked = true;
+    try {
+      const sr = moviEl.shadowRoot;
+      const cvs = sr && sr.querySelector('canvas');
+      const vid = sr && sr.querySelector('video');
+      const hasVideoDims = (vid && vid.videoWidth > 0 && vid.videoHeight > 0)
+        || (cvs && cvs.width > 0 && cvs.height > 0)
+        || (Number(moviEl.videoWidth || 0) > 0);
+      if (!hasVideoDims) {
+        trySoftwareDecodeRescue('Switching to software decoder for video…');
+      }
+    } catch (_) {}
+  });
+
   moviEl.addEventListener('error', () => {
     if (typeof window.__isNativeSingleMode === 'function' && window.__isNativeSingleMode()) return;
     hideBufPill();
