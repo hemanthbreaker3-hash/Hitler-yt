@@ -414,6 +414,7 @@ def install_bot_api_colored_buttons(client: Any, bot_token: str) -> None:
     orig_send_message = client.send_message
     orig_edit_text = client.edit_message_text
     orig_edit_markup = client.edit_message_reply_markup
+    orig_copy_message = getattr(client, "copy_message", None)
 
     async def _post_bot_api(method: str, payload: dict[str, Any], inline_kb: list[list[dict[str, Any]]]) -> dict[str, Any]:
         async with httpx.AsyncClient(timeout=15.0) as hc:
@@ -514,6 +515,46 @@ def install_bot_api_colored_buttons(client: Any, bot_token: str) -> None:
                     pass
         return await orig_edit_markup(chat_id, message_id, reply_markup=reply_markup, **kwargs)
 
+    async def _colored_copy_message(chat_id, from_chat_id, message_id, caption=None, parse_mode=None, reply_markup=None, reply_to_message_id=None, **kwargs):
+        if orig_copy_message is None:
+            raise RuntimeError("copy_message is not available on this client")
+        if _is_inline_markup(reply_markup) and not kwargs.get("caption_entities"):
+            inline_kb = serialize_inline_keyboard(reply_markup)
+            if inline_kb:
+                payload: dict[str, Any] = {
+                    "chat_id": chat_id,
+                    "from_chat_id": from_chat_id,
+                    "message_id": int(message_id),
+                    "reply_markup": {"inline_keyboard": inline_kb},
+                }
+                if caption is not None:
+                    cap_txt, pm = _resolve_bot_api_parse_mode(str(caption), parse_mode)
+                    payload["caption"] = cap_txt
+                    if pm:
+                        payload["parse_mode"] = pm
+                if reply_to_message_id is not None:
+                    payload["reply_parameters"] = {"message_id": int(reply_to_message_id)}
+                try:
+                    data = await _post_bot_api("copyMessage", payload, inline_kb)
+                    if data.get("ok"):
+                        res = data.get("result") or {}
+                        mid = res.get("message_id") if isinstance(res, dict) else None
+                        return _BotApiMsgProxy(client, bot_token, {"message_id": mid} if mid else {}, chat_id)
+                except Exception:
+                    pass
+        return await orig_copy_message(
+            chat_id,
+            from_chat_id,
+            message_id,
+            caption=caption,
+            parse_mode=parse_mode,
+            reply_markup=reply_markup,
+            reply_to_message_id=reply_to_message_id,
+            **kwargs,
+        )
+
     client.send_message = _colored_send_message
     client.edit_message_text = _colored_edit_text
     client.edit_message_reply_markup = _colored_edit_markup
+    if orig_copy_message is not None:
+        client.copy_message = _colored_copy_message

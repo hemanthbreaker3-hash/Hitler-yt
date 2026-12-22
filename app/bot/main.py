@@ -1519,17 +1519,57 @@ async def handle_genlink_command(client, message: Message, fallback_username: st
             return False
         return bool(m.document or m.video or m.animation or m.audio or m.voice or m.video_note or m.photo)
 
-    target = message.reply_to_message
-    if not target:
-        if _has_any_media(message):
-            target = message
-        else:
+    def _parse_tg_msg_link(raw_text: str):
+        m = re.search(
+            r"https?://(?:t\.me|telegram\.me|telegram\.dog)/(?:c/(\d+)/(?:\d+/)?(\d+)|([A-Za-z0-9_]{4,})/(?:\d+/)?(\d+))",
+            raw_text or "",
+        )
+        if not m:
+            return None, None
+        if m.group(1):
+            return int("-100" + m.group(1)), int(m.group(2))
+        return "@" + m.group(3), int(m.group(4))
+
+    cmd_raw = (getattr(message, "text", None) or getattr(message, "caption", None) or "").strip()
+    link_chat_ref, link_msg_id = _parse_tg_msg_link(cmd_raw)
+    from_msg_link = False
+    target = None
+    fetch_client = client
+
+    if link_chat_ref is not None and link_msg_id is not None:
+        from_msg_link = True
+        try:
+            target = await client.get_messages(link_chat_ref, link_msg_id)
+        except Exception as e_first:
+            primary_bot = getattr(session_manager, "bot_client", None)
+            if primary_bot and primary_bot is not client:
+                try:
+                    target = await primary_bot.get_messages(link_chat_ref, link_msg_id)
+                    fetch_client = primary_bot
+                except Exception:
+                    target = None
+            else:
+                logger.debug("genlink get_messages failed: %s", e_first)
+                target = None
+        if not target or getattr(target, "empty", False):
             return await message.reply(
-                "🔗 <b>Generate Deep Link (<code>/genlink</code>)</b>\n\n"
-                "> Reply to <b>any file, video, photo, audio, or text message</b> with <code>/genlink</code>\n"
-                "> and the bot will generate a FileStore deep link so users get that exact content.",
+                "❌ <b>Could not fetch that message link.</b>\n\n"
+                "> Make sure the bot is a <b>member/admin</b> in that channel/group and the message still exists.",
                 parse_mode=ParseMode.HTML,
             )
+    else:
+        target = message.reply_to_message
+        if not target:
+            if _has_any_media(message):
+                target = message
+            else:
+                return await message.reply(
+                    "🔗 <b>Generate Deep Link (<code>/genlink</code>)</b>\n\n"
+                    "> • Reply to <b>any file, video, photo, audio, or text message</b> with <code>/genlink</code>\n"
+                    "> • Or send <code>/genlink https://t.me/c/1234567890/123</code> (or public <code>t.me/channel/123</code>)\n"
+                    "> The bot will deliver the message content (with Watch &amp; Download URLs for media) and styled buttons.",
+                    parse_mode=ParseMode.HTML,
+                )
 
     chat_id = target.chat.id if target.chat else message.chat.id
     msg_id = target.id
@@ -1616,18 +1656,71 @@ async def handle_genlink_command(client, message: Message, fallback_username: st
         or ""
     ).rstrip("/")
     deep_link = filestore_deep_link(fs_user, short_code) if fs_user else f"/start file_{short_code}"
+    watch_url = f"{base_url}/watch/{short_code}" if (content_type == "media" and base_url and runtime.get("streaming_enabled", True)) else ""
+    dl_url = f"{base_url}/dl/{short_code}" if (content_type == "media" and base_url and runtime.get("downloads_enabled", True)) else ""
+
     lines = [
         "✅ <b>Deep Link Generated!</b>\n",
         f"📁 <b>Item:</b> <code>{html.escape(str(file_name))}</code>",
         f"🔗 <b>FileStore Link:</b> <code>{html.escape(deep_link)}</code>",
     ]
-    if content_type == "media" and base_url:
-        if runtime.get("streaming_enabled", True):
-            lines.append(f"▶️ <b>Watch:</b> <code>{html.escape(base_url + '/watch/' + short_code)}</code>")
-        if runtime.get("downloads_enabled", True):
-            lines.append(f"⬇️ <b>Download:</b> <code>{html.escape(base_url + '/dl/' + short_code)}</code>")
-    kb = _kb([[build_button("📥 Open Deep Link", url=deep_link)]]) if fs_user else None
-    await message.reply("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=kb, disable_web_page_preview=True)
+    if watch_url:
+        lines.append(f"▶️ <b>Watch:</b> <code>{html.escape(watch_url)}</code>")
+    if dl_url:
+        lines.append(f"⬇️ <b>Download:</b> <code>{html.escape(dl_url)}</code>")
+
+    btn_rows = []
+    media_row = []
+    if watch_url:
+        media_row.append(build_button("🍿 Watch Online", url=watch_url, style="primary"))
+    if dl_url:
+        media_row.append(build_button("⬇️ Download", url=dl_url, style="success"))
+    if media_row:
+        btn_rows.append(media_row)
+    if fs_user:
+        btn_rows.append([build_button("📥 Open Deep Link", url=deep_link, style="primary")])
+    kb = _kb(btn_rows) if btn_rows else None
+
+    summary_html = "\n".join(lines)
+    if from_msg_link and content_type == "media":
+        cap_out = summary_html
+        if len(cap_out) > 1000:
+            cap_out = cap_out[:997] + "..."
+        delivered_media = False
+        try:
+            await client.copy_message(
+                chat_id=message.chat.id,
+                from_chat_id=chat_id,
+                message_id=msg_id,
+                caption=cap_out,
+                parse_mode=ParseMode.HTML,
+                reply_markup=kb,
+                reply_to_message_id=message.id,
+            )
+            delivered_media = True
+        except Exception as e_copy:
+            if fetch_client is not client:
+                try:
+                    await fetch_client.copy_message(
+                        chat_id=message.chat.id,
+                        from_chat_id=chat_id,
+                        message_id=msg_id,
+                        caption=cap_out,
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=kb,
+                    )
+                    delivered_media = True
+                except Exception:
+                    pass
+            if not delivered_media:
+                logger.debug("genlink copy_message fallback to text: %s", e_copy)
+        if not delivered_media:
+            await message.reply(summary_html, parse_mode=ParseMode.HTML, reply_markup=kb, disable_web_page_preview=True)
+    else:
+        if from_msg_link and content_type == "text" and text_content:
+            snippet = html.escape(text_content[:1800])
+            summary_html = f"{summary_html}\n\n<blockquote>{snippet}</blockquote>"
+        await message.reply(summary_html, parse_mode=ParseMode.HTML, reply_markup=kb, disable_web_page_preview=True)
 
 
 
@@ -2257,6 +2350,7 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
                 "Use primary bot `/fspanel` to edit settings, or `/stats` and `/genlink` right here."
             )
 
+        install_bot_api_colored_buttons(client, clean)
         await client.start()
         try:
             me = await client.get_me()
