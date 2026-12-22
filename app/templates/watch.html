@@ -1653,32 +1653,35 @@
 
 
 <style id="strictMoviOnlyPlayback">
-  /* One playback engine and one set of playback controls: Movi Player. */
-  #playerWrapper .v175-custom-bar,
-  #playerWrapper .v175-pop,
-  #playerWrapper #centerPlayBtn,
-  #playerWrapper #pcPlayPauseBtn,
-  #playerWrapper #pcSeekBackBtn,
-  #playerWrapper #pcSeekFwdBtn,
-  #playerWrapper #pcSpeedBtn,
-  #playerWrapper #v175PipBtn,
-  #playerWrapper #pcPipBtn,
-  #playerWrapper #pcLaptopBtn,
-  #playerWrapper #laptopPop,
-  .watch-side .watch-side-card:has(#sideExtGrid) { display:none !important; }
+  /* One playback engine: Movi Player powers the custom controls UI. */
   #playerWrapper movi-player#moviPlayer { display:block !important; pointer-events:auto !important; }
   #playerWrapper.v175-mode-custom movi-player#moviPlayer::part(controls-bar),
+  #playerWrapper.v175-mode-custom movi-player#moviPlayer::part(controls) {
+    display:none !important; opacity:0 !important; visibility:hidden !important; pointer-events:none !important;
+  }
+  #playerWrapper.v175-mode-custom .v175-custom-bar {
+    display:flex !important; pointer-events:auto !important;
+  }
+  #playerWrapper.v175-mode-custom.controls-hidden .v175-custom-bar {
+    opacity:0 !important; pointer-events:none !important;
+  }
+  #playerWrapper.v175-mode-custom:not(.controls-hidden) .v175-custom-bar {
+    opacity:1 !important; visibility:visible !important; pointer-events:auto !important;
+  }
   #playerWrapper.v175-mode-movi movi-player#moviPlayer::part(controls-bar) {
-    display:flex !important; opacity:1 !important; visibility:visible !important; pointer-events:auto !important;
+    display:flex !important; opacity:1 !important; visibility:visible !important; pointer-events:auto !important; z-index:20 !important;
+  }
+  #playerWrapper.v175-mode-movi .v175-custom-bar {
+    display:none !important;
   }
 </style>
 
 <div class="p4u-stage-outer">
-  <div class="p4u-stage" id="playerWrapper">
+  <div class="p4u-stage v175-mode-custom" id="playerWrapper">
       {% if _bg %}<div class="p4u-backdrop" style="background-image:url('{{ _bg }}')"></div>{% endif %}
       <img id="p4uFramePreview" class="p4u-frame-preview" src="{{ _bg or '/static/images/poster.jpg' }}" alt="" aria-hidden="true">
 
-      <movi-player id="moviPlayer" {% if _bg %}poster="{{ _bg }}"{% endif %} controls autoplay fastseek stablevolume buffersize="64" playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" objectfit="contain" theme="dark" themecolor="#ff7a00" tabindex="0"></movi-player>
+      <movi-player id="moviPlayer" {% if _bg %}poster="{{ _bg }}"{% endif %} autoplay fastseek stablevolume buffersize="64" playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" objectfit="contain" theme="dark" themecolor="#ff7a00" tabindex="0"></movi-player>
       <div class="v205-buf-pill" id="v205BufPill" role="status" aria-live="polite"><span class="v205-buf-dot"></span><span id="v205BufText">Buffering…</span></div>
 <!-- v171: Custom spinner removed; Movi Player handles playback natively -->
 
@@ -4254,7 +4257,7 @@ function loadScript(src) {
         ':host(.cp-fs){touch-action:none}' +
         '.cp-video-wrap{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#000}' +
         '.cp-video-wrap movi-player{width:100%;height:100%;display:block;background:#000}' +
-        '.cp-video-wrap movi-player::part(controls-bar){opacity:1;pointer-events:auto}' +
+        '.cp-video-wrap movi-player::part(controls-bar),.cp-video-wrap movi-player::part(controls){display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important}' +
         'video{width:100%;height:100%;display:block;background:#000;object-fit:contain;transition:filter .08s linear,transform .22s cubic-bezier(.22,1,.36,1)}' +
         'video::cue{background:var(--cp-sub-bg);color:var(--cp-sub-color);font-size:var(--cp-sub-size);line-height:1.4;text-shadow:0 1px 4px rgba(0,0,0,.95);padding:2px 6px;border-radius:4px}' +
         '.cp-spin{position:absolute;inset:0;display:none;align-items:center;justify-content:center;pointer-events:none;z-index:4}' +
@@ -4319,7 +4322,7 @@ function loadScript(src) {
         '@media(max-width:540px){.cp-bar{padding:18px 8px max(8px,env(safe-area-inset-bottom)) 8px;gap:6px}.cp-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;width:100%}.cp-grp{display:flex;align-items:center;gap:4px;flex:0 1 auto;min-width:0;max-width:100%;overflow-x:auto;scrollbar-width:none}.cp-grp::-webkit-scrollbar{display:none}.cp-btn{height:34px;min-width:34px;padding:0 6px;flex:0 0 auto}.cp-btn svg{width:17px;height:17px}.cp-time{font-size:11px;white-space:nowrap;flex:0 0 auto;margin-left:2px}.cp-pop{position:fixed;left:10px;right:10px;bottom:78px;max-width:none;min-width:0;max-height:56dvh;z-index:40}}' +
         '@media(max-height:460px){.cp-bar{padding:20px max(14px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));gap:4px}.cp-pop{max-height:62vh}}' +
         '</style>' +
-        '<div class="cp-video-wrap"><movi-player part="video" controls autoplay fastseek stablevolume playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" theme="dark" themecolor="#ff7a00"></movi-player></div>' +
+        '<div class="cp-video-wrap"><movi-player part="video" autoplay fastseek stablevolume playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" theme="dark" themecolor="#ff7a00"></movi-player></div>' +
         '<div class="cp-spin" part="spinner"><div class="cp-spin-ring"></div></div>' +
         '<button type="button" class="cp-center-play" aria-label="Play">' + ICO.play + '</button>' +
         '<div class="cp-hud"></div>' +
@@ -7016,8 +7019,12 @@ window.__bootMoviPlayer();
 
   if (!stage) return;
 
-  let controlsMode = 'movi';
-  try { localStorage.removeItem(MODE_KEY); } catch (_) {}
+  let controlsMode = 'custom';
+  try {
+    const savedMode = localStorage.getItem(MODE_KEY);
+    if (savedMode === 'movi') controlsMode = 'movi';
+    else controlsMode = 'custom';
+  } catch (_) {}
 
   let isCover = false;
   let isSeeking = false;
@@ -7082,8 +7089,8 @@ window.__bootMoviPlayer();
   }
 
   function applyControlsMode(mode, persist) {
-    controlsMode = 'movi';
-    stage.classList.toggle('v175-mode-custom', false);
+    controlsMode = (mode === 'movi') ? 'movi' : 'custom';
+    stage.classList.toggle('v175-mode-custom', controlsMode === 'custom');
     stage.classList.toggle('v175-mode-movi', controlsMode === 'movi');
     stage.classList.remove('controls-hidden', 'is-idle');
     closeAllV175Pops(null);
@@ -7094,9 +7101,9 @@ window.__bootMoviPlayer();
         injectShadowControlsCSS('movi');
         try { if (typeof mpEl.showControls === 'function') mpEl.showControls(); } catch (_) {}
       } else {
-        mpEl.setAttribute('controls', '');
-        injectShadowControlsCSS('movi');
-        try { if (typeof mpEl.showControls === 'function') mpEl.showControls(); } catch (_) {}
+        mpEl.removeAttribute('controls');
+        injectShadowControlsCSS('custom');
+        try { if (typeof mpEl.hideControls === 'function') mpEl.hideControls(); } catch (_) {}
       }
     }
     if (persist) {
@@ -7841,6 +7848,9 @@ window.__bootMoviPlayer();
         injectShadowControlsCSS(controlsMode);
         if (controlsMode === 'movi') {
           try { if (typeof mpEl.showControls === 'function') mpEl.showControls(); } catch (_) {}
+        } else {
+          mpEl.removeAttribute('controls');
+          try { if (typeof mpEl.hideControls === 'function') mpEl.hideControls(); } catch (_) {}
         }
         clearInterval(attach);
       }

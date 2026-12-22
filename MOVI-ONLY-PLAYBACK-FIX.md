@@ -1,10 +1,6 @@
-# Movi-only playback repair
+# Custom controls powered by Movi Player
 
-- Movi Player is now the only playback element and the only source receiving stream URLs.
-- Movi native controls are enabled and forced visible; the legacy custom play/seek bar is hidden.
-- Seeking calls Movi Player’s `seek()` / player-core `seek()` API first, then its own `currentTime` property as a compatibility fallback.
-- The separate MP3 companion audio element and its independent playback/synchronization engine were removed.
-- External-player launch controls are hidden on the watch page.
-- Existing stream proxy/range delivery and Movi Player integration are retained.
-
-This does not guarantee zero buffering: network throughput, source encoding/container, browser codec support, server range responses, and Movi Player’s supported formats still determine playback. A real-device test with representative media URLs is required to measure startup, seeking, and rebuffering.
+- Movi Player (`<movi-player id="moviPlayer">`) remains the sole playback engine receiving stream URLs.
+- Custom player controls (`.v175-custom-bar`, popovers, seek bar, audio/subtitle pickers, speed, boost studio, aspect ratio, PiP, and fullscreen) are restored and set as the default (`v175-mode-custom`).
+- Every custom control drives Movi Player's native API (`play()`, `pause()`, `seek()` / `player.seek()`, `setVolume()` / `setMuted()`, `getAudioTracks()` / `selectAudioTrack()`, `setPlaybackRate()`, `setFitMode()`, `togglePiP()`, `toggleFullscreen()`).
+- Movi Player's built-in native controls bar is hidden in custom mode (no overlapping double control bar), including inside its shadow DOM.
