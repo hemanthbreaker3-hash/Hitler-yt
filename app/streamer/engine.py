@@ -1158,7 +1158,7 @@ async def audio_aac_streamer(
         raise HTTPException(status_code=400, detail="Invalid audio track")
     cmd = [
         "ffmpeg", "-hide_banner", "-loglevel", "error",
-        "-fflags", "+genpts+discardcorrupt", "-probesize", "2M", "-analyzeduration", "2000000",
+        "-fflags", "+genpts+discardcorrupt", "-probesize", "1M", "-analyzeduration", "1500000",
         "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "2",
     ]
     if start_time and start_time > 0.2:
@@ -1167,12 +1167,11 @@ async def audio_aac_streamer(
         "-i", local_stream_url,
         "-vn", "-sn", "-dn",
         "-map", f"0:a:{audio_track}?",
-        "-avoid_negative_ts", "make_zero",
         "-af", "aresample=async=1000:min_hard_comp=0.100000:first_pts=0",
-        "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000", "-profile:a", "aac_low",
+        "-c:a", "libmp3lame", "-b:a", "192k", "-ac", "2", "-ar", "48000",
+        "-write_xing", "0", "-id3v2_version", "0",
         "-flush_packets", "1",
-        "-movflags", "frag_keyframe+empty_moov+default_base_moof+faststart",
-        "-f", "mp4", "pipe:1",
+        "-f", "mp3", "pipe:1",
     ]
     process = await asyncio.create_subprocess_exec(
         *cmd,
@@ -1182,7 +1181,7 @@ async def audio_aac_streamer(
     )
     try:
         while True:
-            chunk = await process.stdout.read(65536)
+            chunk = await process.stdout.read(8192)
             if not chunk:
                 break
             yield chunk
@@ -1217,9 +1216,9 @@ async def get_audio_aac_response(
             audio_track=audio_track,
             start_time=start_time,
         ),
-        media_type="audio/mp4",
+        media_type="audio/mpeg",
         headers={
-            "Content-Type": "audio/mp4",
+            "Content-Type": "audio/mpeg",
             "Content-Encoding": "identity",
             "Cache-Control": "no-store, no-transform",
             "Accept-Ranges": "none",

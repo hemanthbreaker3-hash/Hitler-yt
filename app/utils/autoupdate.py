@@ -72,7 +72,7 @@ async def save_autoupdate_config(
     patch: dict[str, Any] = {
         "enabled": bool(enabled),
         "channels": channels,
-        "updated_at": datetime.datetime.utcnow(),
+        "updated_at": datetime.datetime.now(datetime.timezone.utc),
     }
     if series_image_mode is not None:
         patch["series_image_mode"] = _normalize_image_mode(series_image_mode)
@@ -766,7 +766,7 @@ async def _build_autoupdate_get_files_url(page_doc: dict, target_groups: list[di
                                 "mime_type": "video/mp4",
                                 "file_size": 0,
                                 "uploader_id": 0,
-                                "created_at": datetime.datetime.utcnow(),
+                                "created_at": datetime.datetime.now(datetime.timezone.utc),
                                 "expiry_time": None,
                                 "access_count": 0,
                                 "short_code": sc,
@@ -800,7 +800,7 @@ async def _build_autoupdate_get_files_url(page_doc: dict, target_groups: list[di
             "groups": bundle_groups,
             "slug": str(page_doc.get("slug") or ""),
             "title": str(page_doc.get("title") or ""),
-            "created_at": datetime.datetime.utcnow(),
+            "created_at": datetime.datetime.now(datetime.timezone.utc),
         }},
         upsert=True,
     )
@@ -869,7 +869,7 @@ async def _broadcast_autoupdate_inner(page_doc: dict | None, client=None, new_gr
                 await db.miniapp_handoffs.insert_one({
                     "_id": code,
                     "path": target_path[:512],
-                    "created_at": datetime.datetime.utcnow(),
+                    "created_at": datetime.datetime.now(datetime.timezone.utc),
                 })
                 start_param = f"h_{code}"
             except Exception:
@@ -1084,7 +1084,7 @@ async def broadcast_autoupdate_and_get_post(
                 await db.miniapp_handoffs.insert_one({
                     "_id": code,
                     "path": target_path[:512],
-                    "created_at": datetime.datetime.utcnow(),
+                    "created_at": datetime.datetime.now(datetime.timezone.utc),
                 })
                 start_param = f"h_{code}"
             except Exception:

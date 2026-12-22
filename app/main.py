@@ -1335,7 +1335,7 @@ async def get_tracks(short_code: str):
 
 @app.api_route("/audio-aac/{short_code}", methods=["GET", "HEAD"])
 async def audio_aac_file(request: Request, short_code: str, audio: int = 0, ss: float = 0.0):
-    """Lightweight AAC audio-only companion stream for Movi Player MP3/legacy tracks."""
+    """Lightweight universal streaming audio companion for Movi Player MP3/legacy tracks."""
     if (await get_settings()).get("streaming_enabled") is False:
         raise HTTPException(status_code=403, detail="Streaming is currently disabled")
     file_data = await _get_file_cached(short_code)
@@ -1346,16 +1346,18 @@ async def audio_aac_file(request: Request, short_code: str, audio: int = 0, ss: 
     if request.method.upper() == "HEAD":
         return Response(
             status_code=200,
-            media_type="audio/mp4",
+            media_type="audio/mpeg",
             headers={
-                "Content-Type": "audio/mp4",
+                "Content-Type": "audio/mpeg",
                 "Accept-Ranges": "none",
                 "Cache-Control": "no-store, no-transform",
                 "X-Accel-Buffering": "no",
                 "Access-Control-Allow-Origin": "*",
             },
         )
-    local_url = f"http://127.0.0.1:{int(os.environ.get('PORT', '8000') or 8000)}/stream/{short_code}"
+    _srv = request.scope.get("server") or ()
+    _port = int(_srv[1]) if (len(_srv) >= 2 and _srv[1]) else int(os.environ.get("PORT", "8000") or 8000)
+    local_url = f"http://127.0.0.1:{_port}/stream/{short_code}"
     return await get_audio_aac_response(
         local_stream_url=local_url,
         audio_track=audio,

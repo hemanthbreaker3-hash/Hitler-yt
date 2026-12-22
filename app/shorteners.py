@@ -131,7 +131,7 @@ def _render_shortlink_gate_html(short_url: str, token: str, target: str) -> str:
         }} catch (_) {{}}
         try {{
           if (/Android/i.test(navigator.userAgent || '')) {{
-            var noScheme = shortUrl.replace(/^https?:\/\//i, '');
+            var noScheme = shortUrl.replace(/^https?:\\/\\//i, '');
             var scheme = /^http:/i.test(shortUrl) ? 'http' : 'https';
             var intentUrl = 'intent://' + noScheme + '#Intent;scheme=' + scheme + ';package=com.android.chrome;S.browser_fallback_url=' + encodeURIComponent(shortUrl) + ';end';
             window.location.href = intentUrl;
