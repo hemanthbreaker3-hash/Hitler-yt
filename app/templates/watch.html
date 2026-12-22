@@ -4601,7 +4601,7 @@ function loadScript(src) {
           if ((evt === 'loadStart' || evt === 'loadedmetadata') && v.player && typeof v.player.setMaxBufferSize === 'function') {
             try {
               const _isMob = (window.innerWidth <= 768) || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
-              v.player.setMaxBufferSize(_isMob ? 48 : 120);
+              v.player.setMaxBufferSize(_isMob ? 32 : 64);
             } catch (_) {}
           }
           if (evt === 'play' || evt === 'playing') {
