@@ -15,7 +15,7 @@ from app.database.connection import (
     db,
 )
 from app.streamer.manager import session_manager
-from app.streamer.engine import get_streaming_response, get_remux_response, get_subtitle_response
+from app.streamer.engine import get_streaming_response, get_remux_response, get_audio_aac_response, get_subtitle_response
 from app.streamer.probe import probe_tracks
 from app.bot.main import register_handlers
 from app.admin.routes import router as admin_router
@@ -1331,6 +1331,36 @@ async def get_tracks(short_code: str):
     except Exception as e:
         logger.error(f"Track probing error: {type(e).__name__}: {e}")
         raise HTTPException(status_code=500, detail="Failed to probe tracks")
+
+
+@app.api_route("/audio-aac/{short_code}", methods=["GET", "HEAD"])
+async def audio_aac_file(request: Request, short_code: str, audio: int = 0, ss: float = 0.0):
+    """Lightweight AAC audio-only companion stream for Movi Player MP3/legacy tracks."""
+    if (await get_settings()).get("streaming_enabled") is False:
+        raise HTTPException(status_code=403, detail="Streaming is currently disabled")
+    file_data = await _get_file_cached(short_code)
+    if not file_data:
+        raise HTTPException(status_code=404, detail="File not found")
+    if audio < 0 or audio > 32:
+        raise HTTPException(status_code=400, detail="Invalid audio track")
+    if request.method.upper() == "HEAD":
+        return Response(
+            status_code=200,
+            media_type="audio/mp4",
+            headers={
+                "Content-Type": "audio/mp4",
+                "Accept-Ranges": "none",
+                "Cache-Control": "no-store, no-transform",
+                "X-Accel-Buffering": "no",
+                "Access-Control-Allow-Origin": "*",
+            },
+        )
+    local_url = f"http://127.0.0.1:{int(os.environ.get('PORT', '8000') or 8000)}/stream/{short_code}"
+    return await get_audio_aac_response(
+        local_stream_url=local_url,
+        audio_track=audio,
+        start_time=max(0.0, float(ss or 0.0)),
+    )
 
 
 @app.api_route("/remux/{short_code}", methods=["GET", "HEAD"])

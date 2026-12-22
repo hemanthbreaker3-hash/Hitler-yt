@@ -1149,6 +1149,86 @@ async def get_remux_response(
     )
 
 
+async def audio_aac_streamer(
+    local_stream_url: str,
+    audio_track: int = 0,
+    start_time: float = 0.0,
+):
+    if audio_track < 0 or audio_track > 32:
+        raise HTTPException(status_code=400, detail="Invalid audio track")
+    cmd = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error",
+        "-fflags", "+genpts+discardcorrupt", "-probesize", "2M", "-analyzeduration", "2000000",
+        "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "2",
+    ]
+    if start_time and start_time > 0.2:
+        cmd += ["-ss", f"{float(start_time):.2f}"]
+    cmd += [
+        "-i", local_stream_url,
+        "-vn", "-sn", "-dn",
+        "-map", f"0:a:{audio_track}?",
+        "-avoid_negative_ts", "make_zero",
+        "-af", "aresample=async=1000:min_hard_comp=0.100000:first_pts=0",
+        "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000", "-profile:a", "aac_low",
+        "-flush_packets", "1",
+        "-movflags", "frag_keyframe+empty_moov+default_base_moof+faststart",
+        "-f", "mp4", "pipe:1",
+    ]
+    process = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        while True:
+            chunk = await process.stdout.read(65536)
+            if not chunk:
+                break
+            yield chunk
+        try:
+            _, stderr = await asyncio.wait_for(process.communicate(), timeout=10)
+        except asyncio.TimeoutError:
+            stderr = b""
+        if process.returncode:
+            logger.error("FFmpeg audio_aac_streamer failed: %s", (stderr or b"").decode(errors="replace")[-1000:])
+    except asyncio.CancelledError:
+        raise
+    finally:
+        if process.returncode is None:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+        try:
+            await process.wait()
+        except Exception:
+            pass
+
+
+async def get_audio_aac_response(
+    local_stream_url: str,
+    audio_track: int = 0,
+    start_time: float = 0.0,
+):
+    return StreamingResponse(
+        audio_aac_streamer(
+            local_stream_url=local_stream_url,
+            audio_track=audio_track,
+            start_time=start_time,
+        ),
+        media_type="audio/mp4",
+        headers={
+            "Content-Type": "audio/mp4",
+            "Content-Encoding": "identity",
+            "Cache-Control": "no-store, no-transform",
+            "Accept-Ranges": "none",
+            "X-Accel-Buffering": "no",
+            "Access-Control-Allow-Origin": "*",
+        },
+    )
+
+
 async def subtitle_streamer(
     clients: list[Client],
     chat_id: int,
