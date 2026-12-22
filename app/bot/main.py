@@ -734,16 +734,25 @@ async def deliver_filestore_file(client, user_id: int, file_data: dict, reply_to
     orig_chat = file_data.get("chat_id")
     orig_msg = file_data.get("message_id")
 
-    candidates: list[tuple[int, int]] = []
-    seen: set[tuple[int, int]] = set()
+    candidates: list[tuple[int | str, int]] = []
+    seen: set[tuple[int | str, int]] = set()
 
     def _add(cid, mid):
         if cid is None or mid is None:
             return
         try:
-            pair = (int(cid), int(mid))
+            mid_i = int(mid)
         except (TypeError, ValueError):
             return
+        cid_norm: int | str
+        if isinstance(cid, str) and cid.strip().startswith("@"):
+            cid_norm = cid.strip()
+        else:
+            try:
+                cid_norm = int(cid)
+            except (TypeError, ValueError):
+                return
+        pair = (cid_norm, mid_i)
         if pair not in seen:
             seen.add(pair)
             candidates.append(pair)
@@ -884,9 +893,38 @@ async def deliver_filestore_file(client, user_id: int, file_data: dict, reply_to
                         except Exception:
                             pass
                         break
+                else:
+                    live_txt = (getattr(src, "text", None) or getattr(src, "caption", None) or "").strip()
+                    if live_txt:
+                        copied = await client.send_message(
+                            user_id,
+                            live_txt,
+                            reply_markup=kb,
+                            disable_web_page_preview=False,
+                        )
+                        if copied is not None:
+                            logger.info("FileStore delivered short_code=%s via live text copy from %s/%s", short_code, from_chat, mid)
+                            break
         except Exception as e3:
             last_err = e3
             logger.warning("FileStore get_messages/send failed short_code=%s from %s/%s: %s", short_code, from_chat, mid, e3)
+
+        # 4) Fallback to primary bot copy_message when FileStore bot cannot access the source channel
+        primary_bot = getattr(session_manager, "bot_client", None)
+        if copied is None and primary_bot and primary_bot is not client:
+            try:
+                copied = await primary_bot.copy_message(
+                    chat_id=user_id,
+                    from_chat_id=from_chat,
+                    message_id=mid,
+                    reply_markup=kb,
+                )
+                if copied is not None:
+                    logger.info("FileStore delivered short_code=%s via primary_bot copy from %s/%s", short_code, from_chat, mid)
+                    break
+            except Exception as e4:
+                last_err = e4
+                logger.warning("FileStore primary_bot copy failed short_code=%s from %s/%s: %s", short_code, from_chat, mid, e4)
 
     # Last resort: stored file_id
     if copied is None and file_id:
@@ -1623,6 +1661,23 @@ async def handle_genlink_command(client, message: Message, fallback_username: st
 
     if existing and existing.get("short_code"):
         short_code = existing["short_code"]
+        try:
+            await files_col.update_one(
+                {"short_code": short_code},
+                {"$set": {
+                    "content_type": content_type,
+                    "text_content": text_content,
+                    "filename": file_name,
+                    "mime_type": mime_type,
+                    "file_size": file_size,
+                    "file_id": file_id or existing.get("file_id", ""),
+                    "file_unique_id": file_unique_id or existing.get("file_unique_id", ""),
+                    "chat_id": chat_id,
+                    "message_id": msg_id,
+                }},
+            )
+        except Exception as _ue:
+            logger.debug("genlink existing update skipped: %s", _ue)
     else:
         short_code = generate_short_code()
         doc = FileMetadata(
