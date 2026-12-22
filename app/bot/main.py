@@ -1578,17 +1578,30 @@ async def handle_genlink_command(client, message: Message, fallback_username: st
         from_msg_link = True
         try:
             target = await client.get_messages(link_chat_ref, link_msg_id)
+            if isinstance(target, list):
+                target = target[0] if target else None
         except Exception as e_first:
+            logger.debug("genlink get_messages failed on active client: %s", e_first)
+            target = None
+        if not target or getattr(target, "empty", False):
+            fallback_clients = []
             primary_bot = getattr(session_manager, "bot_client", None)
             if primary_bot and primary_bot is not client:
+                fallback_clients.append(primary_bot)
+            fs_cli = globals().get("_filestore_client")
+            if fs_cli and fs_cli is not client and fs_cli is not primary_bot:
+                fallback_clients.append(fs_cli)
+            for fc in fallback_clients:
                 try:
-                    target = await primary_bot.get_messages(link_chat_ref, link_msg_id)
-                    fetch_client = primary_bot
-                except Exception:
-                    target = None
-            else:
-                logger.debug("genlink get_messages failed: %s", e_first)
-                target = None
+                    cand = await fc.get_messages(link_chat_ref, link_msg_id)
+                    if isinstance(cand, list):
+                        cand = cand[0] if cand else None
+                    if cand and not getattr(cand, "empty", False):
+                        target = cand
+                        fetch_client = fc
+                        break
+                except Exception as e_fc:
+                    logger.debug("genlink fallback get_messages failed: %s", e_fc)
         if not target or getattr(target, "empty", False):
             return await message.reply(
                 "❌ <b>Could not fetch that message link.</b>\n\n"
@@ -1659,23 +1672,57 @@ async def handle_genlink_command(client, message: Message, fallback_username: st
         content_type = "text"
         text_content = raw_txt
 
+    # Ensure the FileStore bot can deliver the message when users open the deep link:
+    # if it cannot directly access a private source channel from /genlink, mirror a copy to CHANNEL_ID.
+    storage_chat_id = None
+    storage_message_id = None
+    fs_access_warning = False
+    if from_msg_link and content_type == "media":
+        fs_cli = globals().get("_filestore_client")
+        fs_can_read = (fs_cli is None) or (fs_cli is fetch_client)
+        if fs_cli is not None and fs_cli is not fetch_client:
+            try:
+                chk = await fs_cli.get_messages(chat_id, msg_id)
+                if isinstance(chk, list):
+                    chk = chk[0] if chk else None
+                fs_can_read = bool(chk and not getattr(chk, "empty", False))
+            except Exception:
+                fs_can_read = False
+        if not fs_can_read:
+            if settings.CHANNEL_ID and int(settings.CHANNEL_ID) != int(chat_id):
+                try:
+                    mirrored = await fetch_client.copy_message(
+                        chat_id=int(settings.CHANNEL_ID),
+                        from_chat_id=chat_id,
+                        message_id=msg_id,
+                    )
+                    if mirrored and getattr(mirrored, "id", None):
+                        storage_chat_id = int(settings.CHANNEL_ID)
+                        storage_message_id = int(mirrored.id)
+                except Exception as _me:
+                    logger.debug("genlink mirror to CHANNEL_ID failed: %s", _me)
+                    fs_access_warning = True
+            else:
+                fs_access_warning = True
+
     if existing and existing.get("short_code"):
         short_code = existing["short_code"]
+        update_fields = {
+            "content_type": content_type,
+            "text_content": text_content,
+            "filename": file_name,
+            "mime_type": mime_type,
+            "file_size": file_size,
+            "file_id": file_id or existing.get("file_id", ""),
+            "file_unique_id": file_unique_id or existing.get("file_unique_id", ""),
+            "chat_id": chat_id,
+            "message_id": msg_id,
+        }
+        if storage_chat_id is not None and storage_message_id is not None:
+            update_fields["storage_chat_id"] = storage_chat_id
+            update_fields["storage_message_id"] = storage_message_id
         try:
-            await files_col.update_one(
-                {"short_code": short_code},
-                {"$set": {
-                    "content_type": content_type,
-                    "text_content": text_content,
-                    "filename": file_name,
-                    "mime_type": mime_type,
-                    "file_size": file_size,
-                    "file_id": file_id or existing.get("file_id", ""),
-                    "file_unique_id": file_unique_id or existing.get("file_unique_id", ""),
-                    "chat_id": chat_id,
-                    "message_id": msg_id,
-                }},
-            )
+            await files_col.update_one({"short_code": short_code}, {"$set": update_fields})
         except Exception as _ue:
             logger.debug("genlink existing update skipped: %s", _ue)
     else:
@@ -1694,7 +1741,16 @@ async def handle_genlink_command(client, message: Message, fallback_username: st
         ).dict()
         doc["content_type"] = content_type
         doc["text_content"] = text_content
+        if storage_chat_id is not None and storage_message_id is not None:
+            doc["storage_chat_id"] = storage_chat_id
+            doc["storage_message_id"] = storage_message_id
         await files_col.insert_one(doc)
+    # Invalidate in-memory FileStore cache so the deep link immediately serves the updated content.
+    try:
+        if "_fs_file_cache" in globals() and isinstance(_fs_file_cache, dict):
+            _fs_file_cache.pop(short_code, None)
+    except Exception:
+        pass
 
     runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
     fs_user = (runtime.get("filestore_bot_username") or fallback_username or "").strip().lstrip("@")
@@ -1723,6 +1779,8 @@ async def handle_genlink_command(client, message: Message, fallback_username: st
         lines.append(f"▶️ <b>Watch:</b> <code>{html.escape(watch_url)}</code>")
     if dl_url:
         lines.append(f"⬇️ <b>Download:</b> <code>{html.escape(dl_url)}</code>")
+    if fs_access_warning:
+        lines.append("\n⚠️ <i>Note: Add your FileStore bot to that source channel so users can receive this media via the deep link.</i>")
 
     btn_rows = []
     media_row = []
