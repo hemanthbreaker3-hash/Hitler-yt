@@ -1262,31 +1262,6 @@
     box-shadow:0 8px 24px rgba(0,0,0,.5);
   }
   .v205-buf-pill.on{display:inline-flex!important}
-  /* v206: Independent Native HTML5 <video> Mode for Single-Audio-Track Videos */
-  .v206-native-video{
-    display:none;
-    position:absolute!important;
-    inset:0!important;
-    width:100%!important;
-    height:100%!important;
-    object-fit:contain!important;
-    background:#000!important;
-    z-index:11!important;
-    pointer-events:auto!important;
-  }
-  .p4u-stage.v206-native-mode .v206-native-video{
-    display:block!important;
-    visibility:visible!important;
-    opacity:1!important;
-  }
-  .p4u-stage.v206-native-mode.v206-cover .v206-native-video{
-    object-fit:cover!important;
-  }
-  .p4u-stage.v206-native-mode movi-player#moviPlayer{
-    display:none!important;
-    visibility:hidden!important;
-    pointer-events:none!important;
-  }
   .v205-buf-dot{
     width:14px;
     height:14px;
@@ -1678,7 +1653,6 @@
       <img id="p4uFramePreview" class="p4u-frame-preview" src="{{ _bg or '/static/images/poster.jpg' }}" alt="" aria-hidden="true">
 
       <movi-player id="moviPlayer" {% if _bg %}poster="{{ _bg }}"{% endif %} autoplay fastseek stablevolume buffersize="64" playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" theme="dark" themecolor="#ff7a00" tabindex="0"></movi-player>
-      <video id="nativeVideo" class="v206-native-video" playsinline webkit-playsinline x5-playsinline preload="auto" tabindex="0"></video>
       <div class="v205-buf-pill" id="v205BufPill" role="status" aria-live="polite"><span class="v205-buf-dot"></span><span id="v205BufText">Buffering…</span></div>
 <!-- v171: Custom spinner removed; Movi Player handles playback natively -->
 
@@ -1976,16 +1950,8 @@ let mp = document.getElementById('moviPlayer');
 const loadingEl = document.getElementById('playerLoading');
 let currentAudioTrackIdx = 0;
 
-window.__isNativeSingleMode = function() {
-  return !!(wrapper && wrapper.classList.contains('v206-native-mode'));
-};
-window.__getActivePlayerEl = function() {
-  if (window.__isNativeSingleMode()) {
-    const nv = document.getElementById('nativeVideo');
-    if (nv) return nv;
-  }
-  return document.getElementById('moviPlayer') || mp;
-};
+window.__isNativeSingleMode = function() { return false; };
+window.__getActivePlayerEl = function() { return document.getElementById('moviPlayer') || mp; };
 function activeEl() {
   return window.__getActivePlayerEl();
 }
@@ -2288,20 +2254,36 @@ function goToGroupButton(gi, bi) {
 
   const label = [g.name, btn.name].filter(Boolean).join(' · ') || 'Source';
   if (typeof window.__saveRecentWatched === 'function') window.__saveRecentWatched();
-  if (typeof window.__v206OnSourceSwitch === 'function') {
-    window.__v206OnSourceSwitch(SHORT_CODE, resumePos, 'Switched to ' + label);
-  } else {
-    loadStreamOnActive(STREAM_URL, resumePos, 'Switched to ' + label);
-  }
+  loadStreamOnActive(STREAM_URL, resumePos, 'Switched to ' + label);
 }
 
 function forceUnmuteActive() {
   const el = activeEl();
   if (!el) return;
   try {
+    const core = el.player || null;
+    const wasMuted = !!el.muted || !!(core && typeof core.getMuted === 'function' && core.getMuted());
+    if (core && typeof core.setMuted === 'function') core.setMuted(false);
+    if (core && typeof core.setVolume === 'function') {
+      const curV = (typeof core.getVolume === 'function') ? Number(core.getVolume()) : 1;
+      if (!curV || curV <= 0) core.setVolume(1);
+    }
+    if (core && typeof core.setStableAudio === 'function') core.setStableAudio(true);
     el.muted = false;
     el.removeAttribute('muted');
-    if (!el.volume || el.volume === 0) el.volume = 1;
+    if (!el.volume || el.volume <= 0) el.volume = 1;
+    const actx = (core && (core.audioContext || (core.audioRenderer && core.audioRenderer.context))) || null;
+    if (actx && actx.state === 'suspended' && typeof actx.resume === 'function') {
+      actx.resume().catch(() => {});
+    }
+    // Movi Player disables the audio decode path while muted; flush with a tiny seek when unmuting so sound starts immediately
+    if (wasMuted) {
+      const curT = Number((core && typeof core.getCurrentTime === 'function' ? core.getCurrentTime() : el.currentTime) || 0);
+      if (curT > 0.15) {
+        if (core && typeof core.seek === 'function') Promise.resolve(core.seek(curT)).catch(() => {});
+        else if (typeof el.seek === 'function') Promise.resolve(el.seek(curT)).catch(() => {});
+      }
+    }
     if (el.shadowRoot) {
       el.shadowRoot.querySelectorAll('video, audio').forEach(v => {
         v.muted = false;
@@ -3745,12 +3727,6 @@ document.addEventListener('click', (e) => {
 
   function renderAudioMenu() {
     if (!audioList) return;
-    if (typeof window.__isNativeSingleMode === 'function' && window.__isNativeSingleMode()) {
-      const info = window.__v206NativeTrackInfo || null;
-      const lbl = (info && info.label) ? info.label : 'Single Audio Track';
-      audioList.innerHTML = '<div class="v175-pop-item is-active" style="cursor:default"><span>🎧 ' + lbl + ' (Native)</span><span>✓</span></div>';
-      return;
-    }
     const allTracks = getMoviAudioTracks();
     const prefLang = getAppDefaultLang();
     const tracks = filterAudioTracksByPref(allTracks, prefLang);
@@ -7281,126 +7257,15 @@ window.__bootMoviPlayer();
     return found || null;
   }
 
-  window.__moviOrigAudioTracks = window.__moviOrigAudioTracks || {};
-  window.__moviRemuxTrackIdx = null;
-  window.__moviAutoRemuxedKey = '';
-
-  function getMergedCodecInfo(t, idx) {
-    if (!t) return '';
-    const parts = [
-      t.codec, t.codecs, t.codecString, t.codecName, t.mimeType, t.format, t.profile, t.title, t.label, t.name
-    ];
+  function resyncMoviAudioDecoder(mpEl, core, doFlushSeek) {
     try {
-      const mpEl = getMp();
-      const core = getMoviPlayerCore();
-      const mi = (core && core.mediaInfo && core.mediaInfo.audioTracks)
-        || (mpEl && mpEl.mediaInfo && mpEl.mediaInfo.audioTracks)
-        || [];
-      const m = mi[idx] || mi.find(x => x && t.id !== undefined && String(x.id) === String(t.id));
-      if (m) {
-        parts.push(m.codec, m.codecs, m.codecString, m.codecName, m.mimeType, m.format, m.profile);
-      }
-    } catch (_) {}
-    return parts.filter(Boolean).join(' ').toLowerCase();
-  }
-
-  function isMp3OrLegacyAudioTrack(t, idx) {
-    if (!t) return false;
-    const c = getMergedCodecInfo(t, idx || 0);
-    if (!c) return false;
-    return /\b(mp3|mp3float|mp2|mp1|mpeg|mpa|libmp3lame|a_mpeg\/l3|a_mpeg\/l2|0x55|mpegaudio)\b/.test(c)
-      || c.includes('mp3')
-      || c.includes('mp4a.69')
-      || c.includes('mp4a.6b')
-      || c.includes('audio/mpeg')
-      || c.includes('mpeg-1')
-      || c.includes('mpeg-2');
-  }
-
-  function cacheOrigAudioTracksIfDirect(list) {
-    try {
-      const mpEl = getMp();
-      const code = (typeof SHORT_CODE !== 'undefined' && SHORT_CODE) ? SHORT_CODE : '';
-      const curSrc = String((mpEl && mpEl.src) || '');
-      if (!code || !Array.isArray(list) || !list.length || curSrc.includes('/remux/')) return;
-      window.__moviOrigAudioTracks[code] = list.map((t, i) => ({
-        id: t.id !== undefined ? t.id : i,
-        index: t.index !== undefined ? t.index : i,
-        language: t.language || t.lang || '',
-        lang: t.lang || t.language || '',
-        title: t.title || t.label || t.name || '',
-        label: t.label || t.title || t.name || '',
-        codec: t.codec || t.codecs || t.codecName || '',
-        _isMp3: isMp3OrLegacyAudioTrack(t, i)
-      }));
-    } catch (_) {}
-  }
-
-  function loadRemuxAacInMovi(trackIndex, label) {
-    const mpEl = getMp();
-    const code = (typeof SHORT_CODE !== 'undefined' && SHORT_CODE) ? SHORT_CODE : '';
-    if (!mpEl || !code) return false;
-    const idx = Math.max(0, Number(trackIndex) || 0);
-    const dedupKey = code + ':' + idx;
-    const curSrc = String(mpEl.src || '');
-    if (curSrc.includes('/remux/' + encodeURIComponent(code)) && curSrc.includes('audio=' + idx + '&aac=1')) {
-      return true;
-    }
-    let curT = 0;
-    try { curT = Math.max(0, Number(mpEl.currentTime || 0)); } catch (_) {}
-    const origin = (typeof PLAY_ORIGIN !== 'undefined' && PLAY_ORIGIN) ? PLAY_ORIGIN : window.location.origin;
-    const remuxUrl = origin + '/remux/' + encodeURIComponent(code) + '?audio=' + idx + '&aac=1' + (curT > 1.5 ? ('&ss=' + Math.floor(curT)) : '');
-    try {
-      window.__moviRemuxActiveFor = dedupKey;
-      window.__moviAutoRemuxedKey = dedupKey;
-      window.__moviRemuxTrackIdx = idx;
-      mpEl.muted = false;
-      if (!mpEl.volume || mpEl.volume <= 0) mpEl.volume = 1;
-      mpEl.src = remuxUrl;
-      if (typeof mpEl.load === 'function') mpEl.load();
-      if (typeof mpEl.play === 'function') mpEl.play().catch(() => {});
-      if (typeof showToast === 'function') {
-        showToast('Audio: ' + (label ? label.replace(/\s*\([^)]*\)$/, '') : ('Track ' + (idx + 1))) + ' (AAC)');
-      }
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-  window.__loadRemuxAacInMovi = loadRemuxAacInMovi;
-
-  function switchBackToDirectStreamInMovi(targetTrackId, trackPosIdx) {
-    const mpEl = getMp();
-    const code = (typeof SHORT_CODE !== 'undefined' && SHORT_CODE) ? SHORT_CODE : '';
-    if (!mpEl || !code) return false;
-    let curT = 0;
-    try { curT = Math.max(0, Number(mpEl.currentTime || 0)); } catch (_) {}
-    const origin = (typeof PLAY_ORIGIN !== 'undefined' && PLAY_ORIGIN) ? PLAY_ORIGIN : window.location.origin;
-    const directUrl = origin + '/stream/' + encodeURIComponent(code);
-    try {
-      window.__moviRemuxActiveFor = '';
-      window.__moviAutoRemuxedKey = '';
-      window.__moviRemuxTrackIdx = null;
-      mpEl._pendingAudioRestore = true;
-      mpEl._savedAudioBeforeRetry = targetTrackId;
-      mpEl._manualAudioForCode = code;
-      mpEl.src = directUrl;
-      if (typeof mpEl.load === 'function') mpEl.load();
-      if (curT > 1.5) {
-        mpEl.addEventListener('loadedmetadata', () => {
-          try { mpEl.currentTime = curT; } catch (_) {}
-        }, { once: true });
-      }
-      if (typeof mpEl.play === 'function') mpEl.play().catch(() => {});
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  function resyncMoviAudioDecoder(mpEl, core) {
-    try {
+      const wasMuted = !!(mpEl && mpEl.muted) || !!(core && typeof core.getMuted === 'function' && core.getMuted());
       if (core && typeof core.setMuted === 'function') core.setMuted(false);
+      if (core && typeof core.setVolume === 'function') {
+        const v = (typeof core.getVolume === 'function') ? Number(core.getVolume()) : 1;
+        if (!v || v <= 0) core.setVolume(1);
+      }
+      if (core && typeof core.setStableAudio === 'function') core.setStableAudio(true);
       if (mpEl) {
         mpEl.muted = false;
         if (!mpEl.volume || mpEl.volume <= 0) mpEl.volume = 1;
@@ -7409,26 +7274,31 @@ window.__bootMoviPlayer();
       if (actx && actx.state === 'suspended' && typeof actx.resume === 'function') {
         actx.resume().catch(() => {});
       }
+      if (doFlushSeek || wasMuted) {
+        const t = Number((core && typeof core.getCurrentTime === 'function' ? core.getCurrentTime() : (mpEl && mpEl.currentTime)) || 0);
+        if (t > 0.2 && mpEl && !mpEl.paused) {
+          if (core && typeof core.seek === 'function') Promise.resolve(core.seek(t)).catch(() => {});
+          else if (typeof mpEl.seek === 'function') Promise.resolve(mpEl.seek(t)).catch(() => {});
+        }
+      }
     } catch (_) {}
+  }
+
+  function isMp3OrLegacyAudioTrack(t) {
+    if (!t) return false;
+    const c = String(t.codec || t.codecs || t.codecName || t.mimeType || t.format || '').trim().toLowerCase();
+    return /\b(mp3|mp3float|mp2|mp1|mpeg|mpa|libmp3lame|a_mpeg\/l3|0x55)\b/.test(c) || c.includes('mp3') || c.includes('mp4a.6b') || c.includes('mp4a.69');
   }
 
   function selectMoviAudioTrack(trackId, isUserChoice) {
     const mpEl = getMp();
     const core = getMoviPlayerCore();
-    const curSrc = String((mpEl && mpEl.src) || '');
-    const code = (typeof SHORT_CODE !== 'undefined' && SHORT_CODE) ? SHORT_CODE : '';
-    const liveList = getMoviAudioTracks();
-    cacheOrigAudioTracksIfDirect(liveList);
-    const list = (curSrc.includes('/remux/') && code && window.__moviOrigAudioTracks[code] && window.__moviOrigAudioTracks[code].length)
-      ? window.__moviOrigAudioTracks[code]
-      : liveList;
-    let matched = list.find(t => t && t.id === trackId);
-    if (!matched) matched = list.find(t => t && t.id !== undefined && String(t.id) === String(trackId));
-    if (!matched) matched = list.find(t => t && t.index !== undefined && String(t.index) === String(trackId));
-    if (!matched) matched = resolveExactMoviAudioTrack(trackId);
+    const list = getMoviAudioTracks();
+    const matched = resolveExactMoviAudioTrack(trackId);
     const exactId = (matched && matched.id !== undefined) ? matched.id : trackId;
     const trackPosIdx = matched ? Math.max(0, list.indexOf(matched)) : 0;
-    const isMp3 = !!(matched && (matched._isMp3 || isMp3OrLegacyAudioTrack(matched, trackPosIdx)));
+    const isMp3 = isMp3OrLegacyAudioTrack(matched);
+    const code = (typeof SHORT_CODE !== 'undefined' && SHORT_CODE) ? SHORT_CODE : '';
     if (isUserChoice) {
       _userPickedAudio = true;
       if (matched && typeof window.__saveAudioChoice === 'function') {
@@ -7441,14 +7311,6 @@ window.__bootMoviPlayer();
       }
       if (typeof window.__saveRecentWatched === 'function') window.__saveRecentWatched();
     }
-    // Automatic MP3 -> AAC fix directly inside Movi Player (zero manual button needed)
-    if (isMp3) {
-      return loadRemuxAacInMovi(trackPosIdx, labelForTrack(matched, trackPosIdx, 'audio'));
-    }
-    // If currently in /remux/ mode and user switches to a non-MP3 track, return seamlessly to direct stream
-    if (curSrc.includes('/remux/')) {
-      return switchBackToDirectStreamInMovi(exactId, trackPosIdx);
-    }
     const invoke = () => {
       let ok = false;
       try {
@@ -7459,17 +7321,18 @@ window.__bootMoviPlayer();
       return ok;
     };
     const ok = invoke();
-    resyncMoviAudioDecoder(mpEl, core);
+    resyncMoviAudioDecoder(mpEl, core, isMp3);
     const verify = () => {
       const active = getMoviActiveAudioTrack();
       if (!active || String(active.id) !== String(exactId)) {
         invoke();
       }
+      resyncMoviAudioDecoder(mpEl, core, false);
       syncTrackButtonBadges();
       if (audioPop && audioPop.classList.contains('open')) renderAudioMenu();
     };
     setTimeout(verify, 180);
-    setTimeout(verify, 500);
+    setTimeout(verify, 550);
     if (isUserChoice && matched && typeof showToast === 'function') {
       showToast('Audio: ' + labelForTrack(matched, 0, 'audio'));
     }
@@ -7587,10 +7450,8 @@ window.__bootMoviPlayer();
         const active = getMoviActiveAudioTrack();
         if (!active || String(active.id) !== String(hit.id)) {
           selectMoviAudioTrack(hit.id, false);
-        } else if (isMp3OrLegacyAudioTrack(hit, Math.max(0, tracks.indexOf(hit))) && !String(src).includes('/remux/')) {
-          cacheOrigAudioTracksIfDirect(tracks);
-          loadRemuxAacInMovi(Math.max(0, tracks.indexOf(hit)), labelForTrack(hit, Math.max(0, tracks.indexOf(hit)), 'audio'));
-          return;
+        } else {
+          resyncMoviAudioDecoder(mpEl, getMoviPlayerCore(), false);
         }
       }
     }
@@ -7604,16 +7465,10 @@ window.__bootMoviPlayer();
         }
       }
     }
-    // Cache original track list before any automatic MP3 -> AAC remux inside Movi Player
-    cacheOrigAudioTracksIfDirect(tracks);
     try {
       const activeInit = getMoviActiveAudioTrack() || tracks[0];
-      const activePos = activeInit ? Math.max(0, tracks.findIndex(x => x && String(x.id) === String(activeInit.id))) : 0;
-      const codeNow = (typeof SHORT_CODE !== 'undefined' && SHORT_CODE) ? SHORT_CODE : '';
-      const autoKey = codeNow + ':' + activePos;
-      if (activeInit && isMp3OrLegacyAudioTrack(activeInit, activePos) && !String(src).includes('/remux/') && window.__moviAutoRemuxedKey !== autoKey) {
-        loadRemuxAacInMovi(activePos, labelForTrack(activeInit, activePos, 'audio'));
-        return;
+      if (activeInit) {
+        resyncMoviAudioDecoder(mpEl, getMoviPlayerCore(), false);
       }
     } catch (_) {}
     syncTrackButtonBadges();
@@ -7648,14 +7503,7 @@ window.__bootMoviPlayer();
 
   function renderAudioMenu() {
     if (!audioList) return;
-    const mpElCur = getMp();
-    const curSrcStr = String((mpElCur && mpElCur.src) || '');
-    const codeNow = (typeof SHORT_CODE !== 'undefined' && SHORT_CODE) ? SHORT_CODE : '';
-    const liveTracks = getMoviAudioTracks();
-    cacheOrigAudioTracksIfDirect(liveTracks);
-    const tracks = (curSrcStr.includes('/remux/') && codeNow && window.__moviOrigAudioTracks[codeNow] && window.__moviOrigAudioTracks[codeNow].length)
-      ? window.__moviOrigAudioTracks[codeNow]
-      : liveTracks;
+    const tracks = getMoviAudioTracks();
     if (!tracks.length) {
       audioList.innerHTML = '<div class="v175-pop-empty">Waiting for HITLER YT Player to load audio tracks…</div>';
       return;
@@ -7675,10 +7523,7 @@ window.__bootMoviPlayer();
       const trackId = (t.id !== undefined) ? t.id : t.index;
       const b = document.createElement('button');
       b.type = 'button';
-      const isRemuxNow = String((getMp() && getMp().src) || '').includes('/remux/');
-      const active = isRemuxNow
-        ? (window.__moviRemuxTrackIdx != null ? (i === Number(window.__moviRemuxTrackIdx)) : (i === 0))
-        : (!!(activeTrack && activeTrack.id === t.id) || !!(!activeTrack && i === 0));
+      const active = !!(activeTrack && activeTrack.id === t.id) || !!(!activeTrack && i === 0);
       b.className = 'v175-pop-item' + (active ? ' is-active' : '');
       b.innerHTML = '<span>' + labelForTrack(t, i, 'audio') + '</span>' + (active ? '<span>✓</span>' : '');
       b.onclick = (e) => {
@@ -7851,7 +7696,11 @@ window.__bootMoviPlayer();
       swPop?.classList.add('open');
     }
   });
-  aspectBtn?.addEventListener('click', (e) => { stage.classList.toggle('v206-cover', !isCover);
+  aspectBtn?.addEventListener('click', (e) => {
+    try {
+      const c = getMoviPlayerCore();
+      if (c && typeof c.setFitMode === 'function') c.setFitMode(!isCover ? 'cover' : 'contain');
+    } catch (_) {}
     e.stopPropagation();
     isCover = !isCover;
     const mpEl = getMp();
@@ -8560,6 +8409,24 @@ window.__bootMoviPlayer();
     } catch (_) {}
   }, 1500);
 
+  // Wake Movi Player's Web Audio API AudioContext & unmute on the very first user gesture
+  ['pointerdown', 'touchstart', 'click', 'keydown'].forEach((evName) => {
+    document.addEventListener(evName, () => {
+      try {
+        const core = moviEl && moviEl.player;
+        const actx = (core && (core.audioContext || (core.audioRenderer && core.audioRenderer.context))) || null;
+        if (actx && actx.state === 'suspended' && typeof actx.resume === 'function') {
+          actx.resume().catch(() => {});
+        }
+        const upill = document.getElementById('p4uUnmutePill');
+        if (upill && upill.classList.contains('open')) {
+          if (typeof forceUnmuteActive === 'function') forceUnmuteActive();
+          upill.classList.remove('open');
+        }
+      } catch (_) {}
+    }, { passive: true, capture: true });
+  });
+
   // External download-link watch pages: allow up to 18s for initial metadata/buffering before refreshing
   if (IS_EXT_MEDIA) {
     setTimeout(() => {
@@ -8597,442 +8464,5 @@ window.__bootMoviPlayer();
       if (typeof window.__closeOtherPops === 'function') window.__closeOtherPops('');
     }
   });
-})();
-</script>
-
-<!-- V206_SINGLE_TRACK_NATIVE_ENGINE -->
-<script>
-(function initV206SingleTrackIndependentPlayer() {
-  const SERVER_TRACKS = {{ (tracks_info if tracks_info is defined else {})|tojson }};
-  const FILE_NAME = {{ (file.filename if file and file.filename is defined else '')|tojson }};
-  const IS_EXT_MEDIA = {{ (is_external_media if is_external_media is defined else false)|tojson }};
-  const EXT_DIRECT_FALLBACK = {{ (external_direct_fallback if external_direct_fallback is defined else '')|tojson }};
-  const stage = document.getElementById('playerWrapper');
-  const moviEl = document.getElementById('moviPlayer');
-  const nativeEl = document.getElementById('nativeVideo');
-  const bufPill = document.getElementById('v205BufPill');
-  const bufText = document.getElementById('v205BufText');
-  if (!stage || !moviEl || !nativeEl) return;
-
-  const getCode = () => (typeof SHORT_CODE !== 'undefined' && SHORT_CODE) ? String(SHORT_CODE) : '';
-  const getOrigin = () => (typeof PLAY_ORIGIN !== 'undefined' && PLAY_ORIGIN) ? PLAY_ORIGIN : window.location.origin;
-  const getStreamUrl = (c) => {
-    const sc = c || getCode();
-    return sc ? (getOrigin() + '/stream/' + encodeURIComponent(sc)) : '';
-  };
-
-  const LANG_NAMES = {
-    te:'Telugu', tel:'Telugu', ta:'Tamil', tam:'Tamil', hi:'Hindi', hin:'Hindi',
-    en:'English', eng:'English', kn:'Kannada', kan:'Kannada', ml:'Malayalam', mal:'Malayalam',
-    ja:'Japanese', jpn:'Japanese', ko:'Korean', kor:'Korean', es:'Spanish', spa:'Spanish',
-    fr:'French', fra:'French', de:'German', deu:'German', und:'Default'
-  };
-
-  function getActiveButtonLabel() {
-    try {
-      const g = (typeof WATCH_GROUPS !== 'undefined') ? WATCH_GROUPS[GROUP_INDEX] : null;
-      const b = g && Array.isArray(g.buttons) ? g.buttons[BUTTON_INDEX] : null;
-      return (b && b.name) ? String(b.name) : '';
-    } catch (_) { return ''; }
-  }
-
-  function hasMultiAudioHint(extraText) {
-    const text = (String(extraText || FILE_NAME || '') + ' ' + getActiveButtonLabel()).toLowerCase();
-    return /\b(dual|multi|2\s*aud|3\s*aud|4\s*aud|all\s*lang|tel\s*\+\s*hin|hin\s*\+\s*tel|hin\s*\+\s*eng|eng\s*\+\s*hin|tam\s*\+\s*tel|tel\s*\+\s*tam|hin\s*\+\s*tam|jpn\s*\+\s*eng|eng\s*\+\s*jpn|sub\s*\+\s*dub|dub\s*\+\s*sub)\b/.test(text);
-  }
-
-  function isBrowserUnsupportedCodec(codecStr) {
-    const c = String(codecStr || '').toLowerCase();
-    return /\b(ac3|ac-3|eac3|ec-3|dts|dca|truehd|mlp|pcm_|vorbis|wma|flac)\b/.test(c);
-  }
-
-  function isMkvFile() {
-    return /\.mkv(\?|$)/i.test(String(FILE_NAME || ''));
-  }
-
-  function isMp3Codec(codecStr) {
-    const c = String(codecStr || '').toLowerCase();
-    return /\b(mp3|mp3float|mp2|mp1|mpeg|mpa|libmp3lame|a_mpeg\/l3|0x55)\b/.test(c) || c.includes('mp3');
-  }
-
-  function formatTrackMeta(t) {
-    if (!t) return { label: 'Single Audio Track', shortLabel: 'Audio' };
-    const lc = String(t.language || t.lang || '').trim().toLowerCase();
-    const mapped = LANG_NAMES[lc] || (t.title || t.label || '');
-    const codec = String(t.codec || '').trim().toUpperCase();
-    const base = mapped || 'Single Audio';
-    return {
-      label: codec ? (base + ' (' + codec + ')') : base,
-      shortLabel: (mapped || 'Audio').slice(0, 10),
-      codec: codec.toLowerCase()
-    };
-  }
-
-  let nativeActive = false;
-  let usedRemuxInNative = false;
-  let fellBackToMovi = false;
-  let lastSaveAt = 0;
-  let nativeStarted = false;
-  let nativeWatchdog = null;
-
-  function showBuf(msg) {
-    if (bufText && msg) bufText.textContent = msg;
-    if (bufPill) bufPill.classList.add('on');
-  }
-  function hideBuf() {
-    if (bufPill) bufPill.classList.remove('on');
-  }
-
-  function getSavedResumeSec(sc) {
-    const c = sc || getCode();
-    if (!c) return 0;
-    try {
-      const p1 = Number(localStorage.getItem('ddstream:pos:' + c) || 0);
-      const p2 = Number(localStorage.getItem('cp_res_' + c) || 0);
-      return Math.max(isFinite(p1) ? p1 : 0, isFinite(p2) ? p2 : 0);
-    } catch (_) { return 0; }
-  }
-
-  function unloadMoviCompletely() {
-    try {
-      if (typeof moviEl.pause === 'function') moviEl.pause();
-      moviEl.removeAttribute('src');
-      moviEl.src = '';
-    } catch (_) {}
-  }
-
-  function activateNativeMode(startSec, preferRemux, trackObj, scOverride) {
-    const sc = scOverride || getCode();
-    const sUrl = getStreamUrl(sc);
-    if (!sUrl) return;
-    fellBackToMovi = false;
-    nativeActive = true;
-    stage.classList.add('v206-native-mode');
-    window.__v206NativeTrackInfo = formatTrackMeta(trackObj);
-    unloadMoviCompletely();
-
-    const seekTarget = (typeof startSec === 'number' && startSec > 1) ? startSec : getSavedResumeSec(sc);
-    const url = preferRemux
-      ? (getOrigin() + '/remux/' + encodeURIComponent(sc) + '?audio=0&aac=1' + (seekTarget > 1.5 ? ('&ss=' + Math.floor(seekTarget)) : ''))
-      : sUrl;
-    usedRemuxInNative = !!preferRemux;
-    window.__v206RemuxOffset = preferRemux ? (seekTarget > 1.5 ? Math.floor(seekTarget) : 0) : 0;
-    nativeStarted = false;
-
-    try {
-      nativeEl.muted = false;
-      if (!nativeEl.volume || nativeEl.volume <= 0) nativeEl.volume = 1;
-      nativeEl.src = url;
-      nativeEl.load();
-      if (!preferRemux && seekTarget > 5) {
-        nativeEl.addEventListener('loadedmetadata', () => {
-          try {
-            const dur = Number(nativeEl.duration || 0);
-            if (!dur || seekTarget < dur - 12) nativeEl.currentTime = seekTarget;
-          } catch (_) {}
-        }, { once: true });
-      }
-      const p = nativeEl.play();
-      if (p && typeof p.catch === 'function') {
-        p.catch(() => {
-          try {
-            nativeEl.muted = true;
-            armOneTapAutoUnmute();
-            nativeEl.play().catch(() => {});
-            const pill = document.getElementById('p4uUnmutePill');
-            if (pill) {
-              pill.classList.add('open');
-              pill.onclick = (ev) => {
-                ev.stopPropagation();
-                nativeEl.muted = false;
-                nativeEl.volume = 1;
-                pill.classList.remove('open');
-              };
-            }
-          } catch (_) {}
-        });
-      }
-    } catch (_) {}
-
-    clearTimeout(nativeWatchdog);
-    nativeWatchdog = setTimeout(() => {
-      if (!nativeActive || nativeStarted) return;
-      if (!usedRemuxInNative) {
-        switchNativeToRemux('Optimizing playback…');
-      } else {
-        handoffToMovi(Number(nativeEl.currentTime || 0), 'Switching to Movi Player…');
-      }
-    }, isMkvFile() ? 5500 : 12000);
-  }
-
-  function switchNativeToRemux(reason) {
-    if (!nativeActive || usedRemuxInNative) return;
-    const sc = getCode();
-    if (!sc) return;
-    clearSilentCheck();
-    usedRemuxInNative = true;
-    const curT = Number(nativeEl.currentTime || 0);
-    const startSec = curT > 1.5 ? Math.floor(curT) : 0;
-    window.__v206RemuxOffset = startSec;
-    const remuxUrl = getOrigin() + '/remux/' + encodeURIComponent(sc) + '?audio=0&aac=1' + (startSec > 0 ? ('&ss=' + startSec) : '');
-    showBuf('Optimizing…');
-    try {
-      nativeEl.src = remuxUrl;
-      nativeEl.load();
-      nativeEl.play().catch(() => {});
-    } catch (_) {}
-    if (reason && typeof showToast === 'function') showToast(reason);
-  }
-
-  function handoffToMovi(startSec, reason, scOverride) {
-    const sc = scOverride || getCode();
-    const sUrl = getStreamUrl(sc);
-    if (!sUrl) return;
-    fellBackToMovi = true;
-    nativeActive = false;
-    clearTimeout(nativeWatchdog);
-    hideBuf();
-    try {
-      nativeEl.pause();
-      nativeEl.removeAttribute('src');
-      nativeEl.load();
-    } catch (_) {}
-    stage.classList.remove('v206-native-mode');
-    try {
-      moviEl.src = sUrl;
-      if (typeof moviEl.load === 'function') moviEl.load();
-      if (startSec > 1.5) {
-        moviEl.addEventListener('loadedmetadata', () => {
-          try { moviEl.currentTime = startSec; } catch (_) {}
-        }, { once: true });
-      }
-      if (typeof moviEl.play === 'function') moviEl.play().catch(() => {});
-    } catch (_) {}
-    if (reason && typeof showToast === 'function') showToast(reason);
-  }
-
-  function probeAndRoute(sc) {
-    if (!sc || IS_EXT_MEDIA) return;
-    fetch('/probe/' + encodeURIComponent(sc))
-      .then(r => r.ok ? r.json() : null)
-      .then(info => {
-        if (!info || !Array.isArray(info.audio_tracks) || !nativeActive || getCode() !== sc) return;
-        if (info.audio_tracks.length > 1) {
-          handoffToMovi(Number(nativeEl.currentTime || 0), 'Multi-audio detected — loading track selector…', sc);
-        } else if (info.audio_tracks.length === 1) {
-          const tr0 = info.audio_tracks[0];
-          window.__v206NativeTrackInfo = formatTrackMeta(tr0);
-          if (!usedRemuxInNative && (isBrowserUnsupportedCodec(tr0.codec) || (isMkvFile() && isMp3Codec(tr0.codec)))) {
-            switchNativeToRemux();
-          }
-        }
-      })
-      .catch(() => {});
-  }
-
-  // Handle in-page episode / quality switches seamlessly
-  window.__v206OnSourceSwitch = function(newCode, resumePos, toastMsg) {
-    const sc = String(newCode || getCode());
-    if (!sc) return;
-    clearTimeout(nativeWatchdog);
-    if (!hasMultiAudioHint(getActiveButtonLabel())) {
-      activateNativeMode(Number(resumePos) || 0, false, null, sc);
-      probeAndRoute(sc);
-      if (toastMsg && typeof showToast === 'function') showToast(toastMsg);
-    } else {
-      handoffToMovi(Number(resumePos) || 0, toastMsg, sc);
-    }
-  };
-
-  let silentCheckTimer = null;
-  let silentStartTime = 0;
-  let autoMutedByPolicy = false;
-  window.__v206RemuxOffset = 0;
-  window.__v206KnownDuration = 0;
-
-  function clearSilentCheck() {
-    clearTimeout(silentCheckTimer);
-    silentCheckTimer = null;
-  }
-
-  function armOneTapAutoUnmute() {
-    autoMutedByPolicy = true;
-    const unmuteNow = () => {
-      if (!autoMutedByPolicy) return;
-      autoMutedByPolicy = false;
-      try {
-        nativeEl.muted = false;
-        if (!nativeEl.volume || nativeEl.volume <= 0) nativeEl.volume = 1;
-        const pill = document.getElementById('p4uUnmutePill');
-        if (pill) pill.classList.remove('open');
-      } catch (_) {}
-    };
-    document.addEventListener('pointerdown', unmuteNow, { once: true, capture: true });
-    document.addEventListener('keydown', unmuteNow, { once: true, capture: true });
-  }
-
-  function scheduleSilentAudioAudit() {
-    clearSilentCheck();
-    if (!nativeActive || usedRemuxInNative) return;
-    silentStartTime = Number(nativeEl.currentTime || 0);
-    silentCheckTimer = setTimeout(() => {
-      if (!nativeActive || usedRemuxInNative || nativeEl.paused || nativeEl.ended) return;
-      const advanced = Number(nativeEl.currentTime || 0) - silentStartTime;
-      if (advanced < 1.1) {
-        // Video hasn't advanced enough yet; re-check shortly
-        scheduleSilentAudioAudit();
-        return;
-      }
-      // Detect browser silent audio drop (common on MKV with MP3/AC3/EAC3/DTS in Chrome/Android)
-      let noAudioDecoded = false;
-      if (typeof nativeEl.webkitAudioDecodedByteCount === 'number' && nativeEl.webkitAudioDecodedByteCount === 0) {
-        noAudioDecoded = true;
-      } else if (typeof nativeEl.mozHasAudio === 'boolean' && nativeEl.mozHasAudio === false) {
-        noAudioDecoded = true;
-      } else if (nativeEl.audioTracks && nativeEl.audioTracks.length === 0) {
-        noAudioDecoded = true;
-      }
-      if (noAudioDecoded) {
-        switchNativeToRemux('Syncing audio track (AAC)…');
-      }
-    }, 1800);
-  }
-
-  window.__v206RemuxSeek = function(targetSec) {
-    if (!nativeActive || !usedRemuxInNative) return false;
-    const sc = getCode();
-    if (!sc) return false;
-    const off = Number(window.__v206RemuxOffset || 0);
-    const localTarget = targetSec - off;
-    // If target is already inside nativeEl's buffered window, seek natively without reloading
-    try {
-      const b = nativeEl.buffered;
-      if (b && b.length > 0 && localTarget >= 0) {
-        for (let i = 0; i < b.length; i++) {
-          if (localTarget >= b.start(i) && localTarget <= b.end(i) - 0.5) {
-            nativeEl.currentTime = localTarget;
-            return true;
-          }
-        }
-      }
-    } catch (_) {}
-    // Otherwise reload remux cleanly from the requested timestamp
-    const sec = Math.max(0, Math.floor(targetSec));
-    window.__v206RemuxOffset = sec;
-    const remuxUrl = getOrigin() + '/remux/' + encodeURIComponent(sc) + '?audio=0&aac=1' + (sec > 0 ? ('&ss=' + sec) : '');
-    showBuf('Seeking…');
-    try {
-      nativeEl.src = remuxUrl;
-      nativeEl.load();
-      nativeEl.play().catch(() => {});
-    } catch (_) {}
-    return true;
-  };
-
-  // Native <video> event listeners
-  nativeEl.addEventListener('loadedmetadata', () => {
-    if (!nativeActive) return;
-    hideBuf();
-    if (!usedRemuxInNative && isFinite(nativeEl.duration) && nativeEl.duration > 0) {
-      window.__v206KnownDuration = nativeEl.duration;
-    }
-    if (nativeEl.videoWidth === 0) {
-      if (!usedRemuxInNative) switchNativeToRemux();
-      else handoffToMovi(Number(nativeEl.currentTime || 0));
-    }
-  });
-  nativeEl.addEventListener('playing', () => {
-    if (!nativeActive) return;
-    nativeStarted = true;
-    clearTimeout(nativeWatchdog);
-    hideBuf();
-    if (!usedRemuxInNative) scheduleSilentAudioAudit();
-    try { if (typeof window.__saveRecentWatched === 'function') window.__saveRecentWatched(); } catch (_) {}
-  });
-  nativeEl.addEventListener('canplay', () => { if (nativeActive) { nativeStarted = true; hideBuf(); } });
-  nativeEl.addEventListener('waiting', () => { if (nativeActive) showBuf('Buffering…'); });
-  nativeEl.addEventListener('stalled', () => { if (nativeActive) showBuf('Re-buffering…'); });
-  nativeEl.addEventListener('pause', () => { if (nativeActive) hideBuf(); });
-  nativeEl.addEventListener('timeupdate', () => {
-    if (!nativeActive) return;
-    const cur = Number(nativeEl.currentTime || 0);
-    if (cur > 0.2) { nativeStarted = true; hideBuf(); }
-    const now = Date.now();
-    const sc = getCode();
-    if (sc && cur > 5 && now - lastSaveAt > 4000) {
-      lastSaveAt = now;
-      try {
-        localStorage.setItem('ddstream:pos:' + sc, String(Math.floor(cur)));
-        localStorage.setItem('cp_res_' + sc, String(Math.floor(cur)));
-        if (typeof window.__saveRecentWatched === 'function') window.__saveRecentWatched();
-      } catch (_) {}
-    }
-  });
-  nativeEl.addEventListener('ended', () => {
-    if (!nativeActive) return;
-    hideBuf();
-    try { if (typeof window.__triggerAutoNext === 'function') window.__triggerAutoNext(); } catch (_) {}
-  });
-  nativeEl.addEventListener('error', () => {
-    if (!nativeActive) return;
-    if (!usedRemuxInNative) {
-      switchNativeToRemux();
-    } else if (IS_EXT_MEDIA && EXT_DIRECT_FALLBACK && nativeEl.src !== EXT_DIRECT_FALLBACK) {
-      nativeEl.src = EXT_DIRECT_FALLBACK;
-      nativeEl.load();
-      nativeEl.play().catch(() => {});
-    } else {
-      handoffToMovi(Number(nativeEl.currentTime || 0));
-    }
-  });
-
-  // Intercept Retry button when in native single-track mode
-  const retryBtn = document.getElementById('pcRetryBtn');
-  if (retryBtn) {
-    retryBtn.addEventListener('click', (e) => {
-      if (!nativeActive) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      const curT = Number(nativeEl.currentTime || 0);
-      activateNativeMode(curT, usedRemuxInNative, (SERVER_TRACKS && SERVER_TRACKS.audio_tracks && SERVER_TRACKS.audio_tracks[0]) || null);
-      if (typeof showToast === 'function') showToast('Retrying stream…');
-    }, true);
-  }
-
-  // Decide immediately on boot: Single Audio Track -> Independent Native <video>; Multi Audio -> Movi Player
-  const initCode = getCode();
-  const serverAudio = (SERVER_TRACKS && Array.isArray(SERVER_TRACKS.audio_tracks)) ? SERVER_TRACKS.audio_tracks : null;
-  if (serverAudio && serverAudio.length > 0) {
-    if (serverAudio.length === 1) {
-      const tr0 = serverAudio[0];
-      const needRemux = isBrowserUnsupportedCodec(tr0.codec) || (isMkvFile() && isMp3Codec(tr0.codec));
-      activateNativeMode(0, needRemux, tr0, initCode);
-    }
-  } else if (!hasMultiAudioHint()) {
-    activateNativeMode(0, false, null, initCode);
-    probeAndRoute(initCode);
-  } else {
-    let checkedMoviTracks = false;
-    const maybeDemoteToNative = () => {
-      if (checkedMoviTracks || nativeActive) return;
-      try {
-        const core = moviEl.player;
-        const list = (core && typeof core.getAudioTracks === 'function' && core.getAudioTracks())
-          || (typeof moviEl.getAudioTracks === 'function' && moviEl.getAudioTracks())
-          || [];
-        if (Array.isArray(list) && list.length === 1) {
-          checkedMoviTracks = true;
-          const tr0 = list[0];
-          const curT = Number(moviEl.currentTime || 0);
-          const needRemux = isBrowserUnsupportedCodec(tr0.codec) || (isMkvFile() && isMp3Codec(tr0.codec));
-          activateNativeMode(curT, needRemux, tr0, getCode());
-        } else if (Array.isArray(list) && list.length > 1) {
-          checkedMoviTracks = true;
-        }
-      } catch (_) {}
-    };
-    moviEl.addEventListener('loadedmetadata', maybeDemoteToNative);
-    moviEl.addEventListener('trackschange', maybeDemoteToNative);
-  }
 })();
 </script>
