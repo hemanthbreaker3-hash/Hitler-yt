@@ -259,12 +259,62 @@ async def _run_download_job(
         job["updated_at"] = started
         await _persist_job(db, job)
 
+        last_persist = started
         try:
             ext_url = (file_data.get("external_url") or "").strip()
             if ext_url:
+                import re as _re
+                from urllib.parse import urljoin as _urljoin, urlparse as _urlparse
+
                 safe_url = validate_external_media_url(ext_url)
-                async with httpx.AsyncClient(follow_redirects=True, timeout=60.0) as hclient:
-                    async with hclient.stream("GET", safe_url) as resp:
+                _parsed_src = _urlparse(safe_url)
+                _req_headers = {
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                    "Accept": "*/*",
+                    "Referer": f"{_parsed_src.scheme}://{_parsed_src.netloc}/",
+                }
+                _timeout = httpx.Timeout(connect=25.0, read=120.0, write=60.0, pool=30.0)
+                async with httpx.AsyncClient(follow_redirects=True, timeout=_timeout, headers=_req_headers) as hclient:
+                    async def _resolve_if_html(target_u: str) -> str:
+                        async with hclient.stream("GET", target_u) as probe_resp:
+                            if probe_resp.status_code >= 400:
+                                raise RuntimeError(f"Source returned HTTP {probe_resp.status_code}")
+                            ctype = (probe_resp.headers.get("content-type") or "").lower()
+                            if "text/html" not in ctype:
+                                return str(probe_resp.url)
+                            body = (await probe_resp.aread()).decode("utf-8", errors="ignore")
+                            base_u = str(probe_resp.url)
+                            # Try common direct media URL patterns inside FileStream / watch HTML pages
+                            patterns = [
+                                r'<source[^>]+src=["\']([^"\']+)["\']',
+                                r'<video[^>]+src=["\']([^"\']+)["\']',
+                                r'property=["\']og:video["\'][^>]+content=["\']([^"\']+)["\']',
+                                r'href=["\']([^"\']*(?:/dl/|download=|hash=)[^"\']*)["\']',
+                                r'["\'](https?://[^"\']+(?:\.mp4|\.mkv|\.webm|\.m3u8|\?hash=)[^"\']*)["\']',
+                            ]
+                            for pat in patterns:
+                                for m in _re.finditer(pat, body, _re.I):
+                                    cand = _urljoin(base_u, m.group(1).strip())
+                                    if "/watch/" in cand and not any(k in cand.lower() for k in (".mp4", ".mkv", ".webm", "/dl/")):
+                                        continue
+                                    try:
+                                        return validate_external_media_url(cand)
+                                    except Exception:
+                                        continue
+                            # Fallback rewrite: /watch/<id>/?hash=... -> /dl/<id>/?hash=... or /<id>/?hash=...
+                            if "/watch/" in base_u:
+                                for alt in (base_u.replace("/watch/", "/dl/", 1), base_u.replace("/watch/", "/", 1)):
+                                    try:
+                                        alt_safe = validate_external_media_url(alt)
+                                        r_chk = await hclient.head(alt_safe)
+                                        if r_chk.status_code < 400 and "text/html" not in (r_chk.headers.get("content-type") or "").lower():
+                                            return str(r_chk.url)
+                                    except Exception:
+                                        continue
+                            raise RuntimeError("Source URL returned an HTML page instead of a downloadable media file")
+
+                    media_url = await _resolve_if_html(safe_url)
+                    async with hclient.stream("GET", media_url) as resp:
                         if resp.status_code >= 400:
                             raise RuntimeError(f"Source returned HTTP {resp.status_code}")
                         cl = resp.headers.get("content-length")
@@ -282,13 +332,12 @@ async def _run_download_job(
                                 job["bytes_downloaded"] = downloaded
                                 job["speed_bps"] = downloaded / max(0.05, now - started - paused_total)
                                 job["updated_at"] = now
+                                if now - last_persist >= 1.5:
+                                    last_persist = now
+                                    await _persist_job(db, job)
             else:
                 from app.streamer.engine import _acquire_media_target, media_streamer
 
-                total_size = int(file_data.get("file_size") or 0)
-                if total_size <= 0:
-                    raise RuntimeError("Unknown media file size")
-                job["total_bytes"] = total_size
                 primary_client, primary_target, pairs = await _acquire_media_target(
                     clients=clients,
                     chat_id=file_data.get("chat_id"),
@@ -298,6 +347,10 @@ async def _run_download_job(
                     storage_message_id=file_data.get("storage_message_id"),
                     bot_client=bot_client,
                 )
+                total_size = int(file_data.get("file_size") or getattr(primary_target, "file_size", 0) or 0)
+                if total_size <= 0:
+                    raise RuntimeError("Unknown media file size")
+                job["total_bytes"] = total_size
                 # Stream from Telegram client pool into temp .part file
                 tg_iter = media_streamer(
                     primary_client=primary_client,
@@ -319,6 +372,9 @@ async def _run_download_job(
                         job["bytes_downloaded"] = downloaded
                         job["speed_bps"] = downloaded / max(0.05, now - started - paused_total)
                         job["updated_at"] = now
+                        if now - last_persist >= 1.5:
+                            last_persist = now
+                            await _persist_job(db, job)
 
             if downloaded <= 0:
                 raise RuntimeError("Downloaded file is empty")

@@ -6654,7 +6654,7 @@ window.__bootMoviPlayer();
         method: 'POST',
         headers: activeToken ? { 'X-DL-Token': activeToken } : {},
       });
-      const data = await r.json();
+      let data = {}; try { data = await r.json(); } catch (_) { data = { detail: 'Server returned HTTP ' + r.status }; }
       if (r.ok && data.ok) {
         setState('Download completed & temp file cleaned up ✓', 100, 'is-done');
         speedEl.textContent = 'Verified';

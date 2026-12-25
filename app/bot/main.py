@@ -900,7 +900,7 @@ async def deliver_filestore_file(client, user_id: int, file_data: dict, reply_to
                             user_id,
                             live_txt,
                             reply_markup=kb,
-                            disable_web_page_preview=False,
+                            disable_web_page_preview=True,
                         )
                         if copied is not None:
                             logger.info("FileStore delivered short_code=%s via live text copy from %s/%s", short_code, from_chat, mid)
@@ -939,7 +939,7 @@ async def deliver_filestore_file(client, user_id: int, file_data: dict, reply_to
 
     if copied is None and file_data.get("content_type") == "text" and file_data.get("text_content"):
         try:
-            copied = await client.send_message(user_id, str(file_data["text_content"]), reply_markup=kb)
+            copied = await client.send_message(user_id, str(file_data["text_content"]), reply_markup=kb, disable_web_page_preview=True)
         except Exception as te:
             last_err = te
 

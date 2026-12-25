@@ -391,7 +391,7 @@ class _BotApiMsgProxy:
             text,
             reply_markup=reply_markup,
             parse_mode=parse_mode,
-            disable_web_page_preview=disable_web_page_preview,
+            disable_web_page_preview=True if disable_web_page_preview is None else disable_web_page_preview,
             **kwargs,
         )
 
@@ -440,8 +440,10 @@ def install_bot_api_colored_buttons(client: Any, bot_token: str) -> None:
                 }
                 if pm:
                     payload["parse_mode"] = pm
-                if disable_web_page_preview is not None:
-                    payload["disable_web_page_preview"] = bool(disable_web_page_preview)
+                _no_prev = True if disable_web_page_preview is None else bool(disable_web_page_preview)
+                payload["disable_web_page_preview"] = _no_prev
+                if _no_prev:
+                    payload["link_preview_options"] = {"is_disabled": True}
                 if reply_to_message_id is not None:
                     payload["reply_parameters"] = {"message_id": int(reply_to_message_id)}
                 try:
@@ -456,7 +458,7 @@ def install_bot_api_colored_buttons(client: Any, bot_token: str) -> None:
             *args,
             reply_markup=reply_markup,
             parse_mode=parse_mode,
-            disable_web_page_preview=disable_web_page_preview,
+            disable_web_page_preview=True if disable_web_page_preview is None else disable_web_page_preview,
             reply_to_message_id=reply_to_message_id,
             **kwargs,
         )
@@ -474,8 +476,10 @@ def install_bot_api_colored_buttons(client: Any, bot_token: str) -> None:
                 }
                 if pm:
                     payload["parse_mode"] = pm
-                if disable_web_page_preview is not None:
-                    payload["disable_web_page_preview"] = bool(disable_web_page_preview)
+                _no_prev = True if disable_web_page_preview is None else bool(disable_web_page_preview)
+                payload["disable_web_page_preview"] = _no_prev
+                if _no_prev:
+                    payload["link_preview_options"] = {"is_disabled": True}
                 try:
                     data = await _post_bot_api("editMessageText", payload, inline_kb)
                     if data.get("ok"):
@@ -494,7 +498,7 @@ def install_bot_api_colored_buttons(client: Any, bot_token: str) -> None:
             *args,
             reply_markup=reply_markup,
             parse_mode=parse_mode,
-            disable_web_page_preview=disable_web_page_preview,
+            disable_web_page_preview=True if disable_web_page_preview is None else disable_web_page_preview,
             **kwargs,
         )
 
