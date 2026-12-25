@@ -7264,6 +7264,31 @@ window.__bootMoviPlayer();
         const t = core.trackManager.getTracks().filter(x => x && x.type === 'audio');
         if (Array.isArray(t) && t.length) return t;
       }
+      if (core && Array.isArray(core.tracks)) {
+        const t = core.tracks.filter(x => x && x.type === 'audio');
+        if (t.length) return t;
+      }
+      if (mpEl && mpEl.audioTracks && mpEl.audioTracks.length) {
+        return Array.from(mpEl.audioTracks).map((x, idx) => ({
+          id: x.id !== undefined ? x.id : idx,
+          index: idx,
+          language: x.language || x.lang || '',
+          label: x.label || x.name || '',
+          codec: x.codec || '',
+          __native: true,
+        }));
+      }
+      const vid = mpEl && mpEl.shadowRoot ? mpEl.shadowRoot.querySelector('video') : null;
+      if (vid && vid.audioTracks && vid.audioTracks.length) {
+        return Array.from(vid.audioTracks).map((x, idx) => ({
+          id: x.id !== undefined ? x.id : idx,
+          index: idx,
+          language: x.language || '',
+          label: x.label || '',
+          codec: '',
+          __native: true,
+        }));
+      }
     } catch (_) {}
     return [];
   }
@@ -7346,14 +7371,35 @@ window.__bootMoviPlayer();
     const invoke = () => {
       let ok = false;
       try {
-        if (core && typeof core.selectAudioTrack === 'function') ok = core.selectAudioTrack(exactId) !== false;
-        else if (core && core.trackManager && typeof core.trackManager.selectAudioTrack === 'function') ok = core.trackManager.selectAudioTrack(exactId) !== false;
-        else if (mpEl && typeof mpEl.selectAudioTrack === 'function') ok = mpEl.selectAudioTrack(exactId) !== false;
+        if (matched && matched.__native) {
+          const vid = mpEl && mpEl.shadowRoot ? mpEl.shadowRoot.querySelector('video') : null;
+          const nativeList = (mpEl && mpEl.audioTracks && mpEl.audioTracks.length) ? mpEl.audioTracks : (vid && vid.audioTracks ? vid.audioTracks : null);
+          if (nativeList && nativeList.length) {
+            for (let i = 0; i < nativeList.length; i++) {
+              nativeList[i].enabled = (i === trackPosIdx || String(nativeList[i].id) === String(exactId));
+            }
+            return true;
+          }
+        }
+        const candidates = [exactId];
+        if (matched && matched.index !== undefined && String(matched.index) !== String(exactId)) {
+          candidates.push(matched.index);
+        }
+        for (const cand of candidates) {
+          if (core && typeof core.selectAudioTrack === 'function') {
+            if (core.selectAudioTrack(cand) !== false) { ok = true; break; }
+          } else if (core && core.trackManager && typeof core.trackManager.selectAudioTrack === 'function') {
+            if (core.trackManager.selectAudioTrack(cand) !== false) { ok = true; break; }
+          } else if (mpEl && typeof mpEl.selectAudioTrack === 'function') {
+            if (mpEl.selectAudioTrack(cand) !== false) { ok = true; break; }
+          }
+        }
       } catch (_) {}
       return ok;
     };
     const ok = invoke();
-    resyncMoviAudioDecoder(mpEl, core, isMp3);
+    // Always flush/resync audio decoder on switch so multi-audio tracks switch cleanly with sound
+    resyncMoviAudioDecoder(mpEl, core, true || isMp3);
     const verify = () => {
       const active = getMoviActiveAudioTrack();
       if (!active || String(active.id) !== String(exactId)) {
@@ -7557,29 +7603,40 @@ window.__bootMoviPlayer();
   }
 
   function renderAudioItems(rawTracks) {
-    let tracks = rawTracks.slice();
-    const strictMatched = getStrictPrefMatches(tracks);
-    if (strictMatched.length) {
-      tracks = strictMatched;
-    }
+    // Respect App Settings (auto-prioritize defaultLang at the top with a ★ badge) while keeping ALL tracks selectable
+    const list = Array.isArray(rawTracks) ? rawTracks.slice() : [];
+    const prefMatches = getStrictPrefMatches(list);
+    const prefSet = new Set(prefMatches.map(x => String(x && x.id !== undefined ? x.id : (x && x.index))));
+    const ordered = list.slice().sort((a, b) => {
+      const aKey = String(a && a.id !== undefined ? a.id : (a && a.index));
+      const bKey = String(b && b.id !== undefined ? b.id : (b && b.index));
+      const aPref = prefSet.has(aKey) ? 0 : 1;
+      const bPref = prefSet.has(bKey) ? 0 : 1;
+      return aPref - bPref;
+    });
     audioList.innerHTML = '';
     const activeTrack = getMoviActiveAudioTrack();
-    tracks.forEach((t, i) => {
-      const trackId = (t.id !== undefined) ? t.id : t.index;
+    ordered.forEach((t, i) => {
+      const trackId = (t.id !== undefined) ? t.id : (t.index !== undefined ? t.index : i);
+      const tKey = String(trackId);
+      const isPref = prefSet.has(tKey);
       const b = document.createElement('button');
       b.type = 'button';
-      const active = !!(activeTrack && activeTrack.id === t.id) || !!(!activeTrack && i === 0);
-      b.className = 'v175-pop-item' + (active ? ' is-active' : '');
-      b.innerHTML = '<span>' + labelForTrack(t, i, 'audio') + '</span>' + (active ? '<span>✓</span>' : '');
+      const isMatchActive = activeTrack
+        ? (activeTrack.id !== undefined && t.id !== undefined && String(activeTrack.id) === String(t.id))
+          || (activeTrack.index !== undefined && t.index !== undefined && String(activeTrack.index) === String(t.index))
+        : (i === 0);
+      b.className = 'v175-pop-item' + (isMatchActive ? ' is-active' : '');
+      const lbl = labelForTrack(t, list.indexOf(t), 'audio') + (isPref ? ' · ★ Default' : '');
+      b.innerHTML = '<span>' + lbl + '</span>' + (isMatchActive ? '<span>✓</span>' : '');
       b.onclick = (e) => {
         e.stopPropagation();
         selectMoviAudioTrack(trackId, true);
-        setTimeout(() => { syncTrackButtonBadges(); renderAudioMenu(); }, 80);
+        setTimeout(() => { syncTrackButtonBadges(); renderAudioMenu(); }, 100);
         closeAllV175Pops(null);
       };
       audioList.appendChild(b);
     });
-
   }
 
   function renderSubMenu() {
