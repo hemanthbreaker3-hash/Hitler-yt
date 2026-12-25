@@ -1837,6 +1837,294 @@ async def handle_genlink_command(client, message: Message, fallback_username: st
 
 
 
+
+
+async def handle_filestore_batch_command(client, message: Message, fallback_username: str = ""):
+    """Generate a single FileStore batch deep link (?start=batch_<token>) from a Telegram message range."""
+    user = message.from_user
+    if not user or user.is_bot:
+        return
+    await refresh_runtime_admin_cache()
+    if not _is_admin_user(user.id):
+        return await message.reply("🚫 Admins only.")
+
+    raw_text = (getattr(message, "text", None) or getattr(message, "caption", None) or "").strip()
+    range_re = re.compile(
+        r"https?://(?:t\.me|telegram\.me|telegram\.dog)/(?:c/(\d+)/(?:\d+/)?(\d+)|([A-Za-z0-9_]{4,})/(?:\d+/)?(\d+))"
+        r"(?:\s*[-–]\s*(?:https?://(?:t\.me|telegram\.me|telegram\.dog)/(?:c/(\d+)/(?:\d+/)?(\d+)|([A-Za-z0-9_]{4,})/(?:\d+/)?(\d+))|(\d+)))?"
+    )
+    chat_ref = None
+    start_id = None
+    end_id = None
+
+    m_range = range_re.search(raw_text)
+    if m_range and (m_range.group(6) or m_range.group(8) or m_range.group(9)):
+        if m_range.group(1):
+            chat_ref = int("-100" + m_range.group(1))
+            start_id = int(m_range.group(2))
+        else:
+            chat_ref = "@" + m_range.group(3)
+            start_id = int(m_range.group(4))
+        if m_range.group(6):
+            if int("-100" + m_range.group(5)) != chat_ref:
+                return await message.reply("❌ Start and end links must be in the same channel.")
+            end_id = int(m_range.group(6))
+        elif m_range.group(8):
+            if ("@" + m_range.group(7)).lower() != str(chat_ref).lower():
+                return await message.reply("❌ Start and end links must be in the same channel.")
+            end_id = int(m_range.group(8))
+        else:
+            end_id = int(m_range.group(9))
+    else:
+        all_links = list(re.finditer(
+            r"https?://(?:t\.me|telegram\.me|telegram\.dog)/(?:c/(\d+)/(?:\d+/)?(\d+)|([A-Za-z0-9_]{4,})/(?:\d+/)?(\d+))",
+            raw_text,
+        ))
+        if len(all_links) >= 2:
+            def _p(m):
+                if m.group(1):
+                    return int("-100" + m.group(1)), int(m.group(2))
+                return "@" + m.group(3), int(m.group(4))
+            c1, id1 = _p(all_links[0])
+            c2, id2 = _p(all_links[-1])
+            if str(c1).lower() != str(c2).lower():
+                return await message.reply("❌ Start and end links must be in the same channel.")
+            chat_ref, start_id, end_id = c1, id1, id2
+        elif len(all_links) == 1:
+            m = all_links[0]
+            if m.group(1):
+                chat_ref = int("-100" + m.group(1))
+                start_id = int(m.group(2))
+            else:
+                chat_ref = "@" + m.group(3)
+                start_id = int(m.group(4))
+            end_id = start_id
+
+    if chat_ref is None or start_id is None or end_id is None:
+        return await message.reply(
+            "📦 <b>FileStore Batch Link (<code>/batch</code>)</b>\n\n"
+            "> • <code>/batch https://t.me/c/1234567890/100-115</code>\n"
+            "> • <code>/batch https://t.me/c/1234567890/100 https://t.me/c/1234567890/115</code>\n"
+            "> • <code>/batch https://t.me/channel/100-115</code>\n\n"
+            "When a user opens the generated batch link, all items in that range are delivered sequentially.",
+            parse_mode=ParseMode.HTML,
+        )
+
+    if start_id > end_id:
+        start_id, end_id = end_id, start_id
+    total_requested = end_id - start_id + 1
+    if total_requested > 200:
+        return await message.reply(f"❌ Range too large ({total_requested} messages). Maximum is 200 per batch link.")
+
+    status = await message.reply(f"⏳ Scanning <b>{total_requested}</b> message(s)…", parse_mode=ParseMode.HTML)
+
+    def _has_any_media(m: Message | None) -> bool:
+        if not m:
+            return False
+        return bool(m.document or m.video or m.animation or m.audio or m.voice or m.video_note or m.photo)
+
+    fetch_client = client
+    msg_ids = list(range(start_id, end_id + 1))
+    fetched_msgs: list[Message] = []
+    for i in range(0, len(msg_ids), 50):
+        chunk = msg_ids[i:i + 50]
+        try:
+            res = await fetch_client.get_messages(chat_ref, chunk)
+            if not isinstance(res, list):
+                res = [res] if res else []
+            if not any(m and not getattr(m, "empty", False) for m in res) and i == 0:
+                primary_bot = getattr(session_manager, "bot_client", None)
+                if primary_bot and primary_bot is not fetch_client:
+                    res2 = await primary_bot.get_messages(chat_ref, chunk)
+                    if not isinstance(res2, list):
+                        res2 = [res2] if res2 else []
+                    if any(m and not getattr(m, "empty", False) for m in res2):
+                        fetch_client = primary_bot
+                        res = res2
+            fetched_msgs.extend(res)
+        except Exception as _fe:
+            if i == 0:
+                primary_bot = getattr(session_manager, "bot_client", None)
+                if primary_bot and primary_bot is not fetch_client:
+                    try:
+                        res2 = await primary_bot.get_messages(chat_ref, chunk)
+                        if not isinstance(res2, list):
+                            res2 = [res2] if res2 else []
+                        fetch_client = primary_bot
+                        fetched_msgs.extend(res2)
+                        continue
+                    except Exception:
+                        pass
+            logger.debug("fs /batch fetch chunk failed: %s", _fe)
+
+    valid_msgs = [m for m in fetched_msgs if m and not getattr(m, "empty", False)]
+    valid_msgs.sort(key=lambda m: int(getattr(m, "id", 0) or 0))
+    if not valid_msgs:
+        return await status.edit_text(
+            "❌ <b>No accessible messages found in that range.</b>\n\n"
+            "> Make sure the bot is a <b>member/admin</b> in that channel/group.",
+            parse_mode=ParseMode.HTML,
+        )
+
+    codes: list[str] = []
+    media_count = 0
+    text_count = 0
+    fs_cli = globals().get("_filestore_client")
+
+    for target in valid_msgs:
+        t_chat_id = target.chat.id if target.chat else chat_ref
+        t_msg_id = int(target.id)
+        if _has_any_media(target):
+            media = target.document or target.video or target.audio or target.animation or target.photo or target.voice or target.video_note
+            if target.document:
+                file_name = media.file_name or "file"
+                mime_type = media.mime_type or mimetypes.guess_type(file_name)[0] or "application/octet-stream"
+                file_size = getattr(media, "file_size", None) or 0
+            elif target.video:
+                file_name = getattr(media, "file_name", None) or f"video_{media.file_unique_id}.mp4"
+                mime_type = media.mime_type or "video/mp4"
+                file_size = getattr(media, "file_size", None) or 0
+            elif target.audio:
+                file_name = media.file_name or f"audio_{media.file_unique_id}.mp3"
+                mime_type = media.mime_type or "audio/mpeg"
+                file_size = getattr(media, "file_size", None) or 0
+            elif target.animation:
+                file_name = getattr(media, "file_name", None) or f"animation_{media.file_unique_id}.mp4"
+                mime_type = media.mime_type or "video/mp4"
+                file_size = getattr(media, "file_size", None) or 0
+            elif target.photo:
+                media = target.photo[-1] if isinstance(target.photo, (list, tuple)) else target.photo
+                file_name, mime_type = f"photo_{media.file_unique_id}.jpg", "image/jpeg"
+                file_size = getattr(media, "file_size", None) or 0
+            elif target.voice:
+                file_name, mime_type = f"voice_{media.file_unique_id}.ogg", media.mime_type or "audio/ogg"
+                file_size = getattr(media, "file_size", None) or 0
+            else:
+                file_name, mime_type = f"video_note_{media.file_unique_id}.mp4", "video/mp4"
+                file_size = getattr(media, "file_size", None) or 0
+            caption = getattr(target, "caption", None) or ""
+            file_name = extract_filename_from_caption(caption, file_name)
+            file_id = str(getattr(media, "file_id", "") or "")
+            file_unique_id = str(getattr(media, "file_unique_id", "") or t_msg_id)
+            content_type = "media"
+            text_content = caption
+            media_count += 1
+        else:
+            raw_txt = (getattr(target, "text", None) or getattr(target, "caption", None) or "").strip()
+            if not raw_txt:
+                continue
+            file_name = f"Message #{t_msg_id}"
+            mime_type = "text/plain"
+            file_size = len(raw_txt.encode("utf-8"))
+            file_id = ""
+            file_unique_id = f"text_{t_chat_id}_{t_msg_id}"
+            content_type = "text"
+            text_content = raw_txt
+            text_count += 1
+
+        storage_chat_id = None
+        storage_message_id = None
+        if content_type == "media" and fs_cli is not None and fs_cli is not fetch_client and settings.CHANNEL_ID:
+            try:
+                if int(settings.CHANNEL_ID) != int(t_chat_id):
+                    mirrored = await fetch_client.copy_message(
+                        chat_id=int(settings.CHANNEL_ID),
+                        from_chat_id=t_chat_id,
+                        message_id=t_msg_id,
+                    )
+                    if mirrored and getattr(mirrored, "id", None):
+                        storage_chat_id = int(settings.CHANNEL_ID)
+                        storage_message_id = int(mirrored.id)
+            except Exception as _me:
+                logger.debug("fs /batch mirror skipped for %s/%s: %s", t_chat_id, t_msg_id, _me)
+
+        existing = await files_col.find_one({"chat_id": t_chat_id, "message_id": t_msg_id})
+        if existing and existing.get("short_code"):
+            sc = existing["short_code"]
+            upd = {
+                "content_type": content_type,
+                "text_content": text_content,
+                "filename": file_name,
+                "mime_type": mime_type,
+                "file_size": file_size,
+                "file_id": file_id or existing.get("file_id", ""),
+                "file_unique_id": file_unique_id or existing.get("file_unique_id", ""),
+                "chat_id": t_chat_id,
+                "message_id": t_msg_id,
+            }
+            if storage_chat_id is not None and storage_message_id is not None:
+                upd["storage_chat_id"] = storage_chat_id
+                upd["storage_message_id"] = storage_message_id
+            await files_col.update_one({"short_code": sc}, {"$set": upd})
+        else:
+            sc = generate_short_code()
+            doc = FileMetadata(
+                file_id=file_id,
+                file_unique_id=file_unique_id,
+                filename=file_name,
+                mime_type=mime_type,
+                file_size=file_size,
+                uploader_id=user.id,
+                short_code=sc,
+                chat_id=t_chat_id,
+                message_id=t_msg_id,
+                expiry_time=None,
+            ).dict()
+            doc["content_type"] = content_type
+            doc["text_content"] = text_content
+            if storage_chat_id is not None and storage_message_id is not None:
+                doc["storage_chat_id"] = storage_chat_id
+                doc["storage_message_id"] = storage_message_id
+            await files_col.insert_one(doc)
+        try:
+            if "_fs_file_cache" in globals() and isinstance(_fs_file_cache, dict):
+                _fs_file_cache.pop(sc, None)
+        except Exception:
+            pass
+        codes.append(sc)
+
+    if not codes:
+        return await status.edit_text("❌ No media or text messages found in that range.")
+
+    import secrets as _sec
+    from datetime import datetime as _dt, timezone as _tz
+    tok = _sec.token_urlsafe(8).replace("-", "").replace("_", "")[:12]
+    await db.filestore_bundles.update_one(
+        {"_id": f"grp:{tok}"},
+        {"$set": {
+            "codes": codes,
+            "type": "fs_batch",
+            "chat_id": chat_ref,
+            "start_id": start_id,
+            "end_id": end_id,
+            "created_by": user.id,
+            "created_at": _dt.now(_tz.utc),
+        }},
+        upsert=True,
+    )
+
+    runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
+    fs_user = (runtime.get("filestore_bot_username") or fallback_username or "").strip().lstrip("@")
+    if not fs_user:
+        try:
+            me = await client.get_me()
+            fs_user = (getattr(me, "username", None) or "").strip().lstrip("@")
+        except Exception:
+            fs_user = ""
+    batch_link = f"https://t.me/{fs_user}?start=batch_{tok}" if fs_user else f"/start batch_{tok}"
+    kb = _kb([[build_button("📥 Open Batch Link", url=batch_link, style="primary")]]) if fs_user else None
+
+    await status.edit_text(
+        "✅ <b>Batch Link Generated!</b>\n\n"
+        f"📦 <b>Items:</b> <code>{len(codes)}</code> ({media_count} media, {text_count} text)\n"
+        f"🔢 <b>Range:</b> <code>{start_id}</code> – <code>{end_id}</code>\n"
+        f"🔗 <b>Batch Link:</b> <code>{html.escape(batch_link)}</code>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=kb,
+        disable_web_page_preview=True,
+    )
+
+
 _miniapp_client = None
 _miniapp_client_token: str | None = None
 _miniapp_start_lock = asyncio.Lock()
@@ -2276,8 +2564,8 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
                     parse_mode=ParseMode.HTML,
                 )
                 return
-            if payload.lower().startswith("grp_"):
-                gtok = payload[4:].strip()
+            if payload.lower().startswith(("grp_", "batch_")):
+                gtok = payload.split("_", 1)[1].strip()
                 if not gtok or _is_duplicate_fs_delivery(uid, "grp_" + gtok):
                     return
                 ok, invite_rows, body = await check_fsub_status(c, uid, payload_code=f"grp_{gtok}")
@@ -2358,8 +2646,8 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
                 await callback.answer("✅ Verified!", show_alert=False)
             except Exception:
                 pass
-            if code and code.startswith("grp_") and not _is_duplicate_fs_delivery(uid, code):
-                cnt, b_err = await _fs_show_bundle_entry(c, uid, code[4:], callback.message)
+            if code and code.startswith(("grp_", "batch_")) and not _is_duplicate_fs_delivery(uid, code):
+                cnt, b_err = await _fs_show_bundle_entry(c, uid, code.split("_", 1)[1], callback.message)
                 if cnt > 0:
                     await record_filestore_user(user, delivered=True)
                 elif cnt == -1:
@@ -2403,7 +2691,8 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
             if is_adm:
                 txt += (
                     "\n<b>Admin Commands:</b>\n"
-                    "• <code>/genlink</code> — Reply to any file, media, or message to create a deep link\n"
+                    "• <code>/genlink</code> — Reply or pass a message link to create a deep link\n"
+                    "• <code>/batch</code> — Pass a message range link to create a batch deep link\n"
                     "• <code>/stats</code> — View FileStore users, deliveries &amp; cache stats\n"
                     "• <code>/fspanel</code> — View admins, FSub channels &amp; auto-delete settings"
                 )
@@ -2439,6 +2728,10 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
         @client.on_message(filters.command("genlink"))
         async def filestore_genlink(c, message: Message):
             await handle_genlink_command(c, message, fallback_username=resolved_username)
+
+        @client.on_message(filters.command("batch"))
+        async def filestore_batch(c, message: Message):
+            await handle_filestore_batch_command(c, message, fallback_username=resolved_username)
 
         @client.on_message(filters.command("fspanel") & filters.private)
         async def secondary_fspanel(c, message: Message):
@@ -2479,7 +2772,8 @@ async def start_filestore_client(token: str, username: str | None = None) -> dic
             await client.set_bot_commands([
                 BotCommand("start", "Get file from deep link"),
                 BotCommand("help", "Show help & commands"),
-                BotCommand("genlink", "Reply to file/message for deep link (admin)"),
+                BotCommand("genlink", "Message link or reply for deep link (admin)"),
+                BotCommand("batch", "Generate batch deep link from range (admin)"),
             BotCommand("autoubdate", "Auto-post new/updated pages to channels (admin)"),
             BotCommand("languages", "Set languages for a catalog page (admin)"),
                 BotCommand("stats", "FileStore users & stats (admin)"),

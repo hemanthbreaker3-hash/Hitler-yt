@@ -1674,6 +1674,19 @@
   #playerWrapper.v175-mode-movi .v175-custom-bar {
     display:none !important;
   }
+
+  /* Smart TV / D-Pad / older browser compatibility */
+  .p4u-stage { max-height: 82vh; max-height: 82dvh; }
+  .v175-btn:focus, .v175-btn:focus-visible,
+  .p4u-ep-pill:focus, .p4u-ep-pill:focus-visible,
+  .p4u-up-btn:focus, .p4u-up-btn:focus-visible,
+  .p4u-circle-btn:focus, .p4u-circle-btn:focus-visible,
+  .v175-pop-item:focus, .v175-pop-item:focus-visible {
+    outline: 3px solid #ff9a1f !important;
+    outline-offset: 2px !important;
+    box-shadow: 0 0 0 4px rgba(255, 154, 31, 0.35) !important;
+  }
+
 </style>
 
 <div class="p4u-stage-outer">
@@ -1681,7 +1694,7 @@
       {% if _bg %}<div class="p4u-backdrop" style="background-image:url('{{ _bg }}')"></div>{% endif %}
       <img id="p4uFramePreview" class="p4u-frame-preview" src="{{ _bg or '/static/images/poster.jpg' }}" alt="" aria-hidden="true">
 
-      <movi-player id="moviPlayer" {% if _bg %}poster="{{ _bg }}"{% endif %} autoplay fastseek stablevolume buffersize="64" playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" objectfit="contain" theme="dark" themecolor="#ff7a00" tabindex="0"></movi-player>
+      <movi-player id="moviPlayer" {% if _bg %}poster="{{ _bg }}"{% endif %} autoplay fastseek stablevolume buffersize="24" playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" objectfit="contain" theme="dark" themecolor="#ff7a00" tabindex="0"></movi-player>
       <div class="v205-buf-pill" id="v205BufPill" role="status" aria-live="polite"><span class="v205-buf-dot"></span><span id="v205BufText">Buffering…</span></div>
 <!-- v171: Custom spinner removed; Movi Player handles playback natively -->
 
@@ -2434,7 +2447,7 @@ function bindPlayerEvents(el) {
       }, delayMs);
       return;
     }
-    showToast('Stream error — tap Retry to reload Movi Player');
+    showToast('Stream error — tap Retry to reload HITLER YT Player');
   });
   el.addEventListener('loadedmetadata', () => {
     if (el === activeEl()) { hideLoading(); if (typeof window.__applySavedVol === 'function') window.__applySavedVol(); }
@@ -2929,7 +2942,7 @@ document.getElementById('pcFitBtn')?.addEventListener('click', (e) => {
 document.getElementById('pcRetryBtn')?.addEventListener('click', (e) => {
   e.stopPropagation(); closeAllPlayerPops();
   stallRetries = 0; recoveryInFlight = false; clearStallWatch();
-  if (!customElements.get('movi-player')) { showToast('Movi Player is still loading — please wait a moment'); return; }
+  if (!customElements.get('movi-player')) { showToast('HITLER YT Player is still loading — please wait a moment'); return; }
   const el = activeEl();
   const m = getMediaEl();
   let curPos = 0;
@@ -8476,10 +8489,10 @@ window.__bootMoviPlayer();
     const proxyUrl = getProxyUrl();
     if (retryCount < 2 && proxyUrl) {
       retryCount++;
-      setTimeout(() => reloadInMovi(proxyUrl, 'Retrying stream in Movi Player…'), 900 * retryCount);
+      setTimeout(() => reloadInMovi(proxyUrl, 'Retrying stream in HITLER YT Player…'), 900 * retryCount);
     } else if (IS_EXT_MEDIA && EXT_DIRECT_FALLBACK && !triedDirect) {
       triedDirect = true;
-      reloadInMovi(EXT_DIRECT_FALLBACK, 'Loading direct link in Movi Player…');
+      reloadInMovi(EXT_DIRECT_FALLBACK, 'Loading direct link in HITLER YT Player…');
     } else {
       clearLoading();
       toast('Stream failed to load — tap Retry or Download');
@@ -8497,7 +8510,7 @@ window.__bootMoviPlayer();
       const cur = Number(moviEl.currentTime || 0);
       if (Math.abs(cur - lastProgressTime) <= 0.08) {
         stallTicks++;
-        if (stallTicks === 4 && !gentleNudgeUsed) {
+        if (stallTicks === 3 && !gentleNudgeUsed) {
           gentleNudgeUsed = true;
           showBufPill('Buffering…');
           try {
@@ -8510,7 +8523,7 @@ window.__bootMoviPlayer();
               }
             }
           } catch (_) {}
-        } else if (stallTicks >= 11 && retryCount < 2) {
+        } else if (stallTicks >= 8 && retryCount < 3) {
           stallTicks = 0;
           retryCount++;
           const proxyUrl = getProxyUrl();
@@ -8551,7 +8564,7 @@ window.__bootMoviPlayer();
         const proxyUrl = getProxyUrl();
         if (proxyUrl) {
           retryCount++;
-          reloadInMovi(proxyUrl, 'Refreshing stream in Movi Player…');
+          reloadInMovi(proxyUrl, 'Refreshing stream in HITLER YT Player…');
         }
       }
     }, 18000);
@@ -8563,20 +8576,27 @@ window.__bootMoviPlayer();
     if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
     const k = e.key || '';
     const _actEl = (typeof window.__getActivePlayerEl === 'function') ? window.__getActivePlayerEl() : moviEl;
-    if (k === 'MediaPlayPause') {
+    const kc = e.keyCode || e.which || 0;
+    if (k === 'MediaPlayPause' || kc === 179 || kc === 415 || kc === 19) {
       e.preventDefault();
-      try { _actEl.paused ? _actEl.play() : _actEl.pause(); } catch (_) {}
-    } else if (k === 'MediaRewind') {
+      try {
+        if (kc === 415) _actEl.play && _actEl.play();
+        else if (kc === 19) _actEl.pause && _actEl.pause();
+        else _actEl.paused ? _actEl.play() : _actEl.pause();
+      } catch (_) {}
+    } else if (k === 'MediaRewind' || kc === 412) {
       e.preventDefault();
-      try { _actEl.currentTime = Math.max(0, (_actEl.currentTime || 0) - 10); } catch (_) {}
-    } else if (k === 'MediaFastForward') {
+      try { _actEl.currentTime = Math.max(0, (_actEl.currentTime || 0) - 10); toast('⏪ 10s'); } catch (_) {}
+    } else if (k === 'MediaFastForward' || kc === 417) {
       e.preventDefault();
-      try { _actEl.currentTime = (_actEl.currentTime || 0) + 10; } catch (_) {}
+      try { _actEl.currentTime = (_actEl.currentTime || 0) + 10; toast('⏩ +10s'); } catch (_) {}
+    } else if (IS_TV && (k === 'ArrowUp' || k === 'ArrowDown')) {
+      try { wrap.classList.remove('controls-hidden', 'is-idle'); } catch (_) {}
     } else if (IS_TV && (k === 'ArrowLeft' || k === 'ArrowRight') && (e.target === document.body || e.target === moviEl || e.target === _actEl || e.target === wrap)) {
       e.preventDefault();
       const delta = k === 'ArrowRight' ? 10 : -10;
       try { _actEl.currentTime = Math.max(0, (_actEl.currentTime || 0) + delta); toast((delta > 0 ? '⏩ +' : '⏪ ') + Math.abs(delta) + 's'); } catch (_) {}
-    } else if (k === 'Escape' || k === 'BrowserBack') {
+    } else if (k === 'Escape' || k === 'BrowserBack' || kc === 461 || kc === 10009) {
       if (typeof window.__closeOtherPops === 'function') window.__closeOtherPops('');
     }
   });
