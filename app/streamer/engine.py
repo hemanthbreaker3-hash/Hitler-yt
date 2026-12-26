@@ -27,7 +27,7 @@ TG_CHUNK = 1024 * 1024
 DEFAULT_CHUNK = 4 * TG_CHUNK
 MAX_CONCURRENT_PER_CLIENT = 256
 MAX_PREFETCH_WINDOW = 48
-MAX_DOWNLOAD_PREFETCH_WINDOW = 128
+MAX_DOWNLOAD_PREFETCH_WINDOW = 192
 MEDIA_TARGET_CACHE_TTL = 1800
 
 # Maps (target_chat, target_msg, file_id) -> (list[(Client, msg)], expires_at, live_client_count)
@@ -703,7 +703,7 @@ async def media_streamer(
         try:
             cur_pairs = _current_pairs()
             # Deduplicated background prefetch: keep Movi Player's next Range reads hot in RAM
-            prefetch_cnt = 10 if is_download else 8
+            prefetch_cnt = 16 if is_download else 12
             for p_off in range(1, prefetch_cnt + 1):
                 p_idx = last_c + p_off
                 p_best = _pick_fastest_pair_idx(cur_pairs, offset=p_off)
@@ -737,7 +737,7 @@ async def media_streamer(
     def _target_window() -> int:
         n_pairs = len(_current_pairs())
         if is_download:
-            return min(total_chunks, max(n_pairs * 4, 8), MAX_DOWNLOAD_PREFETCH_WINDOW)
+            return min(total_chunks, max(n_pairs * 6, 12), MAX_DOWNLOAD_PREFETCH_WINDOW)
         return min(total_chunks, max(n_pairs * 4, 8), MAX_PREFETCH_WINDOW)
 
     in_flight: dict[int, asyncio.Task] = {}
@@ -771,7 +771,7 @@ async def media_streamer(
             cur_pairs_now = _current_pairs()
             if len(cur_pairs_now) > 1 and not task.done():
                 try:
-                    _hedge_timeout = 2.5 if is_download else 1.2
+                    _hedge_timeout = 1.8 if is_download else 1.0
                     data = await asyncio.wait_for(asyncio.shield(task), timeout=_hedge_timeout)
                 except asyncio.TimeoutError:
                     hedge_idx = _pick_fastest_pair_idx(cur_pairs_now, offset=(c_idx - first_chunk + 1))
