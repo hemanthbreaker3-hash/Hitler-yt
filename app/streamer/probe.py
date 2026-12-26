@@ -140,34 +140,55 @@ def _parse_probe_data(probe_data: dict) -> dict:
 
 
 def _build_audio_label(language: str, title: str, stream: dict) -> str:
-    lang_names = {
-        "eng": "English", "hin": "Hindi", "jpn": "Japanese", "kor": "Korean",
-        "spa": "Spanish", "fre": "French", "fra": "French", "ger": "German",
-        "deu": "German", "ita": "Italian", "por": "Portuguese", "rus": "Russian",
-        "ara": "Arabic", "chi": "Chinese", "zho": "Chinese", "tam": "Tamil",
-        "tel": "Telugu", "kan": "Kannada", "mal": "Malayalam", "ben": "Bengali",
-        "mar": "Marathi", "guj": "Gujarati", "pan": "Punjabi", "urd": "Urdu",
-        "und": "Unknown",
+    """Return ONLY the clean audio language name (no title, codec, channels, or extras)."""
+    lang_map = {
+        "te": "Telugu", "tel": "Telugu", "telugu": "Telugu",
+        "ta": "Tamil", "tam": "Tamil", "tamil": "Tamil",
+        "hi": "Hindi", "hin": "Hindi", "hindi": "Hindi",
+        "en": "English", "eng": "English", "english": "English",
+        "kn": "Kannada", "kan": "Kannada", "kannada": "Kannada",
+        "ml": "Malayalam", "mal": "Malayalam", "malayalam": "Malayalam",
+        "mr": "Marathi", "mar": "Marathi", "marathi": "Marathi",
+        "bn": "Bengali", "ben": "Bengali", "bengali": "Bengali",
+        "gu": "Gujarati", "guj": "Gujarati", "gujarati": "Gujarati",
+        "pa": "Punjabi", "pan": "Punjabi", "punjabi": "Punjabi",
+        "or": "Odia", "ori": "Odia", "odia": "Odia", "oriya": "Odia",
+        "ur": "Urdu", "urd": "Urdu", "urdu": "Urdu",
+        "as": "Assamese", "asm": "Assamese", "assamese": "Assamese",
+        "bho": "Bhojpuri", "bhojpuri": "Bhojpuri",
+        "ja": "Japanese", "jpn": "Japanese", "japanese": "Japanese",
+        "ko": "Korean", "kor": "Korean", "korean": "Korean",
+        "zh": "Chinese", "zho": "Chinese", "chi": "Chinese", "chinese": "Chinese",
+        "es": "Spanish", "spa": "Spanish", "spanish": "Spanish",
+        "fr": "French", "fra": "French", "fre": "French", "french": "French",
+        "de": "German", "deu": "German", "ger": "German", "german": "German",
+        "it": "Italian", "ita": "Italian", "italian": "Italian",
+        "pt": "Portuguese", "por": "Portuguese", "portuguese": "Portuguese",
+        "ru": "Russian", "rus": "Russian", "russian": "Russian",
+        "ar": "Arabic", "ara": "Arabic", "arabic": "Arabic",
+        "id": "Indonesian", "ind": "Indonesian", "indonesian": "Indonesian",
+        "th": "Thai", "tha": "Thai", "thai": "Thai",
+        "vi": "Vietnamese", "vie": "Vietnamese", "vietnamese": "Vietnamese",
+        "tr": "Turkish", "tur": "Turkish", "turkish": "Turkish",
+        "nl": "Dutch", "nld": "Dutch", "dut": "Dutch", "dutch": "Dutch",
+        "pl": "Polish", "pol": "Polish", "polish": "Polish",
+        "uk": "Ukrainian", "ukr": "Ukrainian", "ukrainian": "Ukrainian",
     }
-    lang_display = lang_names.get(language, language.upper() if language else "Unknown")
-    codec = (stream.get("codec_name") or "").upper()
-    channels = stream.get("channels", 2) or 2
-    if channels >= 8:
-        ch_label = "7.1"
-    elif channels >= 6:
-        ch_label = "5.1"
-    elif channels == 2:
-        ch_label = "Stereo"
-    elif channels == 1:
-        ch_label = "Mono"
-    else:
-        ch_label = f"{channels}ch"
-    parts = [lang_display]
-    if title and title.lower() != language:
-        parts.append(f"- {title}")
-    parts.append(f"({codec} {ch_label})")
-    return " ".join(parts)
-
+    raw_lang = (language or "").strip().lower()
+    base_lang = raw_lang.split("-")[0].split("_")[0]
+    if raw_lang in lang_map:
+        return lang_map[raw_lang]
+    if base_lang in lang_map:
+        return lang_map[base_lang]
+    # Try detecting a known language word inside title when language tag is und/missing
+    t_low = (title or "").strip().lower()
+    if t_low:
+        for kw, nice in lang_map.items():
+            if len(kw) >= 4 and kw in t_low:
+                return nice
+    if base_lang and base_lang not in ("und", "unknown", "none", "mul"):
+        return base_lang.upper()
+    return "Audio"
 
 def _parse_fps(fps_str: str) -> float:
     try:

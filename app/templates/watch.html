@@ -3597,11 +3597,24 @@ document.addEventListener('click', (e) => {
         }
         if (/movi[-\s]?player/i.test(v)) {
           n.nodeValue = v.replace(/movi[-\s]?player/gi, brand + ' Player');
+        } else if (/\bmovi\b/i.test(v) && !/movies?/i.test(v)) {
+          n.nodeValue = v.replace(/\bmovi\b/gi, brand);
         }
       }
+      sr.querySelectorAll('[title],[aria-label],[alt]').forEach((el) => {
+        ['title', 'aria-label', 'alt'].forEach((attr) => {
+          const av = el.getAttribute(attr);
+          if (!av) return;
+          if (/movi[-\s]?player/i.test(av)) {
+            el.setAttribute(attr, av.replace(/movi[-\s]?player/gi, brand + ' Player'));
+          } else if (/\bmovi\b/i.test(av) && !/movies?/i.test(av)) {
+            el.setAttribute(attr, av.replace(/\bmovi\b/gi, brand));
+          }
+        });
+      });
     } catch (_) {}
   };
-  setInterval(scrub, 2500);
+  setInterval(scrub, 1200);
   const attachObs = setInterval(() => {
     try {
       const sr = mp && mp.shadowRoot;
@@ -3650,10 +3663,10 @@ document.addEventListener('click', (e) => {
     if (isGeneric || /https?:\/\/|t\.me\/|telegram\.me\/|@[a-z0-9_]+/i.test(lbl)) {
       return friendly || fallback;
     }
-    if (friendly && friendly !== 'Default' && !lbl.toLowerCase().includes(friendly.toLowerCase())) {
-      return friendly + ' · ' + lbl;
+    if (friendly && friendly !== 'Default' && friendly !== 'Unknown') {
+      return friendly;
     }
-    return lbl;
+    return lbl || fallback;
   }
 
   function getMoviAudioTracks() {
@@ -4241,8 +4254,8 @@ function loadScript(src) {
     const lbl = String(rawLabel || '').trim();
     const isGeneric = !lbl || /^(track|audio(\s*track)?|sub(title)?(\s*track)?|stream)\s*\d*$/i.test(lbl) || /^(und|unknown|default)$/i.test(lbl) || lbl.toLowerCase() === lCode || lbl.toLowerCase() === bCode;
     if (isGeneric || /https?:\/\/|t\.me\/|telegram\.me\/|@[a-z0-9_]+/i.test(lbl)) return friendly || fallback;
-    if (friendly && !lbl.toLowerCase().includes(friendly.toLowerCase())) return friendly + ' · ' + lbl;
-    return lbl;
+    if (friendly && friendly !== 'Default' && friendly !== 'Unknown') return friendly;
+    return lbl || fallback;
   }
 
   function srtToVtt(srt) {
@@ -6217,8 +6230,11 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
 
     /* MOVI_V157 / V206_GUARD */
     if (typeof window.__isNativeSingleMode === 'function' && window.__isNativeSingleMode()) return;
-    if (mp.src !== initialSrc) mp.src = initialSrc;
-    if (typeof mp.load === 'function') { try { mp.load(); } catch (_) {} }
+    if (mp.src !== initialSrc) {
+      mp.src = initialSrc;
+    } else if (typeof mp.load === 'function' && !mp.readyState) {
+      try { mp.load(); } catch (_) {}
+    }
     setTimeout(() => {
       if (typeof window.__isNativeSingleMode === 'function' && window.__isNativeSingleMode()) return;
       if (!gotMeta) {
@@ -7606,18 +7622,75 @@ window.__bootMoviPlayer();
       .trim();
   }
 
+  function _onlyLangName(t, idx, kind) {
+    const EXTRA = {
+      te:'Telugu', tel:'Telugu', telugu:'Telugu', ta:'Tamil', tam:'Tamil', tamil:'Tamil',
+      hi:'Hindi', hin:'Hindi', hindi:'Hindi', en:'English', eng:'English', english:'English',
+      kn:'Kannada', kan:'Kannada', kannada:'Kannada', ml:'Malayalam', mal:'Malayalam', malayalam:'Malayalam',
+      mr:'Marathi', mar:'Marathi', marathi:'Marathi', bn:'Bengali', ben:'Bengali', bengali:'Bengali',
+      gu:'Gujarati', guj:'Gujarati', gujarati:'Gujarati', pa:'Punjabi', pan:'Punjabi', punjabi:'Punjabi',
+      or:'Odia', ori:'Odia', odia:'Odia', oriya:'Odia', ur:'Urdu', urd:'Urdu', urdu:'Urdu',
+      as:'Assamese', asm:'Assamese', assamese:'Assamese', bho:'Bhojpuri', bhojpuri:'Bhojpuri',
+      ja:'Japanese', jpn:'Japanese', japanese:'Japanese', ko:'Korean', kor:'Korean', korean:'Korean',
+      zh:'Chinese', zho:'Chinese', chi:'Chinese', chinese:'Chinese', es:'Spanish', spa:'Spanish', spanish:'Spanish',
+      fr:'French', fra:'French', fre:'French', french:'French', de:'German', deu:'German', ger:'German', german:'German',
+      it:'Italian', ita:'Italian', italian:'Italian', pt:'Portuguese', por:'Portuguese', portuguese:'Portuguese',
+      ru:'Russian', rus:'Russian', russian:'Russian', ar:'Arabic', ara:'Arabic', arabic:'Arabic',
+      id:'Indonesian', ind:'Indonesian', indonesian:'Indonesian', th:'Thai', tha:'Thai', thai:'Thai',
+      vi:'Vietnamese', vie:'Vietnamese', vietnamese:'Vietnamese', tr:'Turkish', tur:'Turkish', turkish:'Turkish',
+      nl:'Dutch', nld:'Dutch', dut:'Dutch', dutch:'Dutch', pl:'Polish', pol:'Polish', polish:'Polish',
+      uk:'Ukrainian', ukr:'Ukrainian', ukrainian:'Ukrainian', fa:'Persian', fas:'Persian', per:'Persian',
+      ne:'Nepali', nep:'Nepali', si:'Sinhala', sin:'Sinhala'
+    };
+    const rawCode = String((t && (t.language || t.lang)) || '').trim().toLowerCase();
+    const baseCode = rawCode.split(/[-_]/)[0];
+    if (rawCode && rawCode !== 'und' && EXTRA[rawCode]) return EXTRA[rawCode];
+    if (baseCode && baseCode !== 'und' && EXTRA[baseCode]) return EXTRA[baseCode];
+    if (typeof LANG_MAP === 'object' && LANG_MAP) {
+      if (rawCode && rawCode !== 'und' && LANG_MAP[rawCode] && LANG_MAP[rawCode] !== 'Default' && LANG_MAP[rawCode] !== 'Unknown') return LANG_MAP[rawCode];
+      if (baseCode && baseCode !== 'und' && LANG_MAP[baseCode] && LANG_MAP[baseCode] !== 'Default' && LANG_MAP[baseCode] !== 'Unknown') return LANG_MAP[baseCode];
+    }
+    const rawText = String((t && (t.title || t.label || t.name)) || '').trim().toLowerCase();
+    if (rawText) {
+      const words = [
+        'telugu','tamil','hindi','english','kannada','malayalam','marathi','bengali',
+        'gujarati','punjabi','odia','oriya','urdu','assamese','bhojpuri','japanese',
+        'korean','chinese','spanish','french','german','italian','portuguese','russian',
+        'arabic','indonesian','thai','vietnamese','turkish','dutch','polish','ukrainian',
+        'persian','nepali','sinhala'
+      ];
+      for (const w of words) {
+        if (new RegExp('\b' + w + '\b', 'i').test(rawText)) {
+          return w === 'oriya' ? 'Odia' : (w.charAt(0).toUpperCase() + w.slice(1));
+        }
+      }
+      // Check short tags like [Tel], (Hin), ENG, TAM inside title
+      const shortMap = {
+        tel:'Telugu', tam:'Tamil', hin:'Hindi', eng:'English', kan:'Kannada',
+        mal:'Malayalam', mar:'Marathi', ben:'Bengali', guj:'Gujarati', pan:'Punjabi',
+        ori:'Odia', urd:'Urdu', jpn:'Japanese', kor:'Korean', zho:'Chinese', chi:'Chinese',
+        spa:'Spanish', fra:'French', fre:'French', deu:'German', ger:'German',
+        ita:'Italian', por:'Portuguese', rus:'Russian', ara:'Arabic', ind:'Indonesian',
+        tha:'Thai', vie:'Vietnamese', tur:'Turkish'
+      };
+      for (const k of Object.keys(shortMap)) {
+        if (new RegExp('(?:^|[\s\[\(\-_./|])' + k + '(?:$|[\s\]\)\-_./|])', 'i').test(rawText)) {
+          return shortMap[k];
+        }
+      }
+    }
+    if (baseCode && baseCode !== 'und' && baseCode !== 'unknown' && baseCode !== 'mul') {
+      return baseCode.toUpperCase();
+    }
+    return (kind === 'sub' ? 'Subtitle ' : 'Audio ') + ((idx || 0) + 1);
+  }
   function labelForTrack(t, idx, kind) {
-    if (!t) return (kind === 'sub' ? 'Subtitle ' : 'Track ') + (idx + 1);
+    if (!t) return (kind === 'sub' ? 'Subtitle ' : 'Audio ') + ((idx || 0) + 1);
+    if (kind === 'audio') return _onlyLangName(t, idx, 'audio');
     const code = String(t.language || t.lang || '').trim().toLowerCase();
     const mapped = LANG_MAP[code] || '';
-    const title = cleanTrackTitle(t.title || t.label || t.name || '');
-    const codec = String(t.codec || '').trim().toUpperCase();
-    let base = mapped || title || (code ? code.toUpperCase() : ((kind === 'sub' ? 'Subtitle ' : 'Audio ') + (idx + 1)));
-    if (title && mapped && !title.toLowerCase().includes(mapped.toLowerCase()) && title.length <= 24) {
-      base = mapped + ' · ' + title;
-    }
-    if (kind === 'audio' && codec && !base.toUpperCase().includes(codec)) base += ' (' + codec + ')';
-    return base;
+    if (mapped && mapped !== 'Default' && mapped !== 'Unknown') return mapped;
+    return _onlyLangName(t, idx, 'sub');
   }
 
   let _autoPrefAppliedForSrc = '';
@@ -7762,7 +7835,7 @@ window.__bootMoviPlayer();
           || (activeTrack.index !== undefined && t.index !== undefined && String(activeTrack.index) === String(t.index))
         : (i === 0);
       b.className = 'v175-pop-item' + (isMatchActive ? ' is-active' : '');
-      const lbl = labelForTrack(t, list.indexOf(t), 'audio') + (isPref ? ' · ★ Default' : '');
+      const lbl = labelForTrack(t, list.indexOf(t), 'audio');
       b.innerHTML = '<span>' + lbl + '</span>' + (isMatchActive ? '<span>✓</span>' : '');
       b.onclick = (e) => {
         e.stopPropagation();
@@ -8871,32 +8944,35 @@ window.__bootMoviPlayer();
     setInterval(() => {
       try {
         const sr = mp.shadowRoot;
-        const v = (sr && sr.querySelector('video')) || mp;
-        const paused = !!(v.paused);
-        const ready = Number(v.readyState || 0);
-        const cur = Number(v.currentTime || 0);
-        if (!paused && ready < 3) {
-          wrap.classList.add('is-buffering');
-          pill.classList.add('on');
-        } else if (!paused && Math.abs(cur - lastPos) < 0.04) {
+        const sv = sr ? sr.querySelector('video') : null;
+        const v = (typeof mp.currentTime === 'number' && mp.currentTime > 0) ? mp : (sv || mp);
+        const paused = !!(mp.paused && (!sv || sv.paused));
+        const ready = Math.max(Number(mp.readyState || 0), Number((sv && sv.readyState) || 0));
+        const cur = Math.max(Number(mp.currentTime || 0), Number((sv && sv.currentTime) || 0));
+        const advancing = lastPos >= 0 && Math.abs(cur - lastPos) >= 0.04;
+        if (advancing) {
+          staleTicks = 0;
+          wrap.classList.remove('is-buffering');
+          pill.classList.remove('on');
+        } else if (!paused && cur >= 0 && (ready < 3 || !advancing)) {
           staleTicks += 1;
-          if (staleTicks >= 1) {
+          if (staleTicks >= 2 || ready < 2) {
             wrap.classList.add('is-buffering');
             pill.classList.add('on');
           }
-          /* Quiet nudge after ~4.5s unbuffered stall */
-          if (staleTicks === 3 && v.buffered && v.buffered.length) {
-            const end = v.buffered.end(v.buffered.length - 1);
-            if (end > cur + 0.5) {
-              try { v.currentTime = cur + 0.05; } catch (_) {}
+          /* Quiet micro-nudge only after ~4.5s genuine stall when buffered ahead */
+          if (staleTicks === 3) {
+            const bufSrc = (sv && sv.buffered && sv.buffered.length) ? sv : v;
+            if (bufSrc && bufSrc.buffered && bufSrc.buffered.length) {
+              const end = bufSrc.buffered.end(bufSrc.buffered.length - 1);
+              if (end > cur + 0.6) {
+                try { mp.currentTime = cur + 0.05; } catch (_) {}
+              }
             }
           }
-        } else {
+        } else if (paused) {
           staleTicks = 0;
-          if (paused && ready >= 2) {
-            wrap.classList.remove('is-buffering');
-            pill.classList.remove('on');
-          } else if (!paused && ready >= 3) {
+          if (ready >= 2 || cur > 0) {
             wrap.classList.remove('is-buffering');
             pill.classList.remove('on');
           }
