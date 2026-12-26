@@ -1730,33 +1730,75 @@
     opacity: 0 !important;
     pointer-events: none !important;
   }
-  /* Smart TV mode: player only, full width on pure black */
+  /* Smart TV mode: DIRECT true full-screen landscape built-in player only (zero watch page chrome, zero clicks) */
   html.tv-mode, html.tv-mode body, body.tv-mode {
     background: #000 !important;
-    overflow-x: hidden !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    overflow: hidden !important;
   }
+  /* Hide EVERYTHING on the watch page except the built-in player stage */
   html.tv-mode header, html.tv-mode nav, html.tv-mode footer,
   html.tv-mode .site-header, html.tv-mode .site-footer,
-  html.tv-mode .watch-below, html.tv-mode .info-card,
+  html.tv-mode .sidebar, html.tv-mode .side-nav, html.tv-mode .mobile-nav,
+  html.tv-mode .watch-below, html.tv-mode .watch-info, html.tv-mode .info-card,
   html.tv-mode .upnext-wrap, html.tv-mode .related-wrap,
   html.tv-mode .watch-tools, html.tv-mode .sdl-panel,
-  html.tv-mode .breadcrumb, html.tv-mode .breadcrumbs {
+  html.tv-mode .breadcrumb, html.tv-mode .breadcrumbs,
+  html.tv-mode .p4u-back-btn, html.tv-mode #pcLaptopBtn, html.tv-mode #pcTopAudioBtn,
+  html.tv-mode #pcTopSubBtn, html.tv-mode .episode-strip, html.tv-mode .ep-list,
+  html.tv-mode .watch-layout > *:not(.p4u-stage-outer),
+  html.tv-mode .container > *:not(.p4u-stage-outer),
+  html.tv-mode main > *:not(.p4u-stage-outer) {
     display: none !important;
   }
-  .tv-mode .p4u-stage-outer {
+  /* Pin the built-in player edge-to-edge full-screen in landscape */
+  html.tv-mode .p4u-stage-outer,
+  body.tv-mode .p4u-stage-outer {
+    position: fixed !important;
+    inset: 0 !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    z-index: 2147483000 !important;
     width: 100vw !important;
-    height: 56.25vw !important;
-    max-height: calc(100vh - 96px) !important;
-    aspect-ratio: 16 / 9 !important;
-    margin: 0 auto !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    max-width: none !important;
+    max-height: none !important;
+    aspect-ratio: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
     border-radius: 0 !important;
     box-shadow: none !important;
+    background: #000 !important;
   }
-  @media (min-aspect-ratio: 16/9) {
-    .tv-mode .p4u-stage-outer {
-      height: calc(100vh - 96px) !important;
-      max-height: none !important;
-    }
+  html.tv-mode .p4u-stage-outer > .p4u-stage,
+  body.tv-mode .p4u-stage-outer > .p4u-stage {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    max-width: none !important;
+    max-height: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+  }
+  html.tv-mode movi-player#moviPlayer,
+  body.tv-mode movi-player#moviPlayer {
+    width: 100vw !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    object-fit: contain !important;
+    background: #000 !important;
   }
   /* Smart TV Pairing Button & Dialog */
   .btn-tv-pair {
@@ -8914,6 +8956,83 @@ window.__bootMoviPlayer();
         return;
       }
     } catch (_) {}
+
+    /* Move player stage directly under body so zero ancestor wrappers can clip or hide it */
+    const stageOuter = document.querySelector('.p4u-stage-outer');
+    if (stageOuter && stageOuter.parentElement !== document.body) {
+      document.body.appendChild(stageOuter);
+    }
+    /* Hide all sibling elements of stageOuter inside body (keeping modals/scripts hidden cleanly) */
+    Array.from(document.body.children).forEach((el) => {
+      if (el === stageOuter) return;
+      const tag = (el.tagName || '').toUpperCase();
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK') return;
+      if (el.id === 'tvModal' || el.id === 'tvSuccessPopup') return;
+      el.style.setProperty('display', 'none', 'important');
+    });
+
+    /* Attempt native fullscreen + landscape lock + instant autoplay (zero clicks needed) */
+    const enterTvFullscreenAndPlay = () => {
+      const wrap = document.getElementById('playerWrapper') || stageOuter || document.documentElement;
+      const mp = document.getElementById('moviPlayer');
+      try {
+        if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+          const rfs = wrap.requestFullscreen || wrap.webkitRequestFullscreen || wrap.msRequestFullscreen;
+          if (typeof rfs === 'function') {
+            Promise.resolve(rfs.call(wrap)).then(() => {
+              try {
+                if (screen.orientation && typeof screen.orientation.lock === 'function') {
+                  screen.orientation.lock('landscape').catch(() => {});
+                }
+              } catch (_) {}
+            }).catch(() => {});
+          }
+        }
+      } catch (_) {}
+      try {
+        if (screen.orientation && typeof screen.orientation.lock === 'function') {
+          screen.orientation.lock('landscape').catch(() => {});
+        }
+      } catch (_) {}
+      if (mp) {
+        try { mp.setAttribute('autoplay', ''); } catch (_) {}
+        try {
+          const p = typeof mp.play === 'function' ? mp.play() : null;
+          if (p && typeof p.catch === 'function') {
+            p.catch(() => {
+              /* Browser blocked unmuted autoplay -> immediately start muted in fullscreen */
+              try {
+                mp.muted = true;
+                const p2 = mp.play && mp.play();
+                if (p2 && typeof p2.catch === 'function') p2.catch(() => {});
+              } catch (_) {}
+            });
+          }
+        } catch (_) {}
+      }
+      /* Focus player for instant TV remote control */
+      try { if (mp && typeof mp.focus === 'function') mp.focus(); } catch (_) {}
+    };
+
+    /* Run immediately and retry once media metadata / window load completes */
+    setTimeout(enterTvFullscreenAndPlay, 150);
+    window.addEventListener('load', () => setTimeout(enterTvFullscreenAndPlay, 250), { once: true });
+    const mpEarly = document.getElementById('moviPlayer');
+    if (mpEarly) {
+      mpEarly.addEventListener('loadedmetadata', () => setTimeout(enterTvFullscreenAndPlay, 100), { once: true });
+      mpEarly.addEventListener('canplay', () => {
+        try { if (mpEarly.paused) enterTvFullscreenAndPlay(); } catch (_) {}
+      }, { once: true });
+    }
+    /* On first remote OK/tap (if browser blocked native fullscreen), lock fullscreen + unmute immediately */
+    const onFirstTvInput = () => {
+      enterTvFullscreenAndPlay();
+      try {
+        if (mpEarly && mpEarly.muted) { mpEarly.muted = false; mpEarly.volume = 1; }
+      } catch (_) {}
+    };
+    window.addEventListener('keydown', onFirstTvInput, { once: true, capture: true });
+    window.addEventListener('pointerdown', onFirstTvInput, { once: true, capture: true });
   }
 
   /* Update TV pairing URL hint with current origin */

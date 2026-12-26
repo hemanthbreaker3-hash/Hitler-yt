@@ -180,8 +180,8 @@
         clearInterval(cdTimer);
         statusEl.className = 'status ok';
         statusEl.textContent = 'Connected! Opening player…';
-        metaEl.textContent = 'Starting smooth playback on your Smart TV';
-        setTimeout(() => { window.location.replace(data.watch_url); }, 350);
+        metaEl.textContent = 'Launching full-screen landscape player…';
+        window.location.replace(data.watch_url);
         return;
       }
       schedulePoll(1500);
