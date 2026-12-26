@@ -1558,6 +1558,151 @@ async def api_server_download_cancel(request: Request, job_id: str):
     return await cancel_server_download(db, request, job_id)
 
 
+
+
+# ---------------- Smart TV Pairing Endpoints ---------------- #
+import random as _tv_random
+import time as _tv_time
+
+_TV_PAIR_CODES: dict = {}
+_TV_CODE_TTL_SEC = 600  # 10 minutes
+
+
+def _tv_prune_codes() -> None:
+    now = _tv_time.time()
+    expired = [k for k, v in _TV_PAIR_CODES.items() if float(v.get("expires_at", 0)) <= now]
+    for k in expired:
+        _TV_PAIR_CODES.pop(k, None)
+
+
+def _tv_make_unique_code() -> str:
+    _tv_prune_codes()
+    for _ in range(50):
+        code = f"{_tv_random.randint(1000, 9999)}"
+        if code not in _TV_PAIR_CODES:
+            return code
+    return f"{int(_tv_time.time() * 1000) % 9000 + 1000}"
+
+
+@app.get("/tv", response_class=HTMLResponse)
+async def tv_pairing_page(request: Request):
+    return templates.TemplateResponse(request, "tv.html", {"request": request})
+
+
+@app.post("/tv/new-code")
+async def tv_new_code():
+    now = _tv_time.time()
+    code = _tv_make_unique_code()
+    rec = {
+        "code": code,
+        "created_at": now,
+        "expires_at": now + _TV_CODE_TTL_SEC,
+        "paired": False,
+        "watch_url": "",
+        "stream_url": "",
+    }
+    _TV_PAIR_CODES[code] = rec
+    try:
+        if db is not None:
+            await db["tv_pair_codes"].update_one(
+                {"code": code},
+                {"$set": rec},
+                upsert=True,
+            )
+    except Exception:
+        pass
+    return JSONResponse({"ok": True, "code": code, "expires_in": _TV_CODE_TTL_SEC})
+
+
+@app.get("/tv/code-status")
+async def tv_code_status(code: str = ""):
+    code = (code or "").strip()
+    if not code.isdigit() or len(code) != 4:
+        return JSONResponse({"active": False, "paired": False, "error": "Invalid code"})
+    now = _tv_time.time()
+    _tv_prune_codes()
+    rec = _TV_PAIR_CODES.get(code)
+    if not rec:
+        try:
+            if db is not None:
+                doc = await db["tv_pair_codes"].find_one({"code": code})
+                if doc and float(doc.get("expires_at", 0)) > now:
+                    rec = {
+                        "code": doc.get("code", code),
+                        "created_at": float(doc.get("created_at", now)),
+                        "expires_at": float(doc.get("expires_at", now)),
+                        "paired": bool(doc.get("paired", False)),
+                        "watch_url": str(doc.get("watch_url", "")),
+                        "stream_url": str(doc.get("stream_url", "")),
+                    }
+                    _TV_PAIR_CODES[code] = rec
+        except Exception:
+            pass
+    if not rec or float(rec.get("expires_at", 0)) <= now:
+        return JSONResponse({"active": False, "paired": False, "expires_in": 0})
+    return JSONResponse({
+        "active": True,
+        "paired": bool(rec.get("paired")),
+        "watch_url": rec.get("watch_url", "") if rec.get("paired") else "",
+        "stream_url": rec.get("stream_url", "") if rec.get("paired") else "",
+        "expires_in": max(0, int(float(rec.get("expires_at", now)) - now)),
+    })
+
+
+@app.post("/tv/pair")
+async def tv_pair_device(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON payload"}, status_code=400)
+    code = str(body.get("code", "")).strip()
+    watch_url = str(body.get("watch_url", "")).strip()
+    stream_url = str(body.get("stream_url", "")).strip()
+    if not code.isdigit() or len(code) != 4:
+        return JSONResponse({"error": "Enter the 4-digit code shown on your TV."}, status_code=400)
+    if not watch_url or not (watch_url.startswith("http://") or watch_url.startswith("https://") or watch_url.startswith("/")):
+        return JSONResponse({"error": "Missing valid watch URL."}, status_code=400)
+    if "mode=tv" not in watch_url:
+        watch_url = watch_url + ("&" if "?" in watch_url else "?") + "mode=tv"
+
+    now = _tv_time.time()
+    _tv_prune_codes()
+    rec = _TV_PAIR_CODES.get(code)
+    if not rec:
+        try:
+            if db is not None:
+                doc = await db["tv_pair_codes"].find_one({"code": code})
+                if doc and float(doc.get("expires_at", 0)) > now:
+                    rec = {
+                        "code": code,
+                        "created_at": float(doc.get("created_at", now)),
+                        "expires_at": float(doc.get("expires_at", now)),
+                    }
+        except Exception:
+            pass
+    if not rec or float(rec.get("expires_at", 0)) <= now:
+        return JSONResponse({"error": "TV pairing code expired or not found. Check your TV screen."}, status_code=404)
+
+    rec.update({
+        "paired": True,
+        "watch_url": watch_url,
+        "stream_url": stream_url,
+        "paired_at": now,
+        "expires_at": now + 120,
+    })
+    _TV_PAIR_CODES[code] = rec
+    try:
+        if db is not None:
+            await db["tv_pair_codes"].update_one(
+                {"code": code},
+                {"$set": rec},
+                upsert=True,
+            )
+    except Exception:
+        pass
+    return JSONResponse({"ok": True, "code": code, "watch_url": watch_url})
+
+
 if __name__ == "__main__":
     import os
     port = int(os.environ.get("PORT", 8000))

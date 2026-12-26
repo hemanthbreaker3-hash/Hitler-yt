@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Smart TV Pairing · HITLER YT</title>
+<style>
+  :root {
+    --bg: #05070b;
+    --surface: #11151d;
+    --ring: rgba(255,255,255,.12);
+    --ink: #f8fafc;
+    --ink-2: #a1a1aa;
+    --accent: #ff7a00;
+    --accent-2: #ff9a1f;
+    --ok: #22c55e;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: radial-gradient(circle at 50% 0%, #141a28 0%, var(--bg) 62%);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    display: flex; align-items: center; justify-content: center;
+    padding: 24px;
+    overflow: hidden;
+  }
+  .tv-card {
+    width: min(680px, 100%);
+    background: rgba(17, 21, 29, 0.92);
+    border: 1px solid var(--ring);
+    border-radius: 28px;
+    padding: clamp(28px, 5vw, 52px);
+    text-align: center;
+    box-shadow: 0 28px 80px rgba(0,0,0,.7);
+  }
+  .brand {
+    display: inline-flex; align-items: center; gap: 10px;
+    padding: 8px 18px; border-radius: 999px;
+    background: rgba(255,122,0,.14); border: 1px solid rgba(255,122,0,.35);
+    color: var(--accent-2); font-size: clamp(14px, 1.8vw, 18px);
+    font-weight: 800; letter-spacing: .04em; margin-bottom: 20px;
+  }
+  h1 {
+    font-size: clamp(26px, 3.6vw, 42px);
+    font-weight: 900; letter-spacing: -.02em; margin-bottom: 12px;
+  }
+  p.sub {
+    color: var(--ink-2); font-size: clamp(15px, 1.9vw, 21px);
+    line-height: 1.5; margin-bottom: 28px;
+  }
+  .code-box {
+    display: inline-flex; align-items: center; justify-content: center;
+    gap: clamp(12px, 2vw, 20px);
+    padding: clamp(18px, 3vw, 28px) clamp(24px, 4vw, 44px);
+    border-radius: 22px;
+    background: #090c12;
+    border: 2px solid rgba(255,122,0,.5);
+    box-shadow: 0 0 36px rgba(255,122,0,.18);
+    margin-bottom: 24px;
+  }
+  .code-digit {
+    font-size: clamp(44px, 8vw, 84px);
+    font-weight: 900;
+    letter-spacing: .04em;
+    color: #fff;
+    font-variant-numeric: tabular-nums;
+    min-width: 1ch;
+  }
+  .status {
+    font-size: clamp(15px, 1.8vw, 20px);
+    font-weight: 700;
+    color: var(--ink-2);
+    min-height: 28px;
+    margin-bottom: 10px;
+  }
+  .status.ok { color: var(--ok); }
+  .meta {
+    color: #71717a; font-size: clamp(13px, 1.5vw, 16px); margin-bottom: 22px;
+  }
+  .btn-new {
+    appearance: none; cursor: pointer;
+    background: #1a2030; color: #fff;
+    border: 1px solid rgba(255,255,255,.16);
+    border-radius: 999px;
+    padding: 12px 26px;
+    font-size: clamp(14px, 1.6vw, 18px);
+    font-weight: 700;
+  }
+  .btn-new:hover, .btn-new:focus, .btn-new:focus-visible {
+    outline: 3px solid var(--accent-2); outline-offset: 3px;
+    background: #232b40;
+  }
+</style>
+</head>
+<body>
+  <main class="tv-card">
+    <div class="brand">📺 HITLER YT · Smart TV</div>
+    <h1>Pair Your Smart TV</h1>
+    <p class="sub">Open any video on your phone or PC, tap <strong>Pair Smart TV</strong>, and enter this 4-digit code:</p>
+    <div class="code-box" id="codeBox" aria-live="polite">
+      <span class="code-digit">—</span>
+      <span class="code-digit">—</span>
+      <span class="code-digit">—</span>
+      <span class="code-digit">—</span>
+    </div>
+    <div class="status" id="tvStatus">Generating pairing code…</div>
+    <div class="meta" id="tvMeta">Waiting for connection…</div>
+    <button type="button" class="btn-new" id="newCodeBtn">Get New Code</button>
+  </main>
+
+<script>
+(function() {
+  let activeCode = '';
+  let pollTimer = null;
+  let cdTimer = null;
+  let expiresAt = 0;
+
+  const codeBox = document.getElementById('codeBox');
+  const statusEl = document.getElementById('tvStatus');
+  const metaEl = document.getElementById('tvMeta');
+  const newBtn = document.getElementById('newCodeBtn');
+
+  function renderCode(code) {
+    const chars = String(code || '----').padEnd(4, '—').slice(0, 4).split('');
+    codeBox.innerHTML = chars.map(c => '<span class="code-digit">' + c + '</span>').join('');
+  }
+
+  function updateCountdown() {
+    if (!expiresAt) return;
+    const rem = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
+    if (rem <= 0) {
+      metaEl.textContent = 'Code expired — generating a new code…';
+      requestNewCode();
+      return;
+    }
+    const m = Math.floor(rem / 60);
+    const s = String(rem % 60).padStart(2, '0');
+    metaEl.textContent = 'Expires in ' + m + ':' + s + ' · Ready to stream';
+  }
+
+  async function requestNewCode() {
+    clearTimeout(pollTimer);
+    clearInterval(cdTimer);
+    statusEl.className = 'status';
+    statusEl.textContent = 'Generating pairing code…';
+    try {
+      const res = await fetch('/tv/new-code', { method: 'POST', cache: 'no-store' });
+      const data = await res.json();
+      if (!res.ok || !data.code) throw new Error(data.error || 'Could not generate code');
+      activeCode = String(data.code);
+      expiresAt = Date.now() + ((Number(data.expires_in) || 600) * 1000);
+      renderCode(activeCode);
+      statusEl.textContent = 'Waiting for your phone or PC to connect…';
+      updateCountdown();
+      cdTimer = setInterval(updateCountdown, 1000);
+      schedulePoll(1200);
+    } catch (e) {
+      statusEl.textContent = 'Connection error — retrying…';
+      setTimeout(requestNewCode, 3000);
+    }
+  }
+
+  function schedulePoll(ms) {
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(pollStatus, ms);
+  }
+
+  async function pollStatus() {
+    if (!activeCode) return;
+    try {
+      const res = await fetch('/tv/code-status?code=' + encodeURIComponent(activeCode), { cache: 'no-store' });
+      if (!res.ok) { schedulePoll(2500); return; }
+      const data = await res.json();
+      if (!data.active) {
+        requestNewCode();
+        return;
+      }
+      if (data.paired && data.watch_url) {
+        clearInterval(cdTimer);
+        statusEl.className = 'status ok';
+        statusEl.textContent = 'Connected! Opening player…';
+        metaEl.textContent = 'Starting smooth playback on your Smart TV';
+        setTimeout(() => { window.location.replace(data.watch_url); }, 350);
+        return;
+      }
+      schedulePoll(1500);
+    } catch (e) {
+      schedulePoll(2500);
+    }
+  }
+
+  newBtn.addEventListener('click', requestNewCode);
+  requestNewCode();
+})();
+</script>
+</body>
+</html>

@@ -703,7 +703,7 @@ async def media_streamer(
         try:
             cur_pairs = _current_pairs()
             # Deduplicated background prefetch: keep Movi Player's next Range reads hot in RAM
-            prefetch_cnt = 4 if is_download else 2
+            prefetch_cnt = 8 if is_download else 6
             for p_off in range(1, prefetch_cnt + 1):
                 p_idx = last_c + p_off
                 p_best = _pick_fastest_pair_idx(cur_pairs, offset=p_off)
@@ -738,7 +738,7 @@ async def media_streamer(
         n_pairs = len(_current_pairs())
         if is_download:
             return min(total_chunks, max(n_pairs * 4, 8), MAX_DOWNLOAD_PREFETCH_WINDOW)
-        return min(total_chunks, max(n_pairs * 2, 4), MAX_PREFETCH_WINDOW)
+        return min(total_chunks, max(n_pairs * 3, 6), MAX_PREFETCH_WINDOW)
 
     in_flight: dict[int, asyncio.Task] = {}
     next_to_schedule = first_chunk

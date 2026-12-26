@@ -1685,6 +1685,140 @@
     box-shadow: 0 0 0 4px rgba(255, 154, 31, 0.35) !important;
   }
 
+
+  /* === Exact Reference Player Sizing & Smart TV Mode === */
+  .p4u-stage-outer {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    height: auto;
+    background: #000;
+    border-radius: 0;
+    overflow: hidden;
+    box-shadow: 0 10px 30px rgba(0,0,0,.6);
+    margin: 0 0 14px;
+    position: relative;
+  }
+  .p4u-stage-outer > .p4u-stage {
+    width: 100% !important;
+    height: 100% !important;
+    aspect-ratio: auto !important;
+    max-height: none !important;
+    margin: 0 !important;
+  }
+  /* PC: keep video 16:9 and never taller than the viewport so title & buttons stay in view */
+  @media (min-width: 900px) {
+    html:not(.tv-mode) .p4u-stage-outer {
+      width: min(100%, calc((100vh - 130px) * 16 / 9));
+      margin-left: auto;
+      margin-right: auto;
+    }
+  }
+  /* Landscape phone: fit full 16:9 frame inside short viewport */
+  @media (orientation: landscape) and (max-height: 540px) {
+    html:not(.tv-mode) .p4u-stage-outer {
+      width: min(100%, calc((100vh - 20px) * 16 / 9));
+      margin-left: auto;
+      margin-right: auto;
+    }
+  }
+  /* Hide center play button cleanly while buffering spinner is active */
+  .p4u-stage.is-buffering .p4u-center-play,
+  .p4u-stage.is-buffering .p4u-center-cluster,
+  .p4u-stage:has(.v205-buf-pill.on) .p4u-center-play,
+  .p4u-stage:has(.v205-buf-pill.on) .p4u-center-cluster {
+    visibility: hidden !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+  /* Smart TV mode: player only, full width on pure black */
+  html.tv-mode, html.tv-mode body, body.tv-mode {
+    background: #000 !important;
+    overflow-x: hidden !important;
+  }
+  html.tv-mode header, html.tv-mode nav, html.tv-mode footer,
+  html.tv-mode .site-header, html.tv-mode .site-footer,
+  html.tv-mode .watch-below, html.tv-mode .info-card,
+  html.tv-mode .upnext-wrap, html.tv-mode .related-wrap,
+  html.tv-mode .watch-tools, html.tv-mode .sdl-panel,
+  html.tv-mode .breadcrumb, html.tv-mode .breadcrumbs {
+    display: none !important;
+  }
+  .tv-mode .p4u-stage-outer {
+    width: 100vw !important;
+    height: 56.25vw !important;
+    max-height: calc(100vh - 96px) !important;
+    aspect-ratio: 16 / 9 !important;
+    margin: 0 auto !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+  @media (min-aspect-ratio: 16/9) {
+    .tv-mode .p4u-stage-outer {
+      height: calc(100vh - 96px) !important;
+      max-height: none !important;
+    }
+  }
+  /* Smart TV Pairing Button & Dialog */
+  .btn-tv-pair {
+    background: linear-gradient(135deg, #6d28d9, #7c3aed) !important;
+    color: #fff !important;
+    border: 1px solid rgba(196,181,253,.3) !important;
+    font-weight: 700;
+  }
+  .btn-tv-pair:hover { filter: brightness(1.08); }
+  .tv-modal {
+    display: none; position: fixed; inset: 0; z-index: 9999;
+    align-items: center; justify-content: center; padding: 18px;
+    background: rgba(0,0,0,.72);
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  }
+  .tv-modal.active { display: flex; }
+  .tv-dialog {
+    width: 100%; max-width: 420px; max-height: calc(100vh - 36px); overflow-y: auto;
+    background: #12161f; color: #f8fafc; border: 1px solid rgba(255,255,255,.14);
+    border-radius: 24px; padding: 24px 22px; text-align: center;
+    box-shadow: 0 24px 60px rgba(0,0,0,.75);
+  }
+  .tv-dialog h3 {
+    margin: 0 0 10px; font-size: 20px; font-weight: 800;
+    display: flex; gap: 8px; align-items: center; justify-content: center;
+  }
+  .tv-dialog p { margin: 0 0 14px; color: #cbd5e1; font-size: 14px; line-height: 1.55; }
+  .tv-link {
+    display: inline-block; margin: 6px 0; padding: 5px 12px; border-radius: 999px;
+    background: rgba(124,58,237,.22); color: #ddd6fe; font-weight: 700;
+    border: 1px solid rgba(167,139,250,.35); overflow-wrap: anywhere;
+  }
+  #tvCodeInput {
+    width: 100%; padding: 14px; margin: 4px 0 14px;
+    border-radius: 14px; border: 1px solid rgba(255,255,255,.2);
+    background: #090c12; color: #fff; text-align: center;
+    font-size: 28px; font-weight: 800; letter-spacing: .38em;
+    font-variant-numeric: tabular-nums;
+  }
+  #tvCodeInput:focus { outline: 2px solid #ff9a1f; border-color: #ff9a1f; }
+  .tv-connect-btn {
+    width: 100%; padding: 13px 18px; border-radius: 14px; border: 0;
+    background: linear-gradient(135deg, #ff7a00, #ff9a1f);
+    color: #0b0e14; font-size: 15px; font-weight: 800; cursor: pointer;
+  }
+  .tv-status-msg { min-height: 20px; margin: 12px 0 6px; font-size: 13.5px; font-weight: 600; color: #cbd5e1; }
+  .tv-close-btn {
+    width: 100%; margin-top: 8px; padding: 10px 16px; border-radius: 12px;
+    background: #1a2030; border: 1px solid rgba(255,255,255,.14); color: #e2e8f0;
+    font-weight: 700; cursor: pointer;
+  }
+  .tv-success-popup {
+    display: none; position: fixed; z-index: 100001; left: 50%; top: 50%;
+    transform: translate(-50%, -50%); width: min(320px, calc(100vw - 40px));
+    padding: 20px 22px; border-radius: 20px; text-align: center;
+    background: #111827; color: #f8fafc; border: 1px solid rgba(34,197,94,.45);
+    font-size: 15px; font-weight: 700; line-height: 1.5;
+    box-shadow: 0 20px 50px rgba(0,0,0,.75);
+  }
+  .tv-success-popup.active { display: block; }
+  .tv-success-popup .ok-ico { display: block; font-size: 28px; color: #22c55e; margin-bottom: 6px; }
+
 </style>
 
 <div class="p4u-stage-outer">
@@ -1874,6 +2008,7 @@
         {% if _fs %}
         <a class="btn" id="tgBotBtn" href="https://t.me/{{ _fs }}?start=file_{{ file.short_code }}" target="_blank" rel="noopener" style="background:linear-gradient(135deg,#0ea5e9,#2563eb);color:#fff;border:0">✈ Get in Telegram</a>
         {% endif %}
+        <button type="button" class="btn btn-tv-pair" id="tvPairBtn" onclick="openTVModal()">📺 <span id="tvBtnText">Pair Smart TV</span></button>
         <button type="button" class="btn" id="copyWatchLinkBtn">Copy Watch Link</button>
         <button type="button" class="btn" id="copyStreamUrlBtn">Copy Stream URL</button>
       </div>
@@ -8669,6 +8804,193 @@ window.__bootMoviPlayer();
     }
   });
 })();
+</script>
+
+
+<!-- Smart TV Pairing Dialog -->
+<div id="tvModal" class="tv-modal" aria-hidden="true">
+  <div class="tv-dialog" role="dialog" aria-modal="true" aria-labelledby="tvModalTitle">
+    <h3 id="tvModalTitle">📺 Smart TV Pairing</h3>
+    <div id="unpairedView">
+      <p>On your Smart TV browser, open:<br><span class="tv-link" id="tvPairUrlHint">/tv</span><br>Enter the 4-digit code shown on TV below:</p>
+      <input id="tvCodeInput" type="text" inputmode="numeric" maxlength="4" placeholder="1234" autocomplete="off" />
+      <button class="tv-connect-btn" type="button" onclick="connectTV()">📺 Connect &amp; Stream to TV</button>
+    </div>
+    <div id="tvStatus" class="tv-status-msg"></div>
+    <button class="tv-close-btn" type="button" onclick="closeTVModal()">Close</button>
+  </div>
+</div>
+<div id="tvSuccessPopup" class="tv-success-popup" role="status" aria-live="polite">
+  <span class="ok-ico">✓</span>
+  Connected successfully!
+</div>
+
+<script>
+(function() {
+  /* Early TV mode activation + reload-to-/tv behavior matching reference */
+  const params = new URLSearchParams(window.location.search);
+  const isTvMode = params.get('mode') === 'tv';
+  if (isTvMode) {
+    document.documentElement.classList.add('tv-mode');
+    document.body.classList.add('tv-mode');
+    try {
+      const navEntries = performance.getEntriesByType ? performance.getEntriesByType('navigation') : [];
+      const navType = (navEntries && navEntries[0]) ? navEntries[0].type : '';
+      if (navType === 'reload') {
+        window.location.replace('/tv');
+        return;
+      }
+    } catch (_) {}
+  }
+
+  /* Update TV pairing URL hint with current origin */
+  const hintEl = document.getElementById('tvPairUrlHint');
+  if (hintEl) hintEl.textContent = window.location.origin + '/tv';
+
+  /* Adaptive low-RAM TV / mobile vs desktop cushion sizing on movi-player */
+  try {
+    const mp = document.getElementById('moviPlayer');
+    if (mp) {
+      const ua = navigator.userAgent || '';
+      const isTvUa = isTvMode || /SmartTV|Tizen|Web0S|WebOS|BRAVIA|AFT|CrKey|Android TV|GoogleTV|HbbTV/i.test(ua);
+      const isMob = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+      const mem = Number(navigator.deviceMemory || 8);
+      const lowMem = (isTvUa || isMob) && mem <= 2;
+      mp.setAttribute('buffersize', lowMem ? '12' : (isMob ? '16' : '24'));
+    }
+  } catch (_) {}
+
+  /* 1500ms silent cushion & buffering state monitor matching CineXPro */
+  (function initCushionMonitor() {
+    const wrap = document.getElementById('playerWrapper');
+    const pill = document.getElementById('v205BufPill');
+    const mp = document.getElementById('moviPlayer');
+    if (!wrap || !pill || !mp) return;
+    let lastPos = -1;
+    let staleTicks = 0;
+    setInterval(() => {
+      try {
+        const sr = mp.shadowRoot;
+        const v = (sr && sr.querySelector('video')) || mp;
+        const paused = !!(v.paused);
+        const ready = Number(v.readyState || 0);
+        const cur = Number(v.currentTime || 0);
+        if (!paused && ready < 3) {
+          wrap.classList.add('is-buffering');
+          pill.classList.add('on');
+        } else if (!paused && Math.abs(cur - lastPos) < 0.04) {
+          staleTicks += 1;
+          if (staleTicks >= 1) {
+            wrap.classList.add('is-buffering');
+            pill.classList.add('on');
+          }
+          /* Quiet nudge after ~4.5s unbuffered stall */
+          if (staleTicks === 3 && v.buffered && v.buffered.length) {
+            const end = v.buffered.end(v.buffered.length - 1);
+            if (end > cur + 0.5) {
+              try { v.currentTime = cur + 0.05; } catch (_) {}
+            }
+          }
+        } else {
+          staleTicks = 0;
+          if (paused && ready >= 2) {
+            wrap.classList.remove('is-buffering');
+            pill.classList.remove('on');
+          } else if (!paused && ready >= 3) {
+            wrap.classList.remove('is-buffering');
+            pill.classList.remove('on');
+          }
+        }
+        lastPos = cur;
+      } catch (_) {}
+    }, 1500);
+  })();
+})();
+
+let tvCodeExpiryCheckRunning = false;
+function refreshTVButtonState() {
+  const btn = document.getElementById('tvPairBtn');
+  const txt = document.getElementById('tvBtnText');
+  if (btn) btn.classList.remove('connected');
+  if (txt) txt.innerText = 'Pair Smart TV';
+}
+async function validateSavedTVPairCode() {
+  if (tvCodeExpiryCheckRunning) return;
+  const code = localStorage.getItem('tv_pair_code');
+  if (!code) return;
+  tvCodeExpiryCheckRunning = true;
+  try {
+    const response = await fetch('/tv/code-status?code=' + encodeURIComponent(code), { cache: 'no-store', credentials: 'same-origin' });
+    if (!response.ok) return;
+    const data = await response.json();
+    if (!data.active && localStorage.getItem('tv_pair_code') === code) {
+      localStorage.removeItem('tv_pair_code');
+      refreshTVButtonState();
+    }
+  } catch (_) {
+  } finally {
+    tvCodeExpiryCheckRunning = false;
+  }
+}
+function openTVModal() {
+  const uv = document.getElementById('unpairedView');
+  const inp = document.getElementById('tvCodeInput');
+  const st = document.getElementById('tvStatus');
+  const modal = document.getElementById('tvModal');
+  if (uv) uv.style.display = 'block';
+  if (inp) { inp.value = ''; setTimeout(() => inp.focus(), 60); }
+  if (st) st.innerText = '';
+  if (modal) { modal.classList.add('active'); modal.setAttribute('aria-hidden', 'false'); }
+}
+function closeTVModal() {
+  const modal = document.getElementById('tvModal');
+  if (modal) { modal.classList.remove('active'); modal.setAttribute('aria-hidden', 'true'); }
+}
+function showTVSuccessPopup() {
+  const popup = document.getElementById('tvSuccessPopup');
+  if (!popup) return;
+  popup.classList.add('active');
+  setTimeout(() => popup.classList.remove('active'), 2500);
+}
+async function connectTV() {
+  const codeInput = document.getElementById('tvCodeInput');
+  const code = (codeInput ? codeInput.value : '').trim();
+  const status = document.getElementById('tvStatus');
+  if (!/^\d{4}$/.test(code)) {
+    if (status) { status.style.color = '#ff6b6b'; status.innerText = 'Enter the 4-digit code shown on your TV.'; }
+    return;
+  }
+  if (status) { status.style.color = '#cfcfcf'; status.innerText = 'Connecting to TV...'; }
+  const tvWatchTarget = window.location.href.includes('mode=tv')
+    ? window.location.href
+    : (window.location.href + (window.location.href.includes('?') ? '&' : '?') + 'mode=tv');
+  const streamUrl = (typeof STREAM_URL === 'string' && STREAM_URL)
+    ? STREAM_URL
+    : ((document.getElementById('infoDlBtn') && document.getElementById('infoDlBtn').href) || '');
+  try {
+    const res = await fetch('/tv/pair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: code, stream_url: streamUrl, watch_url: tvWatchTarget })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Connection failed');
+    localStorage.setItem('tv_pair_code', code);
+    refreshTVButtonState();
+    validateSavedTVPairCode();
+    if (status) { status.style.color = '#22c55e'; status.innerText = 'Connected successfully. Opening player on your TV...'; }
+    showTVSuccessPopup();
+    setTimeout(closeTVModal, 1500);
+  } catch (e) {
+    if (status) { status.style.color = '#ff6b6b'; status.innerText = e.message || 'Failed to connect. Check TV code.'; }
+  }
+}
+document.getElementById('tvCodeInput')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); connectTV(); }
+});
+document.getElementById('tvModal')?.addEventListener('click', (e) => {
+  if (e.target.id === 'tvModal') closeTVModal();
+});
 </script>
 
 {% endblock %}
