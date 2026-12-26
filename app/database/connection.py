@@ -147,9 +147,6 @@ async def create_indexes() -> None:
         await db.traffic_daily.create_index("date", unique=True)
         await db.traffic_visitors.create_index([("date", 1), ("visitor_id", 1)], unique=True)
         await db.traffic_visitors.create_index("date")
-        await db.server_downloads.create_index("job_id", unique=True)
-        await db.server_downloads.create_index("status")
-        await db.server_downloads.create_index("expires_at")
         await db.app_users.create_index("user_id", sparse=True)
     except Exception as exc:
         logger.debug("analytics/download index note: %s", exc)

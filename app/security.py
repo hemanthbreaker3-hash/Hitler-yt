@@ -38,8 +38,6 @@ _RATE_LIMIT_EXEMPT_PREFIXES = (
     "/pwa-",
     "/manifest",
     "/sw.js",
-    "/api/server-download/file/",
-    "/api/server-download/status/",
 )
 
 _SENSITIVE_RATE_LIMIT_RULES: list[tuple[str, int, int]] = [
@@ -47,8 +45,6 @@ _SENSITIVE_RATE_LIMIT_RULES: list[tuple[str, int, int]] = [
     ("/admin", 40, 60),
     ("/verify-key", 20, 60),
     ("/get-key-start", 15, 60),
-    ("/api/server-download/start", 10, 60),
-    ("/api/server-download/confirm/", 20, 60),
     ("/api/views/", 60, 60),
 ]
 

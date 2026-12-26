@@ -25,8 +25,8 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 from urllib.parse import urlparse
 
-from pyrogram import filters
-from pyrogram.enums import ChatMemberStatus, ParseMode
+from cbgram import filters
+from cbgram.enums import ChatMemberStatus, ParseMode
 from app.utils.button_build import (
     build_button as InlineKeyboardButton,
     build_markup as InlineKeyboardMarkup,

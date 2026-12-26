@@ -1746,7 +1746,7 @@
   html.tv-mode .sidebar, html.tv-mode .side-nav, html.tv-mode .mobile-nav,
   html.tv-mode .watch-below, html.tv-mode .watch-info, html.tv-mode .info-card,
   html.tv-mode .upnext-wrap, html.tv-mode .related-wrap,
-  html.tv-mode .watch-tools, html.tv-mode .sdl-panel,
+  html.tv-mode .watch-tools,
   html.tv-mode .breadcrumb, html.tv-mode .breadcrumbs,
   html.tv-mode .p4u-back-btn, html.tv-mode #pcLaptopBtn, html.tv-mode #pcTopAudioBtn,
   html.tv-mode #pcTopSubBtn, html.tv-mode .episode-strip, html.tv-mode .ep-list,
@@ -1860,6 +1860,97 @@
   }
   .tv-success-popup.active { display: block; }
   .tv-success-popup .ok-ico { display: block; font-size: 28px; color: #22c55e; margin-bottom: 6px; }
+
+
+  /* === PLAYit / MX Player Style Gestures & 200% Volume Boost HUD === */
+  .plx-hud {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%) scale(0.92);
+    z-index: 60;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    min-width: 112px;
+    padding: 14px 18px;
+    border-radius: 18px;
+    background: rgba(10, 12, 18, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    color: #fff;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.16s ease, transform 0.16s ease;
+  }
+  .plx-hud.on {
+    display: flex;
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  .plx-hud-ico { font-size: 22px; line-height: 1; }
+  .plx-hud-val {
+    font-size: 15px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.02em;
+  }
+  .plx-hud-val.is-boost { color: #ff9a1f; }
+  .plx-hud-sub {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.72);
+    font-variant-numeric: tabular-nums;
+  }
+  .plx-hud-bar {
+    width: 96px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.2);
+    overflow: hidden;
+  }
+  .plx-hud-fill {
+    height: 100%;
+    width: 50%;
+    border-radius: 999px;
+    background: #fff;
+    transition: width 0.05s linear;
+  }
+  .plx-hud-fill.is-boost {
+    background: linear-gradient(90deg, #ff7a00, #ffb020);
+  }
+  /* Double-tap left/right ripple seek indicators */
+  .plx-dt {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 58;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    width: 92px;
+    height: 92px;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.56);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .plx-dt.left { left: 12%; }
+  .plx-dt.right { right: 12%; }
+  .plx-dt.on { display: flex; animation: plxPop 0.35s ease; }
+  @keyframes plxPop {
+    0% { opacity: 0; transform: translateY(-50%) scale(0.8); }
+    35% { opacity: 1; transform: translateY(-50%) scale(1.04); }
+    100% { opacity: 0.95; transform: translateY(-50%) scale(1); }
+  }
 
 </style>
 
@@ -2045,7 +2136,6 @@
       <div class="watch-tools">
         {% if player_settings.downloads_enabled %}
         <a class="btn btn-green" id="infoDlBtn" href="{{ effective_stream_base }}/dl/{{ file.short_code }}" download>⬇ Fast Download</a>
-        <button type="button" class="btn btn-server-dl" id="serverDlBtn" title="Download via server with progress & auto cleanup">☁️ Server Download</button>
         {% endif %}
         {% if _fs %}
         <a class="btn" id="tgBotBtn" href="https://t.me/{{ _fs }}?start=file_{{ file.short_code }}" target="_blank" rel="noopener" style="background:linear-gradient(135deg,#0ea5e9,#2563eb);color:#fff;border:0">✈ Get in Telegram</a>
@@ -2054,11 +2144,6 @@
         <button type="button" class="btn" id="copyWatchLinkBtn">Copy Watch Link</button>
         <button type="button" class="btn" id="copyStreamUrlBtn">Copy Stream URL</button>
       </div>
-      <div class="sdl-panel" id="serverDlPanel" hidden>
-        <div class="sdl-head">
-          <span class="sdl-status" id="sdlStatus"></span>
-          <span id="sdlPct">0%</span>
-        </div>
         <div class="sdl-bar-track"><div class="sdl-bar-fill" id="sdlBarFill"></div></div>
         <div class="sdl-meta">
           <span id="sdlBytes">0 MB / 0 MB</span>
@@ -6788,265 +6873,6 @@ window.__bootMoviPlayer();
 </script>
 
 <script>
-(function initServerDownload() {
-  const btn = document.getElementById('serverDlBtn');
-  const panel = document.getElementById('serverDlPanel');
-  const statusEl = document.getElementById('sdlStatus');
-  const pctEl = document.getElementById('sdlPct');
-  const fillEl = document.getElementById('sdlBarFill');
-  const bytesEl = document.getElementById('sdlBytes');
-  const speedEl = document.getElementById('sdlSpeed');
-  const etaEl = document.getElementById('sdlEta');
-  const actionsEl = document.getElementById('sdlActions');
-  const saveNowBtn = document.getElementById('sdlSaveNowBtn');
-  const confirmBtn = document.getElementById('sdlConfirmBtn');
-  const retryBtn = document.getElementById('sdlRetryBtn');
-  const pauseBtn = document.getElementById('sdlPauseBtn');
-  const cancelBtn = document.getElementById('sdlCancelBtn');
-  let isPausedState = false;
-  if (!btn || !panel) return;
-
-  let activeJobId = null;
-  let activeToken = '';
-  let pollTimer = null;
-
-  function fmtBytes(b) {
-    const n = Math.max(0, Number(b) || 0);
-    if (n < 1024) return n + ' B';
-    if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
-    if (n < 1073741824) return (n / 1048576).toFixed(2) + ' MB';
-    return (n / 1073741824).toFixed(2) + ' GB';
-  }
-  function fmtEta(sec) {
-    if (sec === null || sec === undefined || !isFinite(sec) || sec < 0) return 'ETA: —';
-    const s = Math.round(sec);
-    if (s < 60) return 'ETA: ' + s + 's';
-    const m = Math.floor(s / 60);
-    return 'ETA: ' + m + 'm ' + (s % 60) + 's';
-  }
-  function setState(label, pct, cls) {
-    statusEl.textContent = label;
-    statusEl.className = 'sdl-status' + (cls ? ' ' + cls : '');
-    pctEl.textContent = Math.max(0, Math.min(100, Number(pct) || 0)).toFixed(1) + '%';
-    fillEl.style.width = Math.max(0, Math.min(100, Number(pct) || 0)) + '%';
-    fillEl.className = 'sdl-bar-fill' + (cls ? ' ' + cls : '');
-  }
-  function triggerNativeSave(url, filename) {
-    const a = document.createElement('a');
-    a.href = url;
-    if (filename) a.download = filename;
-    a.rel = 'noopener';
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => a.remove(), 1500);
-  }
-  async function confirmCleanup() {
-    if (!activeJobId) return;
-    try {
-      const r = await fetch('/api/server-download/confirm/' + encodeURIComponent(activeJobId), {
-        method: 'POST',
-        headers: activeToken ? { 'X-DL-Token': activeToken } : {},
-      });
-      let data = {}; try { data = await r.json(); } catch (_) { data = { detail: 'Server returned HTTP ' + r.status }; }
-      if (r.ok && data.ok) {
-        setState('Download completed & temp file cleaned up ✓', 100, 'is-done');
-        speedEl.textContent = 'Verified';
-        etaEl.textContent = 'Server clean';
-        actionsEl.hidden = true;
-        btn.disabled = false;
-        showToast('Download complete!');
-      } else {
-        setState(data.detail || 'Could not confirm transfer yet.', 100, '');
-      }
-    } catch (_) {
-      setState('Network error confirming download. Temp file kept safely.', 100, 'is-err');
-    }
-  }
-  async function poll() {
-    if (!activeJobId) return;
-    try {
-      const r = await fetch('/api/server-download/status/' + encodeURIComponent(activeJobId), {
-        headers: activeToken ? { 'X-DL-Token': activeToken } : {},
-        cache: 'no-store',
-      });
-      const data = await r.json();
-      if (!r.ok) {
-        setState(data.detail || 'Download status unavailable', 0, 'is-err');
-        btn.disabled = false;
-        retryBtn.hidden = false;
-        actionsEl.hidden = false;
-        return;
-      }
-      bytesEl.textContent = fmtBytes(data.bytes_downloaded) + ' / ' + (data.total_bytes ? fmtBytes(data.total_bytes) : '…');
-      speedEl.textContent = data.speed_bps ? (fmtBytes(data.speed_bps) + '/s') : '—';
-      etaEl.textContent = fmtEta(data.eta_sec);
-
-      if (data.status === 'queued') {
-        isPausedState = false;
-        setState('Queued on server…', 2, '');
-        if (pauseBtn) { pauseBtn.hidden = false; pauseBtn.textContent = '⏸ Pause'; }
-        if (cancelBtn) cancelBtn.hidden = false;
-        saveNowBtn.hidden = true; confirmBtn.hidden = true; retryBtn.hidden = true;
-        actionsEl.hidden = false;
-        pollTimer = setTimeout(poll, 1000);
-      } else if (data.status === 'downloading') {
-        isPausedState = false;
-        setState('Downloading to server…', data.progress || 5, '');
-        if (pauseBtn) { pauseBtn.hidden = false; pauseBtn.textContent = '⏸ Pause'; }
-        if (cancelBtn) cancelBtn.hidden = false;
-        saveNowBtn.hidden = true; confirmBtn.hidden = true; retryBtn.hidden = true;
-        actionsEl.hidden = false;
-        pollTimer = setTimeout(poll, 850);
-      } else if (data.status === 'paused') {
-        isPausedState = true;
-        setState('⏸ Paused', data.progress || 0, '');
-        speedEl.textContent = 'Paused';
-        etaEl.textContent = 'ETA: —';
-        if (pauseBtn) { pauseBtn.hidden = false; pauseBtn.textContent = '▶ Resume'; }
-        if (cancelBtn) cancelBtn.hidden = false;
-        saveNowBtn.hidden = true; confirmBtn.hidden = true; retryBtn.hidden = true;
-        actionsEl.hidden = false;
-        pollTimer = setTimeout(poll, 1500);
-      } else if (data.status === 'cancelled') {
-        isPausedState = false;
-        setState('✕ Download cancelled', 0, 'is-err');
-        speedEl.textContent = '—';
-        etaEl.textContent = 'Cancelled';
-        if (pauseBtn) pauseBtn.hidden = true;
-        if (cancelBtn) cancelBtn.hidden = true;
-        saveNowBtn.hidden = true; confirmBtn.hidden = true; retryBtn.hidden = false;
-        actionsEl.hidden = false;
-        btn.disabled = false;
-      } else if (data.status === 'ready') {
-        isPausedState = false;
-        setState('Ready! Starting save dialog…', 100, 'is-done');
-        const dlUrl = '/api/server-download/file/' + encodeURIComponent(activeJobId) + (activeToken ? ('?token=' + encodeURIComponent(activeToken)) : '');
-        saveNowBtn.href = dlUrl;
-        saveNowBtn.download = data.filename || FILE_NAME || 'download';
-        if (pauseBtn) pauseBtn.hidden = true;
-        if (cancelBtn) cancelBtn.hidden = true;
-        saveNowBtn.hidden = false;
-        confirmBtn.hidden = false;
-        retryBtn.hidden = true;
-        actionsEl.hidden = false;
-        triggerNativeSave(dlUrl, data.filename || FILE_NAME);
-        showToast('Save dialog triggered! Click "Done Saving" once finished.');
-        btn.disabled = false;
-      } else if (data.status === 'completed') {
-        isPausedState = false;
-        setState('Download completed ✓', 100, 'is-done');
-        actionsEl.hidden = true;
-        btn.disabled = false;
-      } else if (data.status === 'failed' || data.status === 'expired') {
-        isPausedState = false;
-        setState('Server download failed: ' + (data.error || data.status), data.progress || 0, 'is-err');
-        if (pauseBtn) pauseBtn.hidden = true;
-        if (cancelBtn) cancelBtn.hidden = true;
-        saveNowBtn.hidden = true;
-        confirmBtn.hidden = true;
-        retryBtn.hidden = false;
-        actionsEl.hidden = false;
-        btn.disabled = false;
-      } else {
-        pollTimer = setTimeout(poll, 1200);
-      }
-    } catch (_) {
-      pollTimer = setTimeout(poll, 1800);
-    }
-  }
-  async function start() {
-    clearTimeout(pollTimer);
-    panel.hidden = false;
-    actionsEl.hidden = true;
-    btn.disabled = true;
-    setState('Starting server-side download…', 1, '');
-    bytesEl.textContent = '0 MB / …';
-    speedEl.textContent = '—';
-    etaEl.textContent = 'ETA: —';
-    try {
-      const r = await fetch('/api/server-download/start', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ short_code: SHORT_CODE }),
-      });
-      const data = await r.json();
-      if (!r.ok) {
-        setState(data.detail || 'Could not start server download', 0, 'is-err');
-        retryBtn.hidden = false;
-        saveNowBtn.hidden = true;
-        confirmBtn.hidden = true;
-        actionsEl.hidden = false;
-        btn.disabled = false;
-        return;
-      }
-      activeJobId = data.job_id;
-      activeToken = data.token || '';
-      poll();
-    } catch (err) {
-      setState('Network error starting server download', 0, 'is-err');
-      retryBtn.hidden = false;
-      saveNowBtn.hidden = true;
-      confirmBtn.hidden = true;
-      actionsEl.hidden = false;
-      btn.disabled = false;
-    }
-  }
-
-  async function togglePause() {
-    if (!activeJobId) return;
-    const action = isPausedState ? 'resume' : 'pause';
-    if (pauseBtn) pauseBtn.disabled = true;
-    try {
-      const r = await fetch('/api/server-download/' + action + '/' + encodeURIComponent(activeJobId), {
-        method: 'POST',
-        headers: activeToken ? { 'X-DL-Token': activeToken } : {},
-      });
-      if (r.ok) {
-        const data = await r.json();
-        isPausedState = (data.status === 'paused');
-        if (pauseBtn) pauseBtn.textContent = isPausedState ? '▶ Resume' : '⏸ Pause';
-        showToast(isPausedState ? 'Server download paused' : 'Server download resumed');
-        clearTimeout(pollTimer);
-        poll();
-      }
-    } catch (_) {
-      showToast('Failed to ' + action + ' download');
-    } finally {
-      if (pauseBtn) pauseBtn.disabled = false;
-    }
-  }
-  async function cancelDownload() {
-    if (!activeJobId) return;
-    clearTimeout(pollTimer);
-    if (cancelBtn) cancelBtn.disabled = true;
-    if (pauseBtn) pauseBtn.hidden = true;
-    try {
-      await fetch('/api/server-download/cancel/' + encodeURIComponent(activeJobId), {
-        method: 'POST',
-        headers: activeToken ? { 'X-DL-Token': activeToken } : {},
-      });
-      isPausedState = false;
-      setState('✕ Download cancelled', 0, 'is-err');
-      speedEl.textContent = '—';
-      etaEl.textContent = 'Cancelled';
-      if (cancelBtn) cancelBtn.hidden = true;
-      retryBtn.hidden = false;
-      actionsEl.hidden = false;
-      btn.disabled = false;
-      showToast('Server download cancelled');
-    } catch (_) {
-      showToast('Failed to cancel download');
-    } finally {
-      if (cancelBtn) cancelBtn.disabled = false;
-    }
-  }
-
-  btn.addEventListener('click', start);
-  retryBtn.addEventListener('click', start);
-  confirmBtn.addEventListener('click', confirmCleanup);
-  pauseBtn?.addEventListener('click', togglePause);
-  cancelBtn?.addEventListener('click', cancelDownload);
-})();
 </script>
 
 
@@ -9186,6 +9012,329 @@ document.getElementById('tvCodeInput')?.addEventListener('keydown', (e) => {
 document.getElementById('tvModal')?.addEventListener('click', (e) => {
   if (e.target.id === 'tvModal') closeTVModal();
 });
+</script>
+
+
+<script>
+(function initPlayitGestures() {
+  const stage = document.getElementById('playerWrapper');
+  const mp = document.getElementById('moviPlayer');
+  if (!stage || !mp) return;
+
+  /* Create HUD & double-tap seek indicators cleanly inside player stage */
+  const hud = document.createElement('div');
+  hud.className = 'plx-hud';
+  hud.id = 'plxHud';
+  hud.innerHTML =
+    '<div class="plx-hud-ico" id="plxHudIco">🔊</div>' +
+    '<div class="plx-hud-val" id="plxHudVal">100%</div>' +
+    '<div class="plx-hud-bar" id="plxHudBar"><div class="plx-hud-fill" id="plxHudFill"></div></div>' +
+    '<div class="plx-hud-sub" id="plxHudSub" style="display:none"></div>';
+  stage.appendChild(hud);
+
+  const dtLeft = document.createElement('div');
+  dtLeft.className = 'plx-dt left';
+  dtLeft.innerHTML = '<span style="font-size:20px">⏪</span><span id="plxDtLVal">-10s</span>';
+  stage.appendChild(dtLeft);
+
+  const dtRight = document.createElement('div');
+  dtRight.className = 'plx-dt right';
+  dtRight.innerHTML = '<span style="font-size:20px">⏩</span><span id="plxDtRVal">+10s</span>';
+  stage.appendChild(dtRight);
+
+  const hudIco = document.getElementById('plxHudIco');
+  const hudVal = document.getElementById('plxHudVal');
+  const hudBar = document.getElementById('plxHudBar');
+  const hudFill = document.getElementById('plxHudFill');
+  const hudSub = document.getElementById('plxHudSub');
+  const dtLVal = document.getElementById('plxDtLVal');
+  const dtRVal = document.getElementById('plxDtRVal');
+
+  let hudTimer = null;
+  let dtLTimer = null;
+  let dtRTimer = null;
+  let dtLAcc = 0;
+  let dtRAcc = 0;
+
+  /* Persistent volume (0..2.0 => 0%..200%) & brightness (0.25..1.50) */
+  let virtualVol = 1.0;
+  let brightness = 1.0;
+  try {
+    const sv = parseFloat(localStorage.getItem('plx_vol_v1'));
+    if (!Number.isNaN(sv) && sv >= 0 && sv <= 2.0) virtualVol = sv;
+    const sb = parseFloat(localStorage.getItem('plx_bri_v1'));
+    if (!Number.isNaN(sb) && sb >= 0.25 && sb <= 1.5) brightness = sb;
+  } catch (_) {}
+
+  /* Web Audio API GainNode boost (>100% up to 200%) with limiter to prevent clipping */
+  let audioCtx = null;
+  let boostGain = null;
+  let boostBoundEl = null;
+
+  function getActiveMediaEl() {
+    try {
+      const sr = mp.shadowRoot;
+      const v = sr ? sr.querySelector('video, audio') : null;
+      return v || mp;
+    } catch (_) {
+      return mp;
+    }
+  }
+
+  function ensureBoostNode(mediaEl) {
+    if (!mediaEl || !(mediaEl instanceof HTMLMediaElement)) return false;
+    try {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return false;
+        audioCtx = new AC();
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      if (boostBoundEl === mediaEl && boostGain) return true;
+      const src = audioCtx.createMediaElementSource(mediaEl);
+      const comp = audioCtx.createDynamicsCompressor();
+      comp.threshold.value = -6;
+      comp.knee.value = 12;
+      comp.ratio.value = 6;
+      comp.attack.value = 0.004;
+      comp.release.value = 0.12;
+      boostGain = audioCtx.createGain();
+      boostGain.gain.value = 1.0;
+      src.connect(boostGain);
+      boostGain.connect(comp);
+      comp.connect(audioCtx.destination);
+      boostBoundEl = mediaEl;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function applyVolume(v) {
+    virtualVol = Math.max(0, Math.min(2.0, v));
+    try { localStorage.setItem('plx_vol_v1', String(virtualVol.toFixed(2))); } catch (_) {}
+    const nativeEl = getActiveMediaEl();
+    if (virtualVol <= 1.0) {
+      try { mp.volume = virtualVol; } catch (_) {}
+      try { if (nativeEl !== mp) nativeEl.volume = virtualVol; } catch (_) {}
+      try { mp.muted = virtualVol <= 0.001; } catch (_) {}
+      if (boostGain) {
+        try { boostGain.gain.value = 1.0; } catch (_) {}
+      }
+    } else {
+      try { mp.muted = false; mp.volume = 1.0; } catch (_) {}
+      try { if (nativeEl !== mp) { nativeEl.muted = false; nativeEl.volume = 1.0; } } catch (_) {}
+      if (ensureBoostNode(nativeEl) && boostGain) {
+        try { boostGain.gain.value = virtualVol; } catch (_) {}
+      }
+    }
+  }
+
+  function applyBrightness(b) {
+    brightness = Math.max(0.25, Math.min(1.5, b));
+    try { localStorage.setItem('plx_bri_v1', String(brightness.toFixed(2))); } catch (_) {}
+    mp.style.filter = Math.abs(brightness - 1.0) < 0.02 ? '' : ('brightness(' + brightness.toFixed(2) + ')');
+  }
+
+  function fmtTime(sec) {
+    sec = Math.max(0, Math.floor(sec || 0));
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    const p = (n) => String(n).padStart(2, '0');
+    return h > 0 ? (h + ':' + p(m) + ':' + p(s)) : (p(m) + ':' + p(s));
+  }
+
+  function showHud(opts) {
+    clearTimeout(hudTimer);
+    hudIco.textContent = opts.icon || '🔊';
+    hudVal.textContent = opts.text || '';
+    hudVal.className = 'plx-hud-val' + (opts.boost ? ' is-boost' : '');
+    if (typeof opts.pct === 'number') {
+      hudBar.style.display = 'block';
+      hudFill.style.width = Math.max(0, Math.min(100, opts.pct)) + '%';
+      hudFill.className = 'plx-hud-fill' + (opts.boost ? ' is-boost' : '');
+    } else {
+      hudBar.style.display = 'none';
+    }
+    if (opts.sub) {
+      hudSub.style.display = 'block';
+      hudSub.textContent = opts.sub;
+    } else {
+      hudSub.style.display = 'none';
+    }
+    hud.classList.add('on');
+    hudTimer = setTimeout(() => hud.classList.remove('on'), opts.holdMs || 950);
+  }
+
+  function showVolHud() {
+    const pct = Math.round(virtualVol * 100);
+    const isBoost = pct > 100;
+    showHud({
+      icon: pct === 0 ? '🔇' : (isBoost ? '🔊' : (pct < 40 ? '🔈' : '🔉')),
+      text: pct + '%' + (isBoost ? ' BOOST' : ''),
+      pct: (pct / 200) * 100,
+      boost: isBoost,
+      sub: isBoost ? 'Volume Boost active' : ''
+    });
+  }
+
+  function showBriHud() {
+    const pct = Math.round(brightness * 100);
+    showHud({
+      icon: pct < 60 ? '🌙' : '☀️',
+      text: pct + '%',
+      pct: ((brightness - 0.25) / 1.25) * 100,
+      boost: false,
+      sub: 'Brightness'
+    });
+  }
+
+  function flashSeek(dir, deltaSec) {
+    const cur = Number(mp.currentTime || 0);
+    const dur = Number(mp.duration || 0);
+    const target = Math.max(0, dur > 0 ? Math.min(dur - 0.2, cur + deltaSec) : (cur + deltaSec));
+    try { mp.currentTime = target; } catch (_) {}
+    if (dir === 'left') {
+      clearTimeout(dtLTimer);
+      dtLAcc += Math.abs(deltaSec);
+      dtLVal.textContent = '-' + dtLAcc + 's';
+      dtLeft.classList.remove('on');
+      void dtLeft.offsetWidth;
+      dtLeft.classList.add('on');
+      dtLTimer = setTimeout(() => { dtLeft.classList.remove('on'); dtLAcc = 0; }, 750);
+    } else {
+      clearTimeout(dtRTimer);
+      dtRAcc += Math.abs(deltaSec);
+      dtRVal.textContent = '+' + dtRAcc + 's';
+      dtRight.classList.remove('on');
+      void dtRight.offsetWidth;
+      dtRight.classList.add('on');
+      dtRTimer = setTimeout(() => { dtRight.classList.remove('on'); dtRAcc = 0; }, 750);
+    }
+  }
+
+  function isInteractiveTarget(el) {
+    if (!el || !el.closest) return false;
+    return !!el.closest('button, a, input, select, textarea, .v175-bar, .v175-pop, .p4u-top, .tv-modal, #audioPop, #subPop, #speedPop, #qualPop');
+  }
+
+  /* Touch gestures: left vertical = brightness, right vertical = volume (up to 200%), horizontal = seek */
+  let tStartX = 0, tStartY = 0, tStartTime = 0;
+  let gestureMode = ''; // '', 'vol', 'bri', 'seek'
+  let gStartVol = 1.0, gStartBri = 1.0, gStartSeek = 0, gTargetSeek = 0;
+  let lastTapTime = 0, lastTapSide = '';
+
+  stage.addEventListener('touchstart', (e) => {
+    if (!e.touches || e.touches.length !== 1) { gestureMode = ''; return; }
+    if (isInteractiveTarget(e.target)) { gestureMode = ''; return; }
+    const t = e.touches[0];
+    tStartX = t.clientX;
+    tStartY = t.clientY;
+    tStartTime = Date.now();
+    gestureMode = '';
+    gStartVol = virtualVol;
+    gStartBri = brightness;
+    gStartSeek = Number(mp.currentTime || 0);
+    gTargetSeek = gStartSeek;
+  }, { passive: true });
+
+  stage.addEventListener('touchmove', (e) => {
+    if (!e.touches || e.touches.length !== 1 || tStartTime === 0) return;
+    if (isInteractiveTarget(e.target)) return;
+    const t = e.touches[0];
+    const dx = t.clientX - tStartX;
+    const dy = t.clientY - tStartY;
+    const rect = stage.getBoundingClientRect();
+    if (!gestureMode) {
+      if (Math.abs(dx) < 14 && Math.abs(dy) < 14) return;
+      if (Math.abs(dx) > Math.abs(dy) * 1.25) {
+        gestureMode = 'seek';
+      } else {
+        gestureMode = (tStartX - rect.left) >= rect.width * 0.5 ? 'vol' : 'bri';
+      }
+    }
+    if (e.cancelable) e.preventDefault();
+    if (gestureMode === 'vol') {
+      const delta = (-dy / Math.max(180, rect.height * 0.72)) * 2.0;
+      applyVolume(gStartVol + delta);
+      showVolHud();
+    } else if (gestureMode === 'bri') {
+      const delta = (-dy / Math.max(180, rect.height * 0.72)) * 1.25;
+      applyBrightness(gStartBri + delta);
+      showBriHud();
+    } else if (gestureMode === 'seek') {
+      const dur = Number(mp.duration || 0);
+      if (dur > 0) {
+        const deltaSec = (dx / Math.max(220, rect.width)) * Math.min(240, Math.max(90, dur * 0.25));
+        gTargetSeek = Math.max(0, Math.min(dur - 0.5, gStartSeek + deltaSec));
+        const diff = Math.round(gTargetSeek - gStartSeek);
+        const sign = diff >= 0 ? '+' : '-';
+        showHud({
+          icon: diff >= 0 ? '⏩' : '⏪',
+          text: fmtTime(gTargetSeek),
+          sub: sign + fmtTime(Math.abs(diff)),
+          pct: (gTargetSeek / dur) * 100,
+          boost: false,
+          holdMs: 700
+        });
+      }
+    }
+  }, { passive: false });
+
+  stage.addEventListener('touchend', (e) => {
+    if (gestureMode === 'seek') {
+      try { mp.currentTime = gTargetSeek; } catch (_) {}
+      gestureMode = '';
+      tStartTime = 0;
+      return;
+    }
+    if (gestureMode === '' && tStartTime > 0 && Date.now() - tStartTime < 260 && !isInteractiveTarget(e.target)) {
+      const now = Date.now();
+      const rect = stage.getBoundingClientRect();
+      const side = (tStartX - rect.left) >= rect.width * 0.5 ? 'right' : 'left';
+      if (now - lastTapTime < 310 && lastTapSide === side) {
+        flashSeek(side, side === 'right' ? 10 : -10);
+        lastTapTime = 0;
+      } else {
+        lastTapTime = now;
+        lastTapSide = side;
+      }
+    }
+    gestureMode = '';
+    tStartTime = 0;
+  }, { passive: true });
+
+  /* Desktop keyboard: ArrowUp/ArrowDown volume 0-200%, ArrowLeft/ArrowRight skip -10s/+10s */
+  window.addEventListener('keydown', (e) => {
+    const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (document.documentElement.classList.contains('tv-mode')) return;
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      applyVolume(virtualVol + 0.05);
+      showVolHud();
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      applyVolume(virtualVol - 0.05);
+      showVolHud();
+    } else if (e.key === 'ArrowRight' || e.key === 'l' || e.key === 'L') {
+      e.preventDefault();
+      flashSeek('right', 10);
+    } else if (e.key === 'ArrowLeft' || e.key === 'j' || e.key === 'J') {
+      e.preventDefault();
+      flashSeek('left', -10);
+    }
+  });
+
+  /* Expose helpers cleanly if UI buttons want to call them */
+  window.__plxSetVolume = (v) => { applyVolume(v); showVolHud(); };
+  window.__plxGetVolume = () => virtualVol;
+  window.__plxSkip = (sec) => flashSeek(sec >= 0 ? 'right' : 'left', sec);
+  if (Math.abs(brightness - 1.0) >= 0.02) applyBrightness(brightness);
+})();
 </script>
 
 {% endblock %}

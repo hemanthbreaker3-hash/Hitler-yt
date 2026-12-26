@@ -35,6 +35,8 @@ class SessionManager:
         self.proxies: list[dict] = []
         self._proxy_rotate_lock = asyncio.Lock()
         self.proxy_workers: list[Client] = []
+        self.panel_user_client: Optional[Client] = None
+        self.panel_user_meta: dict = {}
         self._started = False
 
     def prepare_bot(self):
@@ -94,8 +96,8 @@ class SessionManager:
                         api_hash=settings.API_HASH,
                         session_string=session_str,
                         in_memory=True,
-                        workers=64,
-                        max_concurrent_transmissions=64,
+                        workers=128,
+                        max_concurrent_transmissions=128,
                         no_updates=True,
                         **kwargs,
                     )
@@ -119,6 +121,7 @@ class SessionManager:
 
         # 2. Start all saved helper bot tokens from MongoDB (added via /addbots) and optional HELPER_BOT_TOKENS env
         await self.load_saved_helper_bots()
+        await self.load_saved_panel_session()
 
         # 3. Start dedicated parallel proxy worker lanes for faster streaming & downloading
         await self._rebuild_proxy_workers()
@@ -225,8 +228,8 @@ class SessionManager:
             api_hash=settings.API_HASH,
             bot_token=tok,
             in_memory=True,
-            workers=64,
-            max_concurrent_transmissions=64,
+            workers=128,
+            max_concurrent_transmissions=128,
             no_updates=True,
             proxy=to_pyrogram_proxy(proxy_doc),
         )
@@ -586,9 +589,160 @@ class SessionManager:
         self._index = (self._index + 1) % len(clients)
         return client
 
+
+    # ---------------- Panel Session String (Full-Speed Download & Streaming) ---------------- #
+    @staticmethod
+    def _mask_session_string(raw: str) -> str:
+        s = (raw or "").strip()
+        if len(s) <= 14:
+            return "***"
+        return f"{s[:8]}…{s[-6:]}"
+
+    def get_panel_session_status(self) -> dict:
+        c = self.panel_user_client
+        connected = bool(c is not None and getattr(c, "is_connected", False))
+        meta = dict(self.panel_user_meta or {})
+        meta["connected"] = connected
+        meta["configured"] = bool(meta.get("masked"))
+        try:
+            import cbcrypto  # noqa: F401
+            meta["engine"] = "cbgram + cbcrypto (128 workers)"
+        except Exception:
+            meta["engine"] = "cbgram (128 workers)"
+        return meta
+
+    async def load_saved_panel_session(self) -> None:
+        try:
+            doc = await db.settings.find_one({"key": "user_session_string"}) or {}
+            raw = str(doc.get("value") or "").strip()
+            if not raw:
+                return
+            await self.apply_panel_session_string(raw, persist=False)
+        except Exception as exc:
+            logger.warning("Failed loading saved panel session string: %s", exc)
+
+    async def apply_panel_session_string(self, session_str: str, persist: bool = True) -> dict:
+        raw = (session_str or "").strip().strip("'\"")
+        if len(raw) < 40 or any(ch.isspace() for ch in raw):
+            return {"ok": False, "error": "Invalid session string format. Paste a single-line Pyrogram/cbgram session string."}
+
+        # Test & start new user client (direct first for max speed, proxy fallback only if needed)
+        new_client = None
+        last_err = None
+        for attempt in range(2):
+            proxy_doc = None if attempt == 0 else self._next_proxy()
+            kwargs = {"proxy": to_pyrogram_proxy(proxy_doc)} if proxy_doc else {}
+            try:
+                cand = Client(
+                    name=f"panel_user_speed_{int(time.time())}",
+                    api_id=settings.API_ID,
+                    api_hash=settings.API_HASH,
+                    session_string=raw,
+                    in_memory=True,
+                    workers=128,
+                    max_concurrent_transmissions=128,
+                    no_updates=True,
+                    **kwargs,
+                )
+                await cand.start()
+                me = await cand.get_me()
+                new_client = (cand, me, proxy_doc)
+                break
+            except Exception as exc:
+                last_err = exc
+                if attempt == 0 and not self.proxies:
+                    break
+
+        if new_client is None:
+            return {"ok": False, "error": f"Could not connect session string: {last_err}"}
+
+        cand, me, used_proxy = new_client
+        # Stop previous panel user client cleanly
+        old = self.panel_user_client
+        if old is not None:
+            self.clients = [c for c in self.clients if c is not old]
+            try:
+                await old.stop()
+            except Exception:
+                pass
+
+        setattr(cand, "_assigned_proxy", used_proxy)
+        setattr(cand, "_is_panel_user_session", True)
+        self.panel_user_client = cand
+        is_prem = bool(getattr(me, "is_premium", False))
+        name = " ".join(p for p in [getattr(me, "first_name", "") or "", getattr(me, "last_name", "") or ""] if p).strip() or "User"
+        dc_id = getattr(me, "dc_id", None) or getattr(getattr(cand, "storage", None), "dc_id", None) or "?"
+        meta = {
+            "user_id": getattr(me, "id", None),
+            "name": name,
+            "username": getattr(me, "username", "") or "",
+            "is_premium": is_prem,
+            "dc_id": dc_id,
+            "masked": self._mask_session_string(raw),
+            "updated_at": datetime.datetime.utcnow().isoformat(),
+        }
+        self.panel_user_meta = meta
+
+        # Place active user session FIRST in streaming pool (highest priority for speed!)
+        self.clients = [c for c in self.clients if c is not cand]
+        self.clients.insert(0, cand)
+        try:
+            invalidate_media_target_cache()
+        except Exception:
+            pass
+
+        if persist:
+            try:
+                await db.settings.update_one(
+                    {"key": "user_session_string"},
+                    {"$set": {"value": raw, "meta": meta, "updated_at": datetime.datetime.utcnow()}},
+                    upsert=True,
+                )
+            except Exception as exc:
+                logger.warning("Failed persisting panel session string: %s", exc)
+
+        logger.info(
+            "Panel user session active: %s (@%s) dc=%s premium=%s",
+            meta["name"], meta["username"] or "-", meta["dc_id"], is_prem,
+        )
+        return {"ok": True, **meta}
+
+    async def remove_panel_session_string(self) -> None:
+        old = self.panel_user_client
+        self.panel_user_client = None
+        self.panel_user_meta = {}
+        if old is not None:
+            self.clients = [c for c in self.clients if c is not old]
+            try:
+                await old.stop()
+            except Exception:
+                pass
+        try:
+            await db.settings.delete_one({"key": "user_session_string"})
+        except Exception:
+            pass
+        try:
+            invalidate_media_target_cache()
+        except Exception:
+            pass
+
+    async def test_panel_session_string(self) -> dict:
+        c = self.panel_user_client
+        if c is None or not getattr(c, "is_connected", False):
+            return {"ok": False, "error": "No active session string connected."}
+        t0 = time.monotonic()
+        try:
+            me = await c.get_me()
+            ms = int((time.monotonic() - t0) * 1000)
+            is_prem = bool(getattr(me, "is_premium", False))
+            self.panel_user_meta["is_premium"] = is_prem
+            return {"ok": True, "ping_ms": ms, "is_premium": is_prem, **self.panel_user_meta}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
     def get_all_clients(self) -> List[Client]:
         result: List[Client] = []
-        for client in [*self.clients, *self.helper_bots.values(), self.bot_client]:
+        for client in ([self.panel_user_client] if self.panel_user_client is not None else []) + [*self.clients, *self.helper_bots.values(), self.bot_client]:
             if client is not None and getattr(client, "is_connected", False) and all(client is not x for x in result):
                 result.append(client)
         return result

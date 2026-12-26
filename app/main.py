@@ -46,17 +46,6 @@ from app.analytics import (
     start_analytics_flusher,
     stop_analytics_flusher,
 )
-from app.server_downloads import (
-    start_server_download,
-    get_server_download_status,
-    serve_server_download_file,
-    confirm_server_download,
-    pause_server_download,
-    resume_server_download,
-    cancel_server_download,
-    start_server_download_cleanup,
-    stop_server_download_cleanup,
-)
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 import asyncio
@@ -87,7 +76,6 @@ async def lifespan(app: FastAPI):
         await load_custom_settings()
         await seed_categories()
         start_analytics_flusher(db)
-        start_server_download_cleanup(db)
         # Background: fill landscape backdrops for existing catalog pages from TMDB
         async def _bg_backfill():
             try:
@@ -202,7 +190,6 @@ async def lifespan(app: FastAPI):
         await stop_dynu_updater()
         await stop_dynv6_updater()
         await stop_cloudflare_auto_tunnel()
-        await stop_server_download_cleanup()
         await stop_analytics_flusher(db)
         try:
             from app.bot.autobot import autobot_manager
@@ -1501,61 +1488,9 @@ async def internal_tg_stream(request: Request, chat_id: int, message_id: int):
 
 
 # ── Server-Side Download Endpoints ───────────────────────────────────────
-@app.post("/api/server-download/start")
-async def api_server_download_start(request: Request):
-    runtime = await get_settings()
-    if runtime.get("downloads_enabled") is False:
-        raise HTTPException(status_code=403, detail="Downloads are currently disabled")
-    try:
-        payload = await request.json()
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid JSON payload")
-    short_code = validate_short_code(str(payload.get("short_code") or ""))
-    file_data = await _get_file_cached(short_code)
-    if not file_data:
-        raise HTTPException(status_code=404, detail="File not found")
-    all_clients = session_manager.get_all_clients()
-    if not file_data.get("external_url") and not all_clients and session_manager.bot_client is None:
-        raise HTTPException(status_code=503, detail="Telegram sessions are unavailable")
-    return await start_server_download(
-        request=request,
-        db=db,
-        short_code=short_code,
-        file_data=file_data,
-        clients=all_clients,
-        bot_client=session_manager.bot_client,
-        chunk_size=settings.STREAM_CHUNK_SIZE,
-    )
 
 
-@app.get("/api/server-download/status/{job_id}")
-async def api_server_download_status(request: Request, job_id: str):
-    return await get_server_download_status(db, request, job_id)
 
-
-@app.api_route("/api/server-download/file/{job_id}", methods=["GET", "HEAD"])
-async def api_server_download_file(request: Request, job_id: str):
-    return await serve_server_download_file(db, request, job_id)
-
-
-@app.post("/api/server-download/confirm/{job_id}")
-async def api_server_download_confirm(request: Request, job_id: str):
-    return await confirm_server_download(db, request, job_id)
-
-
-@app.post("/api/server-download/pause/{job_id}")
-async def api_server_download_pause(request: Request, job_id: str):
-    return await pause_server_download(db, request, job_id)
-
-
-@app.post("/api/server-download/resume/{job_id}")
-async def api_server_download_resume(request: Request, job_id: str):
-    return await resume_server_download(db, request, job_id)
-
-
-@app.post("/api/server-download/cancel/{job_id}")
-async def api_server_download_cancel(request: Request, job_id: str):
-    return await cancel_server_download(db, request, job_id)
 
 
 

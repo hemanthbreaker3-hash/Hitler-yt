@@ -233,6 +233,7 @@ _awaiting_restore: set[int] = set()
 
 # /fspanel await states: user_id -> action
 _awaiting_fspanel: dict[int, str] = {}
+_awaiting_panel_session: set[int] = set()
 _awaiting_autoupdate: dict[int, dict] = {}
 _awaiting_button: dict[int, dict] = {}
 _pending_button_posts: dict[str, dict] = {}
@@ -4278,6 +4279,9 @@ def register_handlers(bot):
             return
         if raw_override is None and await _maybe_handle_proxy_input(client, message, user):
             return
+        if raw_override is None and user.id in _awaiting_panel_session and _is_admin_user(user.id):
+            await _handle_panel_session_text_input(client, message, user)
+            return
         if raw_override is None and user.id in _awaiting_fspanel and _is_admin_user(user.id):
             await _handle_fspanel_text_input(client, message, user)
             return
@@ -5206,9 +5210,155 @@ def register_handlers(bot):
         return await message.reply(reply + "\n\nOpen `/panel` and sign in with your configured credentials.")
 
     
+
+
+    # ---------------- Upgraded /panel with Live Session String Speed Config ---------------- #
+    async def _build_main_panel_home(base: str):
+        current_cf = (await get_active_cloudflare_url()) or "Auto-detecting..."
+        try:
+            vercel_doc = await settings_col.find_one({"key": "vercel_url"}) or {}
+            vercel_url = vercel_doc.get("value") or "Detected on first Vercel visit"
+        except Exception:
+            vercel_url = "—"
+        runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
+        fs_user = (runtime.get("filestore_bot_username") or "").strip().lstrip("@") or "(not set)"
+        st = session_manager.get_panel_session_status()
+        if st.get("connected"):
+            tier = "⭐ Telegram Premium (Full Speed)" if st.get("is_premium") else "Standard User Session"
+            uname = f"@{st['username']}" if st.get("username") else st.get("name", "User")
+            sess_line = f"{tier} · `{uname}` · DC{st.get('dc_id', '?')}"
+        else:
+            sess_line = "Not configured (using bot tokens only)"
+
+        text = (
+            "🔐 **HITLER YT · Control Panel**\n\n"
+            f"> ☁️ Media URL: `{current_cf}`\n"
+            f"> ▲ Website: `{vercel_url}`\n"
+            f"> 📦 FileStore: `@{fs_user}`\n"
+            f"> 🤖 Clients: `{len(session_manager.get_all_clients())}`\n"
+            f"> ⚡ Session: {sess_line}\n\n"
+            "**Quick Actions**\n"
+            "• Tap **Session String** below to enable high-speed downloads & streaming (Premium sessions get priority).\n"
+            "• `/fspanel` — FileStore admins, FSub, auto-delete\n"
+            "• `/addbots` — add helper bot tokens\n"
+            "• `/username` / `/password` — website panel login"
+        )
+        kb = _kb([
+            [build_button("⚡ Session String (Speed Boost)", callback_data="pnl:sess")],
+            [build_button("📦 FileStore /fspanel", callback_data="fsp:open")],
+            [build_button("🛠️ Open Website Panel", url=f"{base}/panel")],
+            [build_button("🔄 Refresh Panel", callback_data="pnl:home")],
+        ])
+        return text, kb
+
+    def _build_session_panel():
+        st = session_manager.get_panel_session_status()
+        if st.get("connected"):
+            tier = "⭐ **Telegram Premium** (priority lane active)" if st.get("is_premium") else "Standard User Account (priority lane active)"
+            uname = f"@{st['username']}" if st.get("username") else "—"
+            text = (
+                "⚡ **HITLER YT · Session String**\n\n"
+                "> Status: ✅ **Connected**\n"
+                f"> Account: `{st.get('name', 'User')}` ({uname})\n"
+                f"> Tier: {tier}\n"
+                f"> Data Center: `DC{st.get('dc_id', '?')}`\n"
+                f"> Key: `{st.get('masked', '***')}`\n\n"
+                f"All downloads and streaming automatically prioritize this session on **{st.get('engine', 'cbgram (128 workers)')}** for maximum speed."
+            )
+            kb = _kb([
+                [build_button("🧪 Test Ping & Status", callback_data="pnl:sess_test")],
+                [build_button("🔄 Replace Session String", callback_data="pnl:sess_set")],
+                [build_button("🗑 Remove Session String", callback_data="pnl:sess_del")],
+                [build_button("⬅ Back to /panel", callback_data="pnl:home")],
+            ])
+        else:
+            text = (
+                "⚡ **HITLER YT · Session String**\n\n"
+                "> Status: ❌ **Not configured**\n\n"
+                "Add a cbgram user **Session String** to boost download & streaming speed across the entire website.\n"
+                "If the account has **Telegram Premium**, it automatically receives top-priority MTProto lanes for faster HD/4K streaming.\n\n"
+                "🔒 Your message containing the session string is deleted immediately after saving."
+            )
+            kb = _kb([
+                [build_button("➕ Add Session String", callback_data="pnl:sess_set")],
+                [build_button("⬅ Back to /panel", callback_data="pnl:home")],
+            ])
+        return text, kb
+
+    async def _handle_panel_session_text_input(client, message: Message, user):
+        _awaiting_panel_session.discard(user.id)
+        raw = (message.text or "").strip()
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        if raw.lower() in ("/cancel", "cancel"):
+            txt, kb = _build_session_panel()
+            return await client.send_message(message.chat.id, "Cancelled.\n\n" + txt, reply_markup=kb)
+
+        status_msg = await client.send_message(message.chat.id, "⏳ Connecting & verifying session string…")
+        res = await session_manager.apply_panel_session_string(raw, persist=True)
+        if not res.get("ok"):
+            return await status_msg.edit_text(
+                f"❌ **Session string failed**\n\n`{res.get('error', 'Unknown error')}`",
+                reply_markup=_kb([
+                    [build_button("🔄 Try Again", callback_data="pnl:sess_set")],
+                    [build_button("⬅ Back to /panel", callback_data="pnl:home")],
+                ]),
+            )
+        txt, kb = _build_session_panel()
+        await status_msg.edit_text("✅ **Session string saved & active!**\n\n" + txt, reply_markup=kb)
+
+    @bot.on_callback_query(filters.regex(r"^pnl:"))
+    async def panel_callback_handler(client, cq):
+        user = cq.from_user
+        await refresh_runtime_admin_cache()
+        if not user or not _is_admin_user(user.id):
+            return await cq.answer("🚫 Admins only.", show_alert=True)
+        action = (cq.data or "").split(":", 1)[1]
+        try:
+            web_base = (await get_active_website_url()) or settings.BASE_URL
+            base = str(web_base or "").rstrip("/") or "https://example.com"
+        except Exception:
+            base = str(getattr(settings, "BASE_URL", "") or "").rstrip("/") or "https://example.com"
+
+        if action == "home":
+            _awaiting_panel_session.discard(user.id)
+            txt, kb = await _build_main_panel_home(base)
+            await cq.message.edit_text(txt, reply_markup=kb)
+            return await cq.answer("Refreshed")
+        if action == "sess":
+            _awaiting_panel_session.discard(user.id)
+            txt, kb = _build_session_panel()
+            await cq.message.edit_text(txt, reply_markup=kb)
+            return await cq.answer()
+        if action == "sess_set":
+            _awaiting_panel_session.add(user.id)
+            await cq.message.edit_text(
+                "📥 **Send your Session String**\n\n"
+                "Paste a single-line cbgram user session string below.\n"
+                "• Your message will be **deleted immediately** after reading.\n"
+                "• If it is a **Telegram Premium** account, full-speed priority streaming activates automatically.\n\n"
+                "Send `/cancel` or tap Cancel to go back.",
+                reply_markup=_kb([[build_button("✖ Cancel", callback_data="pnl:sess")]]),
+            )
+            return await cq.answer()
+        if action == "sess_test":
+            res = await session_manager.test_panel_session_string()
+            if not res.get("ok"):
+                return await cq.answer(f"Failed: {res.get('error', 'error')}"[:180], show_alert=True)
+            tier = "Premium ⭐" if res.get("is_premium") else "Standard"
+            return await cq.answer(f"✅ Active · {res['ping_ms']} ms · {tier}", show_alert=True)
+        if action == "sess_del":
+            await session_manager.remove_panel_session_string()
+            txt, kb = _build_session_panel()
+            await cq.message.edit_text("🗑 **Session string removed.**\n\n" + txt, reply_markup=kb)
+            return await cq.answer("Removed")
+        return await cq.answer()
+
     @bot.on_message(filters.command("panel") & filters.private)
     async def panel_command_handler(client, message: Message):
-        """Website control panel + quick FileStore panel link (admins)."""
+        """Main control panel with live Session String speed boost configuration (admins)."""
         user = message.from_user
         if not user or user.is_bot:
             return
@@ -5220,31 +5370,8 @@ def register_handlers(bot):
             base = str(web_base or "").rstrip("/") or "https://example.com"
         except Exception:
             base = str(getattr(settings, "BASE_URL", "") or "").rstrip("/") or "https://example.com"
-        current_cf = (await get_active_cloudflare_url()) or "Auto-detecting..."
-        try:
-            vercel_doc = await settings_col.find_one({"key": "vercel_url"}) or {}
-            vercel_url = vercel_doc.get("value") or "Detected on first Vercel visit"
-        except Exception:
-            vercel_url = "—"
-        runtime = await db.site_settings.find_one({"_id": "runtime"}) or {}
-        fs_user = (runtime.get("filestore_bot_username") or "").strip().lstrip("@") or "*(not set)*"
-        await message.reply(
-            "🔐 **HITLER YT · Control Panel**\n\n"
-            f"> ☁️ ngrok media URL: `{current_cf}`\n"
-            f"> ▲ Vercel website: `{vercel_url}`\n"
-            f"> 📦 FileStore bot: `@{fs_user}`\n"
-            f"> 🤖 Clients: `{len(session_manager.get_all_clients())}`\n\n"
-            "**Commands**\n"
-            "• `/fspanel` — FileStore admins, FSub channels, auto-delete\n"
-            "• `/filestore @Bot` — set FileStore bot\n"
-            "• `/addbots` — helper bot tokens\n"
-            "• `/username` / `/password` — panel login\n\n"
-            "Open the website dashboard for pages, groups, and buttons.",
-            reply_markup=_kb([
-                [build_button("🛠️ Open Website Panel", url=f"{base}/panel")],
-                [build_button("📦 FileStore /fspanel", callback_data="fsp:open")],
-            ]),
-        )
+        txt, kb = await _build_main_panel_home(base)
+        await message.reply(txt, reply_markup=kb)
 
 
     @bot.on_message(filters.command(["categories", "edit", "manage"]))
@@ -8096,7 +8223,7 @@ def register_handlers(bot):
             work = tempfile.mkdtemp(prefix="hyt_restore_")
             zip_path = os.path.join(work, "upload.zip")
 
-            # Pyrogram/cbgram: download to an explicit path
+            # cbgram: download to an explicit path
             downloaded = await client.download_media(message, file_name=zip_path)
             if not downloaded:
                 # Fallback: download into work dir

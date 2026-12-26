@@ -404,12 +404,6 @@ async def collect_traffic_snapshot(db, active_clients: int = 0) -> dict[str, Any
     except Exception:
         pass
 
-    active_server_downloads = await _safe_count(
-        db.server_downloads,
-        {"status": {"$in": ["queued", "downloading", "ready", "transferring"]}},
-    )
-    completed_server_downloads = await _safe_count(db.server_downloads, {"status": "completed"})
-
     # MongoDB dbStats
     db_stats: dict[str, Any] = {}
     try:
@@ -451,8 +445,6 @@ async def collect_traffic_snapshot(db, active_clients: int = 0) -> dict[str, Any
             "files": total_files,
             "catalog_pages": total_catalog_pages,
             "playback_views": total_views,
-            "active_server_downloads": active_server_downloads,
-            "completed_server_downloads": completed_server_downloads,
             "active_clients": active_clients,
         },
         "system": sys_info,
@@ -528,7 +520,6 @@ def render_traffic_page(snap: dict[str, Any], page: int = 1) -> tuple[str, int]:
             f"📤 <b>Network TX:</b> <code>{_format_bytes(s['net_tx_bytes'])}</code>\n"
             f"━━━━━━━━━━━━━━━━━━\n"
             f"🤖 <b>Active TG Clients:</b> <code>{c['active_clients']}</code>\n"
-            f"⬇️ <b>Server Downloads:</b> <code>{c['active_server_downloads']}</code> active · <code>{c['completed_server_downloads']}</code> done\n"
             f"⏱ <b>Process Uptime:</b> <code>{_format_uptime(s['uptime_sec'])}</code>\n"
             f"🕒 <i>Updated: {ts}</i>"
         )

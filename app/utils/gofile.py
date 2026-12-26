@@ -528,8 +528,8 @@ async def get_gofile_download_headers(db=None, *, force_new_guest: bool = False)
 
 def register_gofile_command(bot, *, db, is_admin_user) -> None:
     """Register admin-only `/gofile [api_token|clear]` command on the Pyrogram bot."""
-    from pyrogram import filters
-    from pyrogram.enums import ParseMode
+    from cbgram import filters
+    from cbgram.enums import ParseMode
 
     @bot.on_message(filters.command("gofile") & filters.private)
     async def cmd_gofile(client, message):
