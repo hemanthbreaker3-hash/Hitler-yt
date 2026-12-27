@@ -6,34 +6,34 @@
 <style>
   .detail{display:block;margin-top:12px}
   .meta{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
-  .meta span{background:rgba(13,20,36,.84);backdrop-filter:blur(10px);border:1px solid var(--line-strong);padding:6px 13px;border-radius:10px;color:#e2e8f0;font-family:var(--font-ui);font-size:12px;font-weight:600}
+  .meta span{background:rgba(16,20,32,.78);backdrop-filter:blur(10px);border:1px solid var(--line-strong);padding:6px 13px;border-radius:10px;color:#e2e8f0;font-family:var(--font-ui);font-size:12px;font-weight:600}
   .meta span.meta-rating{background:rgba(16,185,129,.18);border-color:rgba(52,211,153,.45);color:#6ee7b7}
-  .meta span.meta-views{background:rgba(56,189,248,.16);border-color:rgba(56,189,248,.42);color:#bae6fd}
+  .meta span.meta-views{background:rgba(255,144,0,.14);border-color:rgba(255,144,0,.38);color:#ffd699}
   .hero-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
-  .hero-cta-watch{background:linear-gradient(135deg,var(--accent),#ff5500)!important;color:#03050a!important;padding:12px 22px!important;font-size:14px!important;font-family:var(--font-ui)!important;font-weight:700!important;border-radius:12px!important;box-shadow:0 8px 24px rgba(255,122,0,.35)}
+  .hero-cta-watch{background:linear-gradient(135deg,#ffa42a,#ff9000)!important;color:#03050a!important;padding:12px 22px!important;font-size:14px!important;font-family:var(--font-ui)!important;font-weight:700!important;border-radius:12px!important;box-shadow:0 8px 24px rgba(255,122,0,.35)}
   .hero-cta-dl{background:linear-gradient(135deg,var(--green),#059669)!important;color:#fff!important;padding:12px 20px!important;font-size:14px!important;font-family:var(--font-ui)!important;border-radius:12px!important}
   .tools{display:flex;flex-wrap:wrap;gap:9px;margin-top:12px}
   .tools .btn-yellow{font-size:13px;padding:9px 15px;border-radius:11px}
-  .dl-pair{display:inline-flex;align-items:center;gap:5px;background:rgba(13,20,36,.75);border:1px solid var(--line);padding:4px;border-radius:12px}
+  .dl-pair{display:inline-flex;align-items:center;gap:5px;background:rgba(16,20,32,.76);border:1px solid var(--line);padding:4px;border-radius:12px}
   .dl-pair .dl-link-btn{background:linear-gradient(135deg,var(--green),#059669)!important;color:#fff!important;padding:8px 13px!important;border-radius:9px!important;font-size:12.5px!important}
-  .dl-pair .dl-watch-btn{background:linear-gradient(135deg,var(--accent),#ff5500)!important;color:#03050a!important;padding:8px 11px!important;border-radius:9px!important;font-size:12px!important;font-weight:700}
+  .dl-pair .dl-watch-btn{background:linear-gradient(135deg,#ffa42a,#ff9000)!important;color:#03050a!important;padding:8px 11px!important;border-radius:9px!important;font-size:12px!important;font-weight:700}
   .link-box{
     background:var(--bg-card);backdrop-filter:blur(18px);border:1px solid var(--line-strong);
     border-radius:20px;padding:22px;margin-top:18px;box-shadow:0 18px 46px rgba(0,0,0,.5);
     transition:border-color .2s,box-shadow .2s;
   }
-  .link-box:hover{border-color:rgba(56,189,248,.38)}
+  .link-box:hover{border-color:rgba(255,144,0,.42)}
   .link-box h2{font-family:var(--font-display);font-size:1.02rem;letter-spacing:.03em;text-transform:uppercase;margin:0 0 14px;display:flex;align-items:center;gap:10px}
   .link-box.watch{border-color:rgba(255,122,0,.32)}
   .link-box.watch h2{color:var(--accent-hi)}
   .link-box.download{border-color:rgba(16,185,129,.32)}
   .link-box.download h2{color:var(--green-hi)}
-  .link-box.telegram{border-color:rgba(56,189,248,.34);background:linear-gradient(155deg,rgba(10,22,42,.9),rgba(5,9,18,.94))}
+  .link-box.telegram{border-color:rgba(20,123,189,.42);background:linear-gradient(155deg,rgba(16,24,42,.88),rgba(9,11,18,.94))}
   .link-box.telegram h2{color:var(--cyan)}
   .link-box .box-hint{color:var(--muted);font-size:12.5px;margin:-6px 0 12px;line-height:1.45}
   .groups-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;margin-top:8px}
   .groups-empty{grid-column:1/-1}
-  .group-block{background:rgba(13,20,36,.72);border:1px solid var(--line);border-radius:14px;padding:15px;display:flex;flex-direction:column;justify-content:space-between;transition:border-color .18s ease,background .18s ease,transform .18s ease}
+  .group-block{background:rgba(16,20,32,.74);border:1px solid var(--line);border-radius:14px;padding:15px;display:flex;flex-direction:column;justify-content:space-between;transition:border-color .18s ease,background .18s ease,transform .18s ease}
   .group-block:hover{border-color:var(--cyan);background:rgba(18,28,50,.88);transform:translateY(-2px)}
   .group-block h3{font-family:var(--font-ui);font-size:14px;margin:0 0 8px;color:var(--ink);font-weight:700}
   .tools a[href*="t.me/"]{background:linear-gradient(135deg,var(--blue),var(--tg))!important;color:#fff!important;border:0}
@@ -48,7 +48,7 @@
   .auto-open-banner{
     display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:15px 18px;margin:12px 0 0;border-radius:16px;
     background:linear-gradient(135deg,rgba(255,122,0,.16),rgba(56,189,248,.14));
-    border:1px solid rgba(56,189,248,.38);color:var(--ink);backdrop-filter:blur(12px);
+    border:1px solid rgba(255,144,0,.42);color:var(--ink);backdrop-filter:blur(12px);
   }
   .auto-open-banner .spinner{width:22px;height:22px;border-radius:50%;border:2.5px solid rgba(255,255,255,.2);border-top-color:var(--cyan);animation:title-spin .7s linear infinite}
   @keyframes title-spin{to{transform:rotate(360deg)}}
@@ -68,7 +68,7 @@
   .season-selector{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px;padding:10px;border:1px solid var(--line);border-radius:14px;background:rgba(4,7,14,.72)}
   .season-selector button{border:1px solid var(--line-strong);background:rgba(13,20,36,.85);color:var(--muted);border-radius:10px;padding:8px 14px;font-family:var(--font-ui);font-weight:700;font-size:12px;cursor:pointer;transition:all .18s ease}
   .season-selector button:hover{color:#fff;background:rgba(56,189,248,.14);border-color:var(--cyan)}
-  .season-selector button.active{background:linear-gradient(135deg,var(--accent),#ff5500);color:#03050a;border-color:transparent;box-shadow:0 6px 18px rgba(255,122,0,.32)}
+  .season-selector button.active{background:linear-gradient(135deg,#ffa42a,#ff9000);color:#03050a;border-color:transparent;box-shadow:0 6px 18px rgba(255,122,0,.32)}
 </style>
 {% endblock %}
 {% block content %}

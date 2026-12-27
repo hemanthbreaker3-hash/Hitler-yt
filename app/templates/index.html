@@ -11,12 +11,14 @@
 
 <p class="catalog-note">Watch &amp; download anime, movies, and web series in HD.</p>
 
-<section id="continue-section" hidden>
+<section class="cw-row" id="continue-section" hidden aria-label="Continue Watching">
   <div class="row-head">
-    <h2 class="row-title" style="font-size:1.25rem">Continue Watching</h2>
-    <button type="button" class="filter-pill" id="clear-continue-btn">Clear</button>
+    <h2>Continue watching</h2>
+    <button type="button" class="cw-clear" id="clear-continue-btn">Clear all</button>
   </div>
-  <div class="row-track" id="continue-grid"></div>
+  <div class="cw-viewport">
+    <div class="cw-track" id="continue-grid"></div>
+  </div>
 </section>
 
 <div class="row-head" id="catalog">
@@ -142,36 +144,62 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([], true)|tojson }
     }
     sec.hidden = false;
     cGrid.innerHTML = '';
-    list.slice(0, 6).forEach(item => {
+    list.slice(0, 12).forEach((item, idx) => {
+      const wrap = document.createElement('article');
+      wrap.className = 'cw-card';
       const a = document.createElement('a');
-      a.className = 'card';
+      a.className = 'cw-link';
       a.href = item.href || ('/watch/' + encodeURIComponent(item.code || ''));
-      const poster = document.createElement('div');
-      poster.className = 'poster';
+      const thumb = document.createElement('span');
+      thumb.className = 'cw-thumb';
       const img = document.createElement('img');
       img.src = item.img || '/static/images/poster.jpg';
       img.alt = item.title || 'Resume';
       img.loading = 'lazy';
-      applyAutoFitPoster(poster, img, img.src);
-      const badges = document.createElement('div');
-      badges.className = 'poster-badges';
-      const pill = document.createElement('span');
-      pill.className = 'badge-season';
-      pill.textContent = 'RESUME';
-      badges.appendChild(pill);
-      poster.append(img, badges);
+      img.onerror = () => { img.onerror = null; img.src = '/static/images/poster.jpg'; };
+      const play = document.createElement('span');
+      play.className = 'cw-play';
+      play.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+      const badge = document.createElement('span');
+      badge.className = 'cw-badge';
+      badge.textContent = 'RESUME';
+      const bar = document.createElement('span');
+      bar.className = 'cw-bar';
+      const fill = document.createElement('i');
+      const pct = Math.max(8, Math.min(96, Number(item.pct || 35)));
+      fill.style.width = pct + '%';
+      bar.appendChild(fill);
+      thumb.append(img, play, badge, bar);
 
-      const meta = document.createElement('div');
-      meta.className = 'poster-meta';
-      const nm = document.createElement('div');
-      nm.className = 'poster-name';
+      const meta = document.createElement('span');
+      meta.className = 'cw-meta';
+      const nm = document.createElement('span');
+      nm.className = 'cw-title';
       nm.textContent = item.title || 'Continue Watching';
-      const sub = document.createElement('div');
-      sub.className = 'poster-sub';
+      const sub = document.createElement('span');
+      sub.className = 'cw-sub';
       sub.textContent = [item.group, item.quality, item.audioLabel].filter(Boolean).join(' · ') || 'Tap to resume';
       meta.append(nm, sub);
-      a.append(poster, meta);
-      cGrid.appendChild(a);
+      a.append(thumb, meta);
+
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'cw-remove';
+      rm.setAttribute('aria-label', 'Remove from continue watching');
+      rm.textContent = '✕';
+      rm.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        try {
+          const cur = JSON.parse(localStorage.getItem('amz_recent_watched_v1') || '[]');
+          cur.splice(idx, 1);
+          localStorage.setItem('amz_recent_watched_v1', JSON.stringify(cur));
+        } catch (_) {}
+        renderContinueWatching();
+      });
+
+      wrap.append(a, rm);
+      cGrid.appendChild(wrap);
     });
   }
   document.getElementById('clear-continue-btn')?.addEventListener('click', () => {

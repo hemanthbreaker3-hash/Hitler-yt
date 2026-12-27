@@ -1633,6 +1633,26 @@
     }
   }
 </style>
+
+<style id="obsidianWatchTheme">
+  /* Obsidian Watch Page Visual Harmony (preserves 100% of movi-player@0.4.1 engine & controls) */
+  body { background: #090b12; font-family: "Figtree", ui-sans-serif, system-ui, sans-serif; }
+  .watch-info-card, .watch-side-card {
+    background: rgba(16, 20, 32, 0.78) !important;
+    border-color: rgba(255, 255, 255, 0.08) !important;
+    border-radius: 16px !important;
+  }
+  .watch-title, .watch-info-card h1 {
+    font-family: "Syne", ui-sans-serif, sans-serif !important;
+    letter-spacing: -0.02em !important;
+  }
+  .watch-tools .btn, .watch-tools button, .watch-tools a {
+    border-radius: 999px;
+    font-family: "Figtree", ui-sans-serif, sans-serif;
+    font-weight: 600;
+  }
+</style>
+
 {% block content %}
 {% set effective_stream_base = (stream_base_url if stream_base_url is defined and stream_base_url else (base_url if base_url is defined and base_url else '')) %}
 {% set _wg = watch_groups if watch_groups is defined else [] %}
