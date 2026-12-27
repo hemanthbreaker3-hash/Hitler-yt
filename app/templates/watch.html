@@ -2366,7 +2366,7 @@ function showToast(msg) {
 
 const framePreviewEl = document.getElementById('p4uFramePreview');
 let _snapCanvas = null;
-function captureVideoFrameSnapshot() { return; /* zero canvas jank on mobile */
+function captureVideoFrameSnapshot() {
   try {
     if (!framePreviewEl || !mp) return false;
     const sr = mp.shadowRoot;
@@ -2751,11 +2751,11 @@ function bindPlayerEvents(el) {
   el.addEventListener('playing', () => { if (el === activeEl()) { if (typeof window.__applySavedVol === 'function') window.__applySavedVol(); wrapper.classList.remove('is-paused-preview'); setTimeout(captureVideoFrameSnapshot, 350); stallRetries = 0; isBuffering = false; lastProgressAt = Date.now(); syncPlayUI(); hideLoading(); } });
   el.addEventListener('pause', () => { if (el === activeEl()) { captureVideoFrameSnapshot(); wrapper.classList.add('is-paused-preview'); syncPlayUI(); clearStallWatch(); } });
   el.addEventListener('ended', () => { if (el === activeEl()) { syncPlayUI(); clearStallWatch(); if (typeof window.__triggerAutoNextEpisode === 'function') window.__triggerAutoNextEpisode(); } });
-  el.addEventListener('waiting', () => { if (el === activeEl()) { isBuffering = true; scheduleSpinShow();  } });
-  el.addEventListener('stalled', () => { if (el === activeEl()) { isBuffering = true; scheduleSpinShow();  } });
+  el.addEventListener('waiting', () => { if (el === activeEl()) { isBuffering = true; scheduleSpinShow(); if (!recoveryInFlight) scheduleStallRecovery(); } });
+  el.addEventListener('stalled', () => { if (el === activeEl()) { isBuffering = true; scheduleSpinShow(); if (!recoveryInFlight) scheduleStallRecovery(); } });
   el.addEventListener('canplay', () => { if (el === activeEl()) { isBuffering = false; cancelSpinShow(); } });
   el.addEventListener('canplaythrough', () => { if (el === activeEl()) { isBuffering = false; cancelSpinShow(); } });
-  el.addEventListener('timeupdate', () => { if (el === activeEl()) { const ct = Number(el.currentTime) || 0; if (Math.abs(ct - lastTimeVal) > 0.1) { if (Math.abs(ct - lastTimeVal) > 0.5) stallRetries = 0; lastTimeVal = ct; lastProgressAt = Date.now(); isBuffering = false; cancelSpinShow(); }  } });
+  el.addEventListener('timeupdate', () => { if (el === activeEl()) { const ct = Number(el.currentTime) || 0; if (Math.abs(ct - lastTimeVal) > 0.1) { if (Math.abs(ct - lastTimeVal) > 0.5) stallRetries = 0; lastTimeVal = ct; lastProgressAt = Date.now(); isBuffering = false; cancelSpinShow(); } if (el.paused === false && !recoveryInFlight) scheduleStallRecovery(); } });
   /* v203: Ensure Movi Player error overlay + Retry button are never blocked by controls overlay */
   (function fixMoviErrorOverlay() {
     try {
@@ -4307,7 +4307,7 @@ function cancelSpinShow() {
   hideLoading();
 }
 function clearStallWatch() { if (stallTimer) { clearTimeout(stallTimer); stallTimer = null; } }
-function scheduleStallRecovery() { return; /* pure movi-player@0.4.1 owns recovery */
+function scheduleStallRecovery() {
   clearStallWatch();
 }
 
@@ -7303,7 +7303,7 @@ window.__bootMoviPlayer();
     const mpEl = getMp();
     const m = getInnerMedia();
     const rawCur = Number((mpEl && mpEl.currentTime) || (m && m.currentTime) || 0);
-    const remuxOff = 0;
+    const remuxOff = (String((mpEl && mpEl.src) || '').includes('/remux/')) ? Number(window.__v206RemuxOffset || 0) : 0;
     const cur = rawCur + remuxOff;
     const rawDur = Number((mpEl && mpEl.duration) || (m && m.duration) || 0);
     const dur = (isFinite(rawDur) && rawDur > 0) ? (remuxOff > 0 && rawDur < remuxOff + 5 ? rawDur + remuxOff : rawDur) : (Number(window.__v206KnownDuration || 0) || 0);
