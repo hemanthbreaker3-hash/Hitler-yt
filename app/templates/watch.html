@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ title_page.title if title_page else file.filename }} · {{ BRANDING }}{% endblock %}
 {% block head %}
-<script src="https://cdn.jsdelivr.net/npm/movi-player/dist/element.global.js" crossorigin="anonymous" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/movi-player@0.4.1/dist/element.global.js';s.crossOrigin='anonymous';document.head.appendChild(s);"></script>
+<script src="https://cdn.jsdelivr.net/npm/movi-player@0.4.1/dist/element.global.js" crossorigin="anonymous"></script>
 <style>
   .watch-grid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px;margin-top:14px;align-items:start}
   @media(max-width:960px){.watch-grid{grid-template-columns:1fr}}
@@ -2023,7 +2023,7 @@
       {% if _bg %}<div class="p4u-backdrop" style="background-image:url('{{ _bg }}')"></div>{% endif %}
       <img id="p4uFramePreview" class="p4u-frame-preview" src="{{ _bg or '/static/images/poster.jpg' }}" alt="" aria-hidden="true">
 
-      <movi-player id="moviPlayer" crossorigin="anonymous" {% if _bg %}poster="{{ _bg }}"{% endif %} autoplay fastseek stablevolume buffersize="24" playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" objectfit="contain" theme="dark" themecolor="#ff7a00" tabindex="0"></movi-player>
+      <movi-player id="moviPlayer" {% if _bg %}poster="{{ _bg }}"{% endif %} crossorigin="anonymous" renderer="mse" autoplay fastseek resume stablevolume smoothwarning buffersize="24" playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" objectfit="contain" theme="dark" themecolor="#ff7a00" tabindex="0"></movi-player>
       <div class="v205-buf-pill on" id="v205BufPill" role="status" aria-label="Loading"><span class="v205-buf-dot"></span></div>
 <!-- v171: Custom spinner removed; Movi Player handles playback natively -->
 
@@ -8938,57 +8938,27 @@ window.__bootMoviPlayer();
       const isMob = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
       const mem = Number(navigator.deviceMemory || 8);
       const lowMem = (isTvUa || isMob) && mem <= 2;
-      mp.setAttribute('buffersize', lowMem ? '12' : (isMob ? '16' : '24'));
+      mp.setAttribute('buffersize', lowMem ? '12' : (isMob ? '20' : '32'));
     }
   } catch (_) {}
 
-  /* 1500ms silent cushion & buffering state monitor matching CineXPro */
-  (function initCushionMonitor() {
+  /* Pure read-only buffering spinner driven directly by movi-player events (zero forced seeks/fallbacks) */
+  (function initMoviEventSpinner() {
     const wrap = document.getElementById('playerWrapper');
     const pill = document.getElementById('v205BufPill');
     const mp = document.getElementById('moviPlayer');
     if (!wrap || !pill || !mp) return;
-    let lastPos = -1;
-    let staleTicks = 0;
-    setInterval(() => {
-      try {
-        const sr = mp.shadowRoot;
-        const sv = sr ? sr.querySelector('video') : null;
-        const v = (typeof mp.currentTime === 'number' && mp.currentTime > 0) ? mp : (sv || mp);
-        const paused = !!(mp.paused && (!sv || sv.paused));
-        const ready = Math.max(Number(mp.readyState || 0), Number((sv && sv.readyState) || 0));
-        const cur = Math.max(Number(mp.currentTime || 0), Number((sv && sv.currentTime) || 0));
-        const advancing = lastPos >= 0 && Math.abs(cur - lastPos) >= 0.04;
-        if (advancing) {
-          staleTicks = 0;
-          wrap.classList.remove('is-buffering');
-          pill.classList.remove('on');
-        } else if (!paused && cur >= 0 && (ready < 3 || !advancing)) {
-          staleTicks += 1;
-          if (staleTicks >= 2) {
-            wrap.classList.add('is-buffering');
-            pill.classList.add('on');
-          }
-          /* Quiet micro-nudge only after ~4.5s genuine stall when buffered ahead */
-          if (staleTicks === 3) {
-            const bufSrc = (sv && sv.buffered && sv.buffered.length) ? sv : v;
-            if (bufSrc && bufSrc.buffered && bufSrc.buffered.length) {
-              const end = bufSrc.buffered.end(bufSrc.buffered.length - 1);
-              if (end > cur + 0.6) {
-                try { mp.currentTime = cur + 0.05; } catch (_) {}
-              }
-            }
-          }
-        } else if (paused) {
-          staleTicks = 0;
-          if (ready >= 2 || cur > 0) {
-            wrap.classList.remove('is-buffering');
-            pill.classList.remove('on');
-          }
-        }
-        lastPos = cur;
-      } catch (_) {}
-    }, 1500);
+    const show = () => { wrap.classList.add('is-buffering'); pill.classList.add('on'); };
+    const hide = () => { wrap.classList.remove('is-buffering'); pill.classList.remove('on'); };
+    mp.addEventListener('waiting', show);
+    mp.addEventListener('stalled', show);
+    mp.addEventListener('seeking', show);
+    mp.addEventListener('playing', hide);
+    mp.addEventListener('canplay', hide);
+    mp.addEventListener('seeked', hide);
+    mp.addEventListener('loadeddata', hide);
+    mp.addEventListener('pause', hide);
+    mp.addEventListener('ended', hide);
   })();
 })();
 
@@ -9474,159 +9444,5 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
 })();
 </script>
 
-
-<script>
-(function initReliableResume() {
-  const mp = document.getElementById('moviPlayer');
-  const stage = document.getElementById('playerWrapper');
-  if (!mp || !stage) return;
-
-  const codeMatch = window.location.pathname.match(/\/watch\/([^/?#]+)/);
-  const shortCode = (typeof SHORT_CODE === 'string' && SHORT_CODE)
-    ? SHORT_CODE
-    : (codeMatch ? decodeURIComponent(codeMatch[1]) : '');
-  if (!shortCode) return;
-
-  const keyA = 'ddstream:pos:' + shortCode;
-  const keyB = 'cp_res_' + shortCode;
-
-  function readSaved() {
-    try {
-      const a = parseFloat(localStorage.getItem(keyA) || '0') || 0;
-      const b = parseFloat(localStorage.getItem(keyB) || '0') || 0;
-      return Math.max(a, b);
-    } catch (_) {
-      return 0;
-    }
-  }
-
-  function writeSaved(sec, dur) {
-    if (!isFinite(sec) || sec < 5) return; // Never overwrite a real saved position with 0..4s
-    try {
-      if (dur > 30 && sec >= dur * 0.95) {
-        localStorage.removeItem(keyA);
-        localStorage.removeItem(keyB);
-        return;
-      }
-      localStorage.setItem(keyA, String(sec.toFixed(1)));
-      localStorage.setItem(keyB, String(Math.floor(sec)));
-    } catch (_) {}
-  }
-
-  function fmt(sec) {
-    sec = Math.max(0, Math.floor(sec || 0));
-    const h = Math.floor(sec / 3600);
-    const m = Math.floor((sec % 3600) / 60);
-    const s = sec % 60;
-    const p = (n) => String(n).padStart(2, '0');
-    return h > 0 ? (h + ':' + p(m) + ':' + p(s)) : (p(m) + ':' + p(s));
-  }
-
-  let targetPos = readSaved();
-  let applied = false;
-  let resumeAttempts = 0;
-  let lastSavedAt = 0;
-  let pillTimer = null;
-
-  /* Compact Resume notification pill with "Start Over" button */
-  const pill = document.createElement('div');
-  pill.className = 'resume-pill';
-  pill.id = 'hyfResumePill';
-  pill.innerHTML = '<span id="hyfResumeTxt"></span><button type="button" id="hyfStartOverBtn">Start Over</button>';
-  stage.appendChild(pill);
-  const pillTxt = document.getElementById('hyfResumeTxt');
-  const startOverBtn = document.getElementById('hyfStartOverBtn');
-
-  if (startOverBtn) {
-    startOverBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      try {
-        localStorage.removeItem(keyA);
-        localStorage.removeItem(keyB);
-        mp.currentTime = 0;
-      } catch (_) {}
-      pill.classList.remove('on');
-      clearTimeout(pillTimer);
-    });
-  }
-
-  function showResumePill(sec) {
-    if (!pillTxt) return;
-    pillTxt.textContent = 'Resumed at ' + fmt(sec);
-    pill.classList.add('on');
-    clearTimeout(pillTimer);
-    pillTimer = setTimeout(() => pill.classList.remove('on'), 4500);
-  }
-
-  function getInnerVideo() {
-    try {
-      return mp.shadowRoot ? mp.shadowRoot.querySelector('video') : null;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  function tryApplyResume() {
-    if (applied || targetPos < 5) return;
-    if (resumeAttempts >= 12) { applied = true; return; }
-    const dur = Math.max(Number(mp.duration || 0), Number((getInnerVideo() && getInnerVideo().duration) || 0));
-    if (!isFinite(dur) || dur <= 0) return;
-    if (targetPos >= dur * 0.96) { applied = true; return; }
-    resumeAttempts += 1;
-    try {
-      mp.currentTime = targetPos;
-      const iv = getInnerVideo();
-      if (iv && Math.abs((iv.currentTime || 0) - targetPos) > 3) {
-        iv.currentTime = targetPos;
-      }
-    } catch (_) {}
-    setTimeout(() => {
-      const cur = Math.max(Number(mp.currentTime || 0), Number((getInnerVideo() && getInnerVideo().currentTime) || 0));
-      if (Math.abs(cur - targetPos) <= 3.0) {
-        applied = true;
-        showResumePill(targetPos);
-      } else if (!applied && resumeAttempts < 12) {
-        setTimeout(tryApplyResume, 500);
-      }
-    }, 350);
-  }
-
-  if (targetPos >= 5) {
-    mp.addEventListener('loadedmetadata', tryApplyResume);
-    mp.addEventListener('loadeddata', tryApplyResume);
-    mp.addEventListener('canplay', tryApplyResume);
-    mp.addEventListener('playing', () => { if (!applied) setTimeout(tryApplyResume, 250); });
-    const poll = setInterval(() => {
-      if (applied || resumeAttempts >= 12) { clearInterval(poll); return; }
-      tryApplyResume();
-    }, 700);
-  }
-
-  /* Reliable throttled position persistence */
-  function saveNow() {
-    const iv = getInnerVideo();
-    const cur = Math.max(Number(mp.currentTime || 0), Number((iv && iv.currentTime) || 0));
-    const dur = Math.max(Number(mp.duration || 0), Number((iv && iv.duration) || 0));
-    if (!applied && targetPos >= 5 && cur < 5) return; // Don't clobber saved position before resume finishes!
-    writeSaved(cur, dur);
-  }
-
-  mp.addEventListener('timeupdate', () => {
-    const now = Date.now();
-    if (now - lastSavedAt < 3000) return;
-    lastSavedAt = now;
-    saveNow();
-  });
-  mp.addEventListener('pause', saveNow);
-  mp.addEventListener('seeked', saveNow);
-  mp.addEventListener('ended', () => {
-    try { localStorage.removeItem(keyA); localStorage.removeItem(keyB); } catch (_) {}
-  });
-  window.addEventListener('pagehide', saveNow);
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') saveNow();
-  });
-})();
-</script>
 
 {% endblock %}
