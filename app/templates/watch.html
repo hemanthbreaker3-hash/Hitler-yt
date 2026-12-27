@@ -2016,6 +2016,32 @@
     cursor: pointer;
   }
 
+
+  /* === Clean Mobile & All-Device Smooth Polish === */
+  html, body {
+    overflow-x: hidden !important;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .watch-below {
+    padding-bottom: max(28px, env(safe-area-inset-bottom));
+  }
+  @media (max-width: 640px) {
+    .watch-tools {
+      gap: 8px;
+    }
+    .watch-tools .btn {
+      flex: 1 1 calc(50% - 4px);
+      min-height: 42px;
+      font-size: 13px;
+      padding: 9px 10px;
+      border-radius: 12px;
+      white-space: nowrap;
+    }
+    .watch-tools .btn-green {
+      flex: 1 1 100%;
+    }
+  }
+
 </style>
 
 <div class="p4u-stage-outer">
@@ -2340,7 +2366,7 @@ function showToast(msg) {
 
 const framePreviewEl = document.getElementById('p4uFramePreview');
 let _snapCanvas = null;
-function captureVideoFrameSnapshot() {
+function captureVideoFrameSnapshot() { return; /* zero canvas jank on mobile */
   try {
     if (!framePreviewEl || !mp) return false;
     const sr = mp.shadowRoot;
@@ -2708,9 +2734,12 @@ function loadStreamOnActive(url, resumeAt, toastMsg) {
   el.addEventListener('loadeddata', applySeek, { once: true });
   el.addEventListener('canplay', applySeek, { once: true });
   el.addEventListener('playing', () => { applySeek(); seekApplied = true; }, { once: true });
-  el.addEventListener('error', () => { hideLoading(); }, { once: true });
-  el.src = url;
-  if (typeof el.load === 'function') el.load();
+  el.addEventListener('error', () => { hideLoading(); syncPlayUI(); }, { once: true });
+  if (el.src !== url) {
+    el.src = url;
+  } else if (typeof el.load === 'function') {
+    el.load();
+  }
   setTimeout(() => { hideLoading(); syncPlayUI(); }, 4000);
   if (toastMsg) showToast(toastMsg);
 }
@@ -2719,14 +2748,14 @@ function bindPlayerEvents(el) {
   if (!el || el._p4uBound) return;
   el._p4uBound = true;
   el.addEventListener('play', () => { if (el === activeEl()) syncPlayUI(); });
-  el.addEventListener('playing', () => { if (el === activeEl()) { if (typeof window.__applySavedVol === 'function') window.__applySavedVol(); wrapper.classList.remove('is-paused-preview'); setTimeout(captureVideoFrameSnapshot, 350); stallRetries = 0; isBuffering = false; lastProgressAt = Date.now(); syncPlayUI(); hideLoading(); scheduleStallRecovery(); } });
+  el.addEventListener('playing', () => { if (el === activeEl()) { if (typeof window.__applySavedVol === 'function') window.__applySavedVol(); wrapper.classList.remove('is-paused-preview'); setTimeout(captureVideoFrameSnapshot, 350); stallRetries = 0; isBuffering = false; lastProgressAt = Date.now(); syncPlayUI(); hideLoading(); } });
   el.addEventListener('pause', () => { if (el === activeEl()) { captureVideoFrameSnapshot(); wrapper.classList.add('is-paused-preview'); syncPlayUI(); clearStallWatch(); } });
   el.addEventListener('ended', () => { if (el === activeEl()) { syncPlayUI(); clearStallWatch(); if (typeof window.__triggerAutoNextEpisode === 'function') window.__triggerAutoNextEpisode(); } });
-  el.addEventListener('waiting', () => { if (el === activeEl()) { isBuffering = true; scheduleSpinShow(); if (!recoveryInFlight) scheduleStallRecovery(); } });
-  el.addEventListener('stalled', () => { if (el === activeEl()) { isBuffering = true; scheduleSpinShow(); if (!recoveryInFlight) scheduleStallRecovery(); } });
+  el.addEventListener('waiting', () => { if (el === activeEl()) { isBuffering = true; scheduleSpinShow();  } });
+  el.addEventListener('stalled', () => { if (el === activeEl()) { isBuffering = true; scheduleSpinShow();  } });
   el.addEventListener('canplay', () => { if (el === activeEl()) { isBuffering = false; cancelSpinShow(); } });
   el.addEventListener('canplaythrough', () => { if (el === activeEl()) { isBuffering = false; cancelSpinShow(); } });
-  el.addEventListener('timeupdate', () => { if (el === activeEl()) { const ct = Number(el.currentTime) || 0; if (Math.abs(ct - lastTimeVal) > 0.1) { if (Math.abs(ct - lastTimeVal) > 0.5) stallRetries = 0; lastTimeVal = ct; lastProgressAt = Date.now(); isBuffering = false; cancelSpinShow(); } if (el.paused === false && !recoveryInFlight) scheduleStallRecovery(); } });
+  el.addEventListener('timeupdate', () => { if (el === activeEl()) { const ct = Number(el.currentTime) || 0; if (Math.abs(ct - lastTimeVal) > 0.1) { if (Math.abs(ct - lastTimeVal) > 0.5) stallRetries = 0; lastTimeVal = ct; lastProgressAt = Date.now(); isBuffering = false; cancelSpinShow(); }  } });
   /* v203: Ensure Movi Player error overlay + Retry button are never blocked by controls overlay */
   (function fixMoviErrorOverlay() {
     try {
@@ -4278,7 +4307,7 @@ function cancelSpinShow() {
   hideLoading();
 }
 function clearStallWatch() { if (stallTimer) { clearTimeout(stallTimer); stallTimer = null; } }
-function scheduleStallRecovery() {
+function scheduleStallRecovery() { return; /* pure movi-player@0.4.1 owns recovery */
   clearStallWatch();
 }
 
@@ -7274,7 +7303,7 @@ window.__bootMoviPlayer();
     const mpEl = getMp();
     const m = getInnerMedia();
     const rawCur = Number((mpEl && mpEl.currentTime) || (m && m.currentTime) || 0);
-    const remuxOff = (String((mpEl && mpEl.src) || '').includes('/remux/')) ? Number(window.__v206RemuxOffset || 0) : 0;
+    const remuxOff = 0;
     const cur = rawCur + remuxOff;
     const rawDur = Number((mpEl && mpEl.duration) || (m && m.duration) || 0);
     const dur = (isFinite(rawDur) && rawDur > 0) ? (remuxOff > 0 && rawDur < remuxOff + 5 ? rawDur + remuxOff : rawDur) : (Number(window.__v206KnownDuration || 0) || 0);
