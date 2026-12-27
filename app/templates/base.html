@@ -1228,6 +1228,256 @@ body.is-watch-view .topbar { position: static; }
   }
 </style>
 
+<style id="premiumUnifiedUi">
+  /* === Premium Clean Obsidian-and-Amber Unified Design System (All Devices) === */
+  :root {
+    --ui-bg: #080a10;
+    --ui-surface: rgba(16, 20, 31, 0.82);
+    --ui-surface-solid: #10141f;
+    --ui-elevated: rgba(23, 28, 43, 0.9);
+    --ui-border: rgba(255, 255, 255, 0.075);
+    --ui-border-strong: rgba(255, 255, 255, 0.14);
+    --ui-accent: #ff9000;
+    --ui-accent-soft: rgba(255, 144, 0, 0.14);
+    --ui-accent-glow: rgba(255, 144, 0, 0.34);
+    --ui-text: #f5f7fb;
+    --ui-muted: #98a2b8;
+    --ui-radius: 14px;
+    --ui-radius-sm: 10px;
+  }
+
+  html {
+    background: var(--ui-bg) !important;
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    background:
+      radial-gradient(1200px 560px at 50% -180px, rgba(255, 144, 0, 0.07), transparent 65%),
+      radial-gradient(900px 500px at 100% 0%, rgba(56, 189, 248, 0.045), transparent 60%),
+      var(--ui-bg) !important;
+    color: var(--ui-text) !important;
+    font-family: "Figtree", ui-sans-serif, system-ui, -apple-system, sans-serif !important;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Slim modern scrollbars */
+  ::-webkit-scrollbar { width: 7px; height: 7px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.14); border-radius: 999px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(255,144,0,0.48); }
+
+  /* Frosted topbar */
+  .topbar {
+    background: rgba(8, 10, 16, 0.78) !important;
+    backdrop-filter: blur(18px) saturate(145%) !important;
+    -webkit-backdrop-filter: blur(18px) saturate(145%) !important;
+    border-bottom: 1px solid var(--ui-border) !important;
+    transition: background .2s ease, border-color .2s ease;
+  }
+
+  /* Elevated pill search */
+  .search-bar,
+  .topbar input[type="search"],
+  .topbar input[type="text"],
+  .search-wrap input {
+    background: rgba(255, 255, 255, 0.055) !important;
+    border: 1px solid var(--ui-border-strong) !important;
+    border-radius: 999px !important;
+    color: var(--ui-text) !important;
+    transition: border-color .2s ease, box-shadow .2s ease, background .2s ease !important;
+  }
+  .search-bar:focus-within,
+  .topbar input[type="search"]:focus,
+  .topbar input[type="text"]:focus,
+  .search-wrap input:focus {
+    background: rgba(255, 255, 255, 0.08) !important;
+    border-color: rgba(255, 144, 0, 0.58) !important;
+    box-shadow: 0 0 0 3px var(--ui-accent-soft) !important;
+    outline: none !important;
+  }
+
+  /* Sleek glass sidebar */
+  .sidebar,
+  aside.sidebar {
+    background: rgba(9, 11, 18, 0.94) !important;
+    backdrop-filter: blur(20px) saturate(150%) !important;
+    -webkit-backdrop-filter: blur(20px) saturate(150%) !important;
+    border-right: 1px solid var(--ui-border) !important;
+  }
+  .sidebar a:hover,
+  .nav-item:hover {
+    background: rgba(255, 255, 255, 0.06) !important;
+    color: #fff !important;
+  }
+  .sidebar a.active,
+  .nav-item.active {
+    background: var(--ui-accent-soft) !important;
+    color: #ffb347 !important;
+    border-color: rgba(255, 144, 0, 0.28) !important;
+  }
+
+  /* Clean section headers */
+  .section-title,
+  .row-head h2,
+  .cw-head h2 {
+    font-family: "Syne", "Figtree", ui-sans-serif, system-ui, sans-serif !important;
+    font-weight: 700 !important;
+    letter-spacing: -0.015em !important;
+    color: #fff !important;
+  }
+  .section-title::before,
+  .row-head h2::before {
+    border-radius: 999px;
+  }
+
+  /* Cinema-grade poster cards */
+  .poster-card,
+  .movie-card,
+  .grid-card {
+    border-radius: 12px !important;
+    border: 1px solid var(--ui-border) !important;
+    background: var(--ui-surface-solid) !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36) !important;
+    overflow: hidden !important;
+    transition: transform .22s cubic-bezier(.22,.61,.36,1), box-shadow .22s ease, border-color .22s ease !important;
+  }
+  @media (hover: hover) {
+    .poster-card:hover,
+    .movie-card:hover,
+    .grid-card:hover {
+      transform: translateY(-4px) scale(1.018) !important;
+      border-color: rgba(255, 144, 0, 0.42) !important;
+      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 144, 0, 0.2) !important;
+    }
+  }
+  .poster-card:active,
+  .movie-card:active {
+    transform: scale(0.985) !important;
+  }
+
+  /* Refined Continue Watching 16:9 landscape cards */
+  .cw-card {
+    border-radius: 12px !important;
+    border: 1px solid var(--ui-border) !important;
+    background: var(--ui-surface-solid) !important;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.38) !important;
+    overflow: hidden !important;
+    transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease !important;
+  }
+  @media (hover: hover) {
+    .cw-card:hover {
+      transform: translateY(-3px) !important;
+      border-color: rgba(255, 144, 0, 0.45) !important;
+      box-shadow: 0 14px 30px rgba(0, 0, 0, 0.55) !important;
+    }
+  }
+
+  /* Clean Title & Watch info cards */
+  .watch-info-card,
+  .watch-side-card,
+  .title-hero-card,
+  .detail-card,
+  .ep-panel {
+    background: var(--ui-surface) !important;
+    border: 1px solid var(--ui-border) !important;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.36) !important;
+    backdrop-filter: blur(12px) !important;
+    -webkit-backdrop-filter: blur(12px) !important;
+  }
+  .watch-info-card h1,
+  .title-hero h1 {
+    font-family: "Syne", "Figtree", ui-sans-serif, system-ui, sans-serif !important;
+    letter-spacing: -0.02em !important;
+    color: #fff !important;
+  }
+
+  /* Sleek pills, chips & buttons */
+  .watch-meta-pills span,
+  .meta-pill,
+  .badge-pill {
+    background: rgba(255, 255, 255, 0.065) !important;
+    border: 1px solid var(--ui-border) !important;
+    color: #e4e9f5 !important;
+    border-radius: 999px !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.01em !important;
+  }
+  .p4u-ep-pill,
+  .p4u-up-btn,
+  .side-ep-btn,
+  .btn-primary,
+  .btn-watch {
+    transition: transform .15s ease, background .18s ease, border-color .18s ease, box-shadow .18s ease !important;
+  }
+  .p4u-below-bar {
+    background: rgba(12, 15, 24, 0.92) !important;
+    border-bottom: 1px solid var(--ui-border) !important;
+    backdrop-filter: blur(12px) !important;
+    -webkit-backdrop-filter: blur(12px) !important;
+  }
+  .p4u-ep-pill:hover,
+  .p4u-up-btn:hover,
+  .side-ep-btn:hover {
+    border-color: rgba(255, 144, 0, 0.45) !important;
+  }
+  .p4u-autonext-pill.is-on,
+  .btn-accent,
+  .btn-watch {
+    background: linear-gradient(135deg, #ff9d1c 0%, #ff7a00 100%) !important;
+    color: #0b0d13 !important;
+    font-weight: 700 !important;
+    border-color: transparent !important;
+    box-shadow: 0 6px 18px rgba(255, 144, 0, 0.28) !important;
+  }
+
+  /* Universal responsive grid polish */
+  @media (max-width: 480px) {
+    .poster-grid,
+    .catalog-grid,
+    .movies-grid {
+      gap: 9px !important;
+    }
+    .watch-info-card {
+      padding: 14px 13px !important;
+    }
+    .watch-meta-pills {
+      gap: 6px !important;
+    }
+    .watch-meta-pills span {
+      font-size: 11px !important;
+      padding: 3px 9px !important;
+    }
+  }
+  @media (min-width: 481px) and (max-width: 900px) {
+    .poster-grid,
+    .catalog-grid,
+    .movies-grid {
+      gap: 12px !important;
+    }
+  }
+  @media (min-width: 1200px) {
+    .poster-grid,
+    .catalog-grid,
+    .movies-grid {
+      gap: 16px !important;
+    }
+  }
+  /* Subtle clean footer */
+  .site-foot {
+    border-top: 1px solid var(--ui-border) !important;
+    color: var(--ui-muted) !important;
+  }
+  /* Crisp keyboard / Smart TV D-Pad focus */
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--ui-accent) !important;
+    outline-offset: 2px !important;
+  }
+</style>
 </head>
 <body>
   <div class="mobile-backdrop" id="mobileBackdrop"></div>

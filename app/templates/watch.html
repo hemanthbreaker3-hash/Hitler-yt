@@ -250,10 +250,7 @@
       width:calc(100% + 32px)!important;max-width:none!important;margin-left:-16px!important;margin-right:-16px!important;
       border-radius:0!important;border-left:0!important;border-right:0!important;
     }
-    .p4u-stage:not(:fullscreen):not(:-webkit-full-screen):not(.is-pseudo-fs) .p4u-pop.open{
-      position:fixed!important;left:12px!important;right:12px!important;bottom:14px!important;top:auto!important;
-      width:auto!important;max-width:none!important;max-height:68dvh!important;z-index:10020!important;
-    }
+    /* Popup fixed rule removed: all menus open strictly INSIDE #playerWrapper */
   }
   @media(max-width:640px){
     .p4u-stage:not(:fullscreen):not(:-webkit-full-screen):not(.is-pseudo-fs){
@@ -1345,19 +1342,7 @@
     }
 
     /* Replaced by exact single-row #p4uExactBottomControlsCss */
-    .v175-pop,
-    .p4u-stage .p4u-pop{
-      left:10px!important;
-      right:10px!important;
-      bottom:96px!important;
-      width:auto!important;
-      min-width:0!important;
-      max-width:340px!important;
-      margin:0 auto!important;
-      max-height:calc(100% - 108px)!important;
-      z-index:95!important;
-      border-radius:14px!important;
-    }
+    /* Popup mobile rule unified inside #p4uExactBottomControlsCss */
   }
   /* Landscape phone or fullscreen on mobile: keep sleek single-row layout to maximize video area */
   @media (max-width:900px) and (orientation:landscape) and (max-height:500px){
@@ -2589,6 +2574,104 @@
           opacity: 1 !important;
           visibility: visible !important;
           pointer-events: auto !important;
+        }
+
+        /* === ALL control menus (#switchPop, #v175AudioPop, #v175SubPop, #v175SpeedPop, #laptopPop) strictly INSIDE built-in player === */
+        #playerWrapper .p4u-pop,
+        #playerWrapper .v175-pop,
+        #playerWrapper:not(:fullscreen):not(:-webkit-full-screen):not(.is-pseudo-fs) .p4u-pop.open,
+        #playerWrapper:not(:fullscreen):not(:-webkit-full-screen):not(.is-pseudo-fs) .v175-pop.open {
+          position: absolute !important;
+          top: auto !important;
+          left: auto !important;
+          right: 10px !important;
+          bottom: 50px !important;
+          width: auto !important;
+          min-width: 168px !important;
+          max-width: min(290px, calc(100% - 20px)) !important;
+          max-height: calc(100% - 62px) !important;
+          margin: 0 !important;
+          padding: 6px !important;
+          border-radius: 12px !important;
+          border: 1px solid rgba(255, 255, 255, 0.16) !important;
+          background: rgba(10, 12, 18, 0.96) !important;
+          box-shadow: 0 10px 28px rgba(0, 0, 0, 0.72) !important;
+          overflow-y: auto !important;
+          overflow-x: hidden !important;
+          -webkit-overflow-scrolling: touch !important;
+          z-index: 95 !important;
+          pointer-events: auto !important;
+          line-height: 1.25 !important;
+        }
+        #playerWrapper .p4u-pop.open {
+          display: flex !important;
+          flex-direction: column !important;
+          gap: 2px !important;
+        }
+        #playerWrapper .v175-pop.open {
+          display: block !important;
+        }
+        #playerWrapper .p4u-pop.external-pop,
+        #playerWrapper .p4u-pop.external-pop.open {
+          top: 52px !important;
+          bottom: auto !important;
+          right: 10px !important;
+          max-height: calc(100% - 108px) !important;
+        }
+        #playerWrapper .p4u-pop button,
+        #playerWrapper .p4u-pop a,
+        #playerWrapper .v175-pop-item {
+          padding: 7px 10px !important;
+          font-size: 12.5px !important;
+          border-radius: 8px !important;
+          min-height: 32px !important;
+          display: flex !important;
+          align-items: center !important;
+          line-height: 1.2 !important;
+        }
+        #playerWrapper .p4u-pop .pop-title,
+        #playerWrapper .v175-pop-title {
+          font-size: 10px !important;
+          padding: 4px 8px 3px !important;
+          margin: 0 !important;
+          color: #ff9000 !important;
+          letter-spacing: 0.08em !important;
+          text-transform: uppercase !important;
+          font-weight: 800 !important;
+        }
+        @media (max-width: 480px) {
+          #playerWrapper .p4u-pop,
+          #playerWrapper .v175-pop,
+          #playerWrapper:not(:fullscreen):not(:-webkit-full-screen):not(.is-pseudo-fs) .p4u-pop.open,
+          #playerWrapper:not(:fullscreen):not(:-webkit-full-screen):not(.is-pseudo-fs) .v175-pop.open {
+            right: 8px !important;
+            bottom: 46px !important;
+            min-width: 150px !important;
+            max-width: min(240px, calc(100% - 16px)) !important;
+            max-height: calc(100% - 54px) !important;
+            padding: 5px !important;
+          }
+          #playerWrapper .p4u-pop button,
+          #playerWrapper .p4u-pop a,
+          #playerWrapper .v175-pop-item {
+            padding: 6px 8px !important;
+            font-size: 11.5px !important;
+            min-height: 28px !important;
+          }
+        }
+        /* When any menu is open inside player, keep controls visible */
+        #playerWrapper:has(.p4u-pop.open) #v175CustomBar,
+        #playerWrapper:has(.v175-pop.open) #v175CustomBar {
+          opacity: 1 !important;
+          visibility: visible !important;
+          pointer-events: auto !important;
+        }
+        /* Close menus cleanly when user explicitly hides controls */
+        #playerWrapper.controls-hidden .p4u-pop,
+        #playerWrapper.controls-hidden .v175-pop {
+          opacity: 0 !important;
+          visibility: hidden !important;
+          pointer-events: none !important;
         }
       </style>
       <button type="button" class="p4u-lock-btn" id="p4uLockBtn" title="Lock controls" aria-label="Lock controls">
