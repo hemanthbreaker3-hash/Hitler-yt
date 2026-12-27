@@ -350,10 +350,12 @@ def parse_caption_media_info(caption: str) -> Optional[dict[str, Any]]:
     if season is None or episode is None or se_line_idx is None or se_match is None:
         return None
 
-    # 3. Detect quality from the SE line first, then full caption
+    # 3. Detect quality from the SE line first, then full caption (or mark AUTO for file-size ranking)
     quality = _detect_quality(non_size_lines[se_line_idx]) or _detect_quality(caption)
+    quality_inferred = False
     if not quality:
-        return None
+        quality = "AUTO"
+        quality_inferred = True
 
     # 4. Extract title:
     #    a) Text BEFORE the SE marker on the same line
@@ -398,8 +400,52 @@ def parse_caption_media_info(caption: str) -> Optional[dict[str, Any]]:
         "episode": episode,
         "group_key": f"S{season:02d}E{episode:02d}",
         "quality": quality,
+        "quality_inferred": quality_inferred,
     }
 
+
+
+
+def _assign_qualities_by_size(btns: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Auto-assign quality labels for buttons without explicit quality using file_size ascending.
+
+    - 3 files: smallest -> 480p, middle -> 720p, largest -> 1080p
+    - 2 files: smaller -> 480p (if <65% of larger) or 720p, larger -> 1080p
+    - 4+ files: ascending across 480p, 720p, 1080p, 1440p, 2160p
+    - 1 file: rough estimate (<250MB -> 480p, >=900MB -> 1080p, else 720p) until more arrive
+    """
+    auto_btns = [b for b in btns if b.get("auto_size")]
+    if not auto_btns:
+        return btns
+    # Sort ascending by integer file_size
+    auto_btns.sort(key=lambda b: int(b.get("file_size") or 0))
+    n = len(auto_btns)
+    if n == 1:
+        sz = int(auto_btns[0].get("file_size") or 0)
+        if 0 < sz <= 250 * 1024 * 1024:
+            auto_btns[0]["name"] = "480p"
+        elif sz >= 900 * 1024 * 1024:
+            auto_btns[0]["name"] = "1080p"
+        else:
+            auto_btns[0]["name"] = "720p"
+    elif n == 2:
+        lo = int(auto_btns[0].get("file_size") or 0)
+        hi = int(auto_btns[1].get("file_size") or 0)
+        if hi > 0 and lo > 0 and lo < hi * 0.65:
+            auto_btns[0]["name"] = "480p"
+        else:
+            auto_btns[0]["name"] = "720p"
+        auto_btns[1]["name"] = "1080p"
+    elif n == 3:
+        auto_btns[0]["name"] = "480p"
+        auto_btns[1]["name"] = "720p"
+        auto_btns[2]["name"] = "1080p"
+    else:
+        ladder = ["480p", "720p", "1080p", "1440p", "2160p"]
+        for i, b in enumerate(auto_btns):
+            idx = min(len(ladder) - 1, round(i * (len(ladder) - 1) / max(1, n - 1)))
+            b["name"] = ladder[idx]
+    return btns
 
 
 REQUIRED_AUTOUPDATE_QUALITIES = ("480p", "720p", "1080p")
@@ -886,18 +932,22 @@ async def _process_channel_media(
 
             base_url = str(await get_public_base_url() or "").rstrip("/")
             watch_url = f"{base_url}/watch/{short_code}" if base_url else f"/watch/{short_code}"
-            new_btn = {"name": quality, "url": watch_url}
+            _fsize_for_btn = int(getattr(media, "file_size", 0) or 0)
+            new_btn = {"name": quality, "url": watch_url, "file_size": _fsize_for_btn}
+            if parsed.get("quality_inferred") or quality == "AUTO":
+                new_btn["auto_size"] = True
 
             if target_group is None:
                 target_group = {
                     "name": group_key,
                     "box": "watch",
-                    "buttons": [new_btn],
+                    "buttons": _assign_qualities_by_size([new_btn]),
                 }
                 groups.append(target_group)
             else:
                 btns = list(target_group.get("buttons") or [])
                 btns.append(new_btn)
+                btns = _assign_qualities_by_size(btns)
                 btns.sort(key=_quality_sort_key)
                 target_group["buttons"] = btns
                 if not target_group.get("box"):

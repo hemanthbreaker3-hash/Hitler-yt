@@ -1952,6 +1952,70 @@
     100% { opacity: 0.95; transform: translateY(-50%) scale(1); }
   }
 
+
+  /* === Clean Modern Watch Tools & Resume Toast === */
+  .watch-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 14px 0 8px;
+  }
+  .watch-tools .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 40px;
+    padding: 9px 16px;
+    border-radius: 12px;
+    font-size: 13.5px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.06);
+    color: #f8fafc;
+    transition: transform 0.14s ease, filter 0.14s ease, border-color 0.14s ease;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+  }
+  .watch-tools .btn:hover {
+    transform: translateY(-1px);
+    filter: brightness(1.08);
+    border-color: rgba(255, 255, 255, 0.24);
+  }
+  .watch-tools .btn:active { transform: scale(0.97); }
+  .resume-pill {
+    position: absolute;
+    left: 16px;
+    bottom: 72px;
+    z-index: 62;
+    display: none;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: rgba(10, 12, 18, 0.86);
+    border: 1px solid rgba(255, 154, 31, 0.45);
+    color: #fff;
+    font-size: 12.5px;
+    font-weight: 700;
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+    pointer-events: auto;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  }
+  .resume-pill.on { display: inline-flex; }
+  .resume-pill button {
+    background: rgba(255, 255, 255, 0.14);
+    border: 0;
+    color: #fff;
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 3px 9px;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+
 </style>
 
 <div class="p4u-stage-outer">
@@ -8901,7 +8965,7 @@ window.__bootMoviPlayer();
           pill.classList.remove('on');
         } else if (!paused && cur >= 0 && (ready < 3 || !advancing)) {
           staleTicks += 1;
-          if (staleTicks >= 2 || ready < 2) {
+          if (staleTicks >= 2) {
             wrap.classList.add('is-buffering');
             pill.classList.add('on');
           }
@@ -9407,6 +9471,161 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
   window.__plxGetVolume = () => virtualVol;
   window.__plxSkip = (sec) => flashSeek(sec >= 0 ? 'right' : 'left', sec);
   if (Math.abs(brightness - 1.0) >= 0.02) applyBrightness(brightness);
+})();
+</script>
+
+
+<script>
+(function initReliableResume() {
+  const mp = document.getElementById('moviPlayer');
+  const stage = document.getElementById('playerWrapper');
+  if (!mp || !stage) return;
+
+  const codeMatch = window.location.pathname.match(/\/watch\/([^/?#]+)/);
+  const shortCode = (typeof SHORT_CODE === 'string' && SHORT_CODE)
+    ? SHORT_CODE
+    : (codeMatch ? decodeURIComponent(codeMatch[1]) : '');
+  if (!shortCode) return;
+
+  const keyA = 'ddstream:pos:' + shortCode;
+  const keyB = 'cp_res_' + shortCode;
+
+  function readSaved() {
+    try {
+      const a = parseFloat(localStorage.getItem(keyA) || '0') || 0;
+      const b = parseFloat(localStorage.getItem(keyB) || '0') || 0;
+      return Math.max(a, b);
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  function writeSaved(sec, dur) {
+    if (!isFinite(sec) || sec < 5) return; // Never overwrite a real saved position with 0..4s
+    try {
+      if (dur > 30 && sec >= dur * 0.95) {
+        localStorage.removeItem(keyA);
+        localStorage.removeItem(keyB);
+        return;
+      }
+      localStorage.setItem(keyA, String(sec.toFixed(1)));
+      localStorage.setItem(keyB, String(Math.floor(sec)));
+    } catch (_) {}
+  }
+
+  function fmt(sec) {
+    sec = Math.max(0, Math.floor(sec || 0));
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    const p = (n) => String(n).padStart(2, '0');
+    return h > 0 ? (h + ':' + p(m) + ':' + p(s)) : (p(m) + ':' + p(s));
+  }
+
+  let targetPos = readSaved();
+  let applied = false;
+  let resumeAttempts = 0;
+  let lastSavedAt = 0;
+  let pillTimer = null;
+
+  /* Compact Resume notification pill with "Start Over" button */
+  const pill = document.createElement('div');
+  pill.className = 'resume-pill';
+  pill.id = 'hyfResumePill';
+  pill.innerHTML = '<span id="hyfResumeTxt"></span><button type="button" id="hyfStartOverBtn">Start Over</button>';
+  stage.appendChild(pill);
+  const pillTxt = document.getElementById('hyfResumeTxt');
+  const startOverBtn = document.getElementById('hyfStartOverBtn');
+
+  if (startOverBtn) {
+    startOverBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      try {
+        localStorage.removeItem(keyA);
+        localStorage.removeItem(keyB);
+        mp.currentTime = 0;
+      } catch (_) {}
+      pill.classList.remove('on');
+      clearTimeout(pillTimer);
+    });
+  }
+
+  function showResumePill(sec) {
+    if (!pillTxt) return;
+    pillTxt.textContent = 'Resumed at ' + fmt(sec);
+    pill.classList.add('on');
+    clearTimeout(pillTimer);
+    pillTimer = setTimeout(() => pill.classList.remove('on'), 4500);
+  }
+
+  function getInnerVideo() {
+    try {
+      return mp.shadowRoot ? mp.shadowRoot.querySelector('video') : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function tryApplyResume() {
+    if (applied || targetPos < 5) return;
+    if (resumeAttempts >= 12) { applied = true; return; }
+    const dur = Math.max(Number(mp.duration || 0), Number((getInnerVideo() && getInnerVideo().duration) || 0));
+    if (!isFinite(dur) || dur <= 0) return;
+    if (targetPos >= dur * 0.96) { applied = true; return; }
+    resumeAttempts += 1;
+    try {
+      mp.currentTime = targetPos;
+      const iv = getInnerVideo();
+      if (iv && Math.abs((iv.currentTime || 0) - targetPos) > 3) {
+        iv.currentTime = targetPos;
+      }
+    } catch (_) {}
+    setTimeout(() => {
+      const cur = Math.max(Number(mp.currentTime || 0), Number((getInnerVideo() && getInnerVideo().currentTime) || 0));
+      if (Math.abs(cur - targetPos) <= 3.0) {
+        applied = true;
+        showResumePill(targetPos);
+      } else if (!applied && resumeAttempts < 12) {
+        setTimeout(tryApplyResume, 500);
+      }
+    }, 350);
+  }
+
+  if (targetPos >= 5) {
+    mp.addEventListener('loadedmetadata', tryApplyResume);
+    mp.addEventListener('loadeddata', tryApplyResume);
+    mp.addEventListener('canplay', tryApplyResume);
+    mp.addEventListener('playing', () => { if (!applied) setTimeout(tryApplyResume, 250); });
+    const poll = setInterval(() => {
+      if (applied || resumeAttempts >= 12) { clearInterval(poll); return; }
+      tryApplyResume();
+    }, 700);
+  }
+
+  /* Reliable throttled position persistence */
+  function saveNow() {
+    const iv = getInnerVideo();
+    const cur = Math.max(Number(mp.currentTime || 0), Number((iv && iv.currentTime) || 0));
+    const dur = Math.max(Number(mp.duration || 0), Number((iv && iv.duration) || 0));
+    if (!applied && targetPos >= 5 && cur < 5) return; // Don't clobber saved position before resume finishes!
+    writeSaved(cur, dur);
+  }
+
+  mp.addEventListener('timeupdate', () => {
+    const now = Date.now();
+    if (now - lastSavedAt < 3000) return;
+    lastSavedAt = now;
+    saveNow();
+  });
+  mp.addEventListener('pause', saveNow);
+  mp.addEventListener('seeked', saveNow);
+  mp.addEventListener('ended', () => {
+    try { localStorage.removeItem(keyA); localStorage.removeItem(keyB); } catch (_) {}
+  });
+  window.addEventListener('pagehide', saveNow);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') saveNow();
+  });
 })();
 </script>
 
