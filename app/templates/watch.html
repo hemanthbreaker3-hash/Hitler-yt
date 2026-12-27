@@ -1661,7 +1661,7 @@
 </style>
 
 <style id="edgeToEdgeFullPlayerCss">
-  /* True edge-to-edge full-bleed built-in player: ZERO border, ZERO radius, ZERO side walls, BIGGER size on all devices */
+  /* True edge-to-edge full-bleed player: ZERO border, ZERO radius, ZERO black space, flush attached to content below */
   body.is-watch-view .main-wrap,
   .main-wrap:has(.p4u-stage-outer) {
     padding-left: 0 !important;
@@ -1673,30 +1673,78 @@
     padding-left: max(12px, env(safe-area-inset-left, 0px)) !important;
     padding-right: max(12px, env(safe-area-inset-right, 0px)) !important;
     padding-top: max(10px, env(safe-area-inset-top, 0px)) !important;
-    margin-bottom: 10px !important;
+    margin-bottom: 0 !important;
   }
   body.is-watch-view .watch-grid,
-  .main-wrap:has(.p4u-stage-outer) > .watch-grid,
+  .main-wrap:has(.p4u-stage-outer) > .watch-grid {
+    margin-top: 0 !important;
+    padding-top: 0 !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+    gap: 0 !important;
+  }
+  body.is-watch-view .watch-grid > div,
+  .main-wrap:has(.p4u-stage-outer) > .watch-grid > div {
+    margin-top: 0 !important;
+    padding-top: 0 !important;
+  }
+  body.is-watch-view .p4u-below-bar,
+  .main-wrap:has(.p4u-stage-outer) .p4u-below-bar {
+    margin-top: 0 !important;
+    border-radius: 0 !important;
+    border-left: 0 !important;
+    border-right: 0 !important;
+    border-top: 0 !important;
+  }
+  body.is-watch-view .watch-info-card,
+  .main-wrap:has(.p4u-stage-outer) .watch-info-card {
+    margin-top: 0 !important;
+    border-radius: 0 !important;
+    border-left: 0 !important;
+    border-right: 0 !important;
+    border-top: 0 !important;
+  }
+  body.is-watch-view .watch-side,
+  .main-wrap:has(.p4u-stage-outer) .watch-side,
+  body.is-watch-view .side-eps,
+  .main-wrap:has(.p4u-stage-outer) .side-eps,
   body.is-watch-view .site-foot,
   .main-wrap:has(.p4u-stage-outer) > .site-foot {
-    padding-left: max(14px, env(safe-area-inset-left, 0px)) !important;
-    padding-right: max(14px, env(safe-area-inset-right, 0px)) !important;
+    padding-left: max(12px, env(safe-area-inset-left, 0px)) !important;
+    padding-right: max(12px, env(safe-area-inset-right, 0px)) !important;
   }
   @media (min-width: 961px) {
     body.is-watch-view .topbar,
     .main-wrap:has(.p4u-stage-outer) > .topbar,
-    body.is-watch-view .watch-grid,
-    .main-wrap:has(.p4u-stage-outer) > .watch-grid,
     body.is-watch-view .site-foot,
     .main-wrap:has(.p4u-stage-outer) > .site-foot {
       padding-left: 24px !important;
       padding-right: 24px !important;
     }
+    body.is-watch-view .watch-grid,
+    .main-wrap:has(.p4u-stage-outer) > .watch-grid {
+      padding: 0 24px !important;
+      gap: 18px !important;
+      margin-top: 0 !important;
+    }
+    body.is-watch-view .p4u-below-bar,
+    .main-wrap:has(.p4u-stage-outer) .p4u-below-bar {
+      border-radius: 0 0 12px 12px !important;
+      border-left: 1px solid rgba(255,255,255,0.08) !important;
+      border-right: 1px solid rgba(255,255,255,0.08) !important;
+    }
+    body.is-watch-view .watch-info-card,
+    .main-wrap:has(.p4u-stage-outer) .watch-info-card {
+      margin-top: 12px !important;
+      border-radius: 14px !important;
+      border: 1px solid rgba(255,255,255,0.08) !important;
+    }
   }
+  /* Exact 16:9 edge-to-edge on mobile & tablet = ZERO black bars below/above video, ZERO gap below player */
   html:not(.tv-mode) .p4u-stage-outer {
     width: 100% !important;
     max-width: none !important;
-    margin: 0 0 14px 0 !important;
+    margin: 0 !important;
     padding: 0 !important;
     border: 0 !important;
     border-radius: 0 !important;
@@ -1704,29 +1752,25 @@
     outline: none !important;
     background: #000 !important;
     overflow: hidden !important;
-    aspect-ratio: auto !important;
-    height: clamp(256px, 65vw, 430px) !important;
+    aspect-ratio: 16 / 9 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    display: block !important;
+    line-height: 0 !important;
   }
-  @media (min-width: 769px) and (max-width: 1024px) {
-    html:not(.tv-mode) .p4u-stage-outer {
-      height: clamp(420px, 64dvh, 640px) !important;
-    }
-  }
+  /* Desktop: large wall-to-wall cinema stage, exact width, zero gap below */
   @media (min-width: 1025px) {
     html:not(.tv-mode) .p4u-stage-outer {
-      width: 100% !important;
-      max-width: none !important;
-      margin: 0 0 16px 0 !important;
-      height: calc(100dvh - 76px) !important;
-      min-height: 540px !important;
-      max-height: 92dvh !important;
+      aspect-ratio: auto !important;
+      height: calc(100dvh - 82px) !important;
+      min-height: 520px !important;
+      max-height: 88dvh !important;
     }
   }
   @media (orientation: landscape) and (max-height: 540px) {
     html:not(.tv-mode) .p4u-stage-outer {
-      width: 100% !important;
-      max-width: none !important;
-      margin: 0 0 10px 0 !important;
+      aspect-ratio: auto !important;
       height: 100dvh !important;
       min-height: 100dvh !important;
       max-height: 100dvh !important;
@@ -1747,6 +1791,7 @@
     box-shadow: none !important;
     outline: none !important;
     background: #000 !important;
+    display: block !important;
   }
   #playerWrapper movi-player#moviPlayer {
     width: 100% !important;
@@ -1769,16 +1814,17 @@
     border: 0 !important;
     border-radius: 0 !important;
     box-shadow: none !important;
+    margin: 0 !important;
   }
-  /* Top bar inside player matching screenshot */
   #playerWrapper .p4u-top {
-    padding: 12px 14px 18px !important;
+    padding: 10px 12px 16px !important;
     background: linear-gradient(180deg, rgba(0,0,0,0.78) 0%, rgba(0,0,0,0.34) 65%, transparent 100%) !important;
+    line-height: normal !important;
   }
   #playerWrapper .p4u-back-btn,
   #playerWrapper .p4u-circle-btn {
-    width: 38px !important;
-    height: 38px !important;
+    width: 36px !important;
+    height: 36px !important;
     border-radius: 50% !important;
     background: rgba(16, 20, 30, 0.72) !important;
     border: 1px solid rgba(255, 255, 255, 0.22) !important;
@@ -1786,93 +1832,6 @@
   }
   #playerWrapper .p4u-sub {
     color: rgba(255, 214, 165, 0.9) !important;
-  }
-  /* Crisp screenshot-exact icons — zero stray stroke bleed on filled SVG paths */
-  #v175CustomBar #v175PlayBtn svg {
-    width: 22px !important;
-    height: 22px !important;
-    fill: #ffffff !important;
-    stroke: none !important;
-  }
-  #v175CustomBar #v175MuteBtn svg {
-    width: 22px !important;
-    height: 22px !important;
-    fill: #ffffff !important;
-    stroke: none !important;
-  }
-  #v175CustomBar #v175PipBtn svg {
-    width: 22px !important;
-    height: 22px !important;
-    fill: none !important;
-    stroke: none !important;
-  }
-  #v175CustomBar #v175AudioBtn {
-    color: #ff9000 !important;
-    gap: 4px !important;
-    font-family: "Figtree", ui-sans-serif, system-ui, sans-serif !important;
-    font-size: 13px !important;
-    font-weight: 700 !important;
-    letter-spacing: 0.04em !important;
-    text-transform: uppercase !important;
-  }
-  #v175CustomBar #v175AudioBtn svg {
-    width: 18px !important;
-    height: 18px !important;
-    fill: #ff9000 !important;
-    stroke: none !important;
-  }
-  #v175CustomBar #v175SubBtn {
-    border: 0 !important;
-    color: #ffffff !important;
-  }
-  #v175CustomBar #v175SubBtn svg {
-    width: 22px !important;
-    height: 22px !important;
-    fill: #ffffff !important;
-    stroke: none !important;
-  }
-  #v175CustomBar #v175SubBtn.is-active svg {
-    fill: #ff9000 !important;
-    stroke: none !important;
-  }
-  #v175CustomBar #v175QualityBtn {
-    color: #ffffff !important;
-    gap: 4px !important;
-    font-family: "Figtree", ui-sans-serif, system-ui, sans-serif !important;
-    font-size: 13px !important;
-    font-weight: 600 !important;
-    white-space: nowrap !important;
-  }
-  #v175CustomBar #v175QualityBtn svg {
-    width: 17px !important;
-    height: 17px !important;
-    fill: none !important;
-    stroke: #ffffff !important;
-    stroke-width: 2.2 !important;
-  }
-  #v175CustomBar #v175FsBtn svg {
-    width: 20px !important;
-    height: 20px !important;
-    fill: none !important;
-    stroke: #ffffff !important;
-    stroke-width: 2.2 !important;
-  }
-  #playerWrapper .p4u-lock-btn svg,
-  #playerWrapper .p4u-center-play-btn svg {
-    stroke: none !important;
-    fill: currentColor !important;
-  }
-  @media (max-width: 390px) {
-    #v175CustomBar .v175-left { gap: 12px !important; }
-    #v175CustomBar .v175-right { gap: 9px !important; }
-    #v175CustomBar #v175PlayBtn svg,
-    #v175CustomBar #v175MuteBtn svg,
-    #v175CustomBar #v175PipBtn svg,
-    #v175CustomBar #v175SubBtn svg { width: 20px !important; height: 20px !important; }
-    #v175CustomBar #v175AudioBtn svg { width: 16px !important; height: 16px !important; }
-    #v175CustomBar #v175FsBtn svg { width: 19px !important; height: 19px !important; }
-    #v175CustomBar #v175AudioBtn,
-    #v175CustomBar #v175QualityBtn { font-size: 12px !important; }
   }
 </style>
 <script>try{document.documentElement.classList.add('is-watch-page');if(document.body)document.body.classList.add('is-watch-view');else document.addEventListener('DOMContentLoaded',function(){document.body&&document.body.classList.add('is-watch-view');});}catch(_){}</script>
@@ -2383,51 +2342,66 @@
       </div>
       <style id="p4uExactBottomControlsCss">
         #v175CustomBar {
-          background: linear-gradient(to top, rgba(0,0,0,0.94) 0%, rgba(0,0,0,0.65) 58%, transparent 100%) !important;
-          padding: 18px 12px 10px !important;
-          gap: 6px !important;
+          position: absolute !important;
+          left: 0 !important;
+          right: 0 !important;
+          bottom: 0 !important;
+          z-index: 28 !important;
+          background: linear-gradient(to top, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.62) 60%, transparent 100%) !important;
+          padding: 16px 12px 8px !important;
+          display: flex !important;
+          flex-direction: column !important;
+          gap: 2px !important;
           border: 0 !important;
+          margin: 0 !important;
           backdrop-filter: none !important;
           -webkit-backdrop-filter: none !important;
+          line-height: 1 !important;
+          box-sizing: border-box !important;
         }
-        .p4u-exact-time-row {
-          display: flex;
-          justify-content: flex-end;
-          align-items: center;
-          width: 100%;
-          padding: 0 2px;
-          margin-bottom: -2px;
-          pointer-events: none;
+        #v175CustomBar .p4u-exact-time-row {
+          display: flex !important;
+          justify-content: flex-end !important;
+          align-items: center !important;
+          width: 100% !important;
+          padding: 0 2px !important;
+          margin: 0 0 1px 0 !important;
+          pointer-events: none !important;
         }
         #v175CustomBar #v175Time {
           font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace !important;
-          font-size: 12px !important;
+          font-size: 11.5px !important;
           font-weight: 500 !important;
-          color: rgba(255,255,255,0.62) !important;
+          color: rgba(255,255,255,0.72) !important;
           letter-spacing: 0.04em !important;
           line-height: 1 !important;
           margin: 0 !important;
         }
         #v175CustomBar .v175-seek-wrap {
-          padding: 6px 0 !important;
+          padding: 5px 0 6px !important;
           margin: 0 !important;
+          width: 100% !important;
+          display: flex !important;
+          align-items: center !important;
         }
         #v175CustomBar .v175-seek-track {
           height: 3px !important;
+          width: 100% !important;
           background: rgba(255,255,255,0.28) !important;
           border-radius: 999px !important;
+          position: relative !important;
         }
         #v175CustomBar .v175-seek-buf {
-          background: rgba(255,255,255,0.42) !important;
+          background: rgba(255,255,255,0.44) !important;
         }
         #v175CustomBar .v175-seek-fill {
           background: #ff9000 !important;
         }
         #v175CustomBar .v175-seek-thumb {
-          width: 11px !important;
-          height: 11px !important;
+          width: 10px !important;
+          height: 10px !important;
           background: #fff !important;
-          box-shadow: 0 0 6px rgba(0,0,0,0.6) !important;
+          box-shadow: 0 0 6px rgba(0,0,0,0.65) !important;
         }
         #v175CustomBar .v175-row {
           display: flex !important;
@@ -2435,31 +2409,33 @@
           align-items: center !important;
           justify-content: space-between !important;
           flex-wrap: nowrap !important;
-          gap: 8px !important;
+          gap: 6px !important;
           width: 100% !important;
-          min-height: 36px !important;
+          height: 34px !important;
+          min-height: 34px !important;
+          margin: 0 !important;
+          padding: 0 !important;
         }
-        #v175CustomBar .v175-left {
-          display: flex !important;
-          flex-direction: row !important;
-          align-items: center !important;
-          gap: 16px !important;
-          width: auto !important;
-          flex: 0 0 auto !important;
-        }
+        #v175CustomBar .v175-left,
         #v175CustomBar .v175-right {
           display: flex !important;
           flex-direction: row !important;
           align-items: center !important;
-          gap: 14px !important;
+          flex-wrap: nowrap !important;
           width: auto !important;
           max-width: none !important;
-          overflow: visible !important;
+          margin: 0 !important;
+          padding: 0 !important;
+        }
+        #v175CustomBar .v175-left {
+          gap: 14px !important;
+          flex: 0 0 auto !important;
+        }
+        #v175CustomBar .v175-right {
+          gap: 12px !important;
           flex: 0 1 auto !important;
           justify-content: flex-end !important;
-        }
-        #v175CustomBar .v175-right #v175FsBtn {
-          display: inline-flex !important;
+          overflow: visible !important;
         }
         #v175CustomBar .v175-btn,
         #v175CustomBar .v175-chip,
@@ -2467,59 +2443,78 @@
           background: transparent !important;
           border: 0 !important;
           box-shadow: none !important;
-          padding: 4px !important;
-          min-width: auto !important;
-          min-height: 32px !important;
-          height: 32px !important;
+          outline: 0 !important;
+          padding: 2px 3px !important;
+          margin: 0 !important;
+          min-width: 0 !important;
+          min-height: 30px !important;
+          height: 30px !important;
           border-radius: 6px !important;
           color: #ffffff !important;
           display: inline-flex !important;
           align-items: center !important;
           justify-content: center !important;
-          gap: 5px !important;
+          gap: 4px !important;
           cursor: pointer !important;
           flex-shrink: 0 !important;
+          line-height: 1 !important;
+          white-space: nowrap !important;
+          vertical-align: middle !important;
         }
         #v175CustomBar .v175-btn:active { opacity: 0.72; transform: scale(0.94); }
-        #v175CustomBar #v175PlayBtn svg { width: 22px !important; height: 22px !important; fill: #fff !important; stroke: none !important; }
-        #v175CustomBar #v175MuteBtn svg { width: 21px !important; height: 21px !important; fill: #fff !important; stroke: #fff !important; stroke-width: 1.8 !important; stroke-linecap: round; stroke-linejoin: round; }
-        #v175CustomBar #v175PipBtn svg { width: 21px !important; height: 21px !important; }
+        #v175CustomBar .v175-right #v175FsBtn { display: inline-flex !important; }
+        /* Clean, crisp, non-overlapping icons matching screenshot */
+        #v175CustomBar #v175PlayBtn svg { width: 20px !important; height: 20px !important; fill: #fff !important; stroke: none !important; display: block !important; }
+        #v175CustomBar #v175MuteBtn svg { width: 20px !important; height: 20px !important; fill: #fff !important; stroke: none !important; display: block !important; }
+        #v175CustomBar #v175PipBtn svg { width: 20px !important; height: 20px !important; fill: none !important; stroke: none !important; display: block !important; }
         #v175CustomBar #v175AudioBtn {
           color: #ff9000 !important;
           font-family: "Figtree", ui-sans-serif, system-ui, sans-serif !important;
-          font-size: 13px !important;
+          font-size: 12.5px !important;
           font-weight: 700 !important;
-          letter-spacing: 0.04em !important;
+          letter-spacing: 0.03em !important;
           text-transform: uppercase !important;
         }
-        #v175CustomBar #v175AudioBtn svg { width: 17px !important; height: 17px !important; fill: #ff9000 !important; }
-        #v175CustomBar #v175SubBtn svg { width: 20px !important; height: 20px !important; fill: #fff !important; }
+        #v175CustomBar #v175AudioBtn svg { width: 16px !important; height: 16px !important; fill: #ff9000 !important; stroke: none !important; display: block !important; }
+        #v175CustomBar #v175SubBtn svg { width: 20px !important; height: 20px !important; fill: #fff !important; stroke: none !important; display: block !important; }
+        #v175CustomBar #v175SubBtn.is-active svg { fill: #ff9000 !important; stroke: none !important; }
         #v175CustomBar #v175QualityBtn {
           color: #ffffff !important;
           font-family: "Figtree", ui-sans-serif, system-ui, sans-serif !important;
-          font-size: 13px !important;
+          font-size: 12.5px !important;
           font-weight: 600 !important;
           letter-spacing: 0.01em !important;
-          white-space: nowrap !important;
         }
-        #v175CustomBar #v175QualityBtn svg { width: 16px !important; height: 16px !important; stroke: #fff !important; fill: none !important; }
-        #v175CustomBar #v175FsBtn svg { width: 20px !important; height: 20px !important; stroke: #fff !important; fill: none !important; stroke-width: 2.1 !important; }
-        @media (max-width: 480px) {
-          #v175CustomBar { padding: 14px 10px 8px !important; }
-          #v175CustomBar .v175-left { gap: 14px !important; }
-          #v175CustomBar .v175-right { gap: 11px !important; }
+        #v175CustomBar #v175QualityBtn svg { width: 15px !important; height: 15px !important; fill: none !important; stroke: #fff !important; stroke-width: 2.2 !important; display: block !important; }
+        #v175CustomBar #v175FsBtn svg { width: 19px !important; height: 19px !important; fill: none !important; stroke: #fff !important; stroke-width: 2.1 !important; display: block !important; }
+        @media (max-width: 440px) {
+          #v175CustomBar { padding: 12px 9px 7px !important; }
+          #v175CustomBar .v175-left { gap: 10px !important; }
+          #v175CustomBar .v175-right { gap: 8px !important; }
+          #v175CustomBar #v175PlayBtn svg,
+          #v175CustomBar #v175MuteBtn svg,
+          #v175CustomBar #v175PipBtn svg,
+          #v175CustomBar #v175SubBtn svg { width: 18px !important; height: 18px !important; }
+          #v175CustomBar #v175AudioBtn svg { width: 15px !important; height: 15px !important; }
+          #v175CustomBar #v175FsBtn svg { width: 18px !important; height: 18px !important; }
           #v175CustomBar #v175AudioBtn,
-          #v175CustomBar #v175QualityBtn { font-size: 12px !important; }
+          #v175CustomBar #v175QualityBtn { font-size: 11.5px !important; }
         }
-        /* Floating left-middle Lock button & Center Play triangle (exact screenshot match) */
+        @media (max-width: 340px) {
+          #v175CustomBar .v175-left { gap: 7px !important; }
+          #v175CustomBar .v175-right { gap: 5px !important; }
+          #v175CustomBar #v175AudioBtn,
+          #v175CustomBar #v175QualityBtn { font-size: 10.5px !important; }
+        }
+        /* Floating left-middle Lock button & Center Play triangle */
         .p4u-lock-btn {
           position: absolute;
-          left: 14px;
+          left: 12px;
           top: 50%;
           transform: translateY(-50%);
           z-index: 26;
-          width: 42px;
-          height: 42px;
+          width: 38px;
+          height: 38px;
           border-radius: 50%;
           border: 1px solid rgba(255,255,255,0.16);
           background: rgba(12,15,24,0.68);
@@ -2531,15 +2526,15 @@
         }
         .p4u-lock-btn:hover { background: rgba(12,15,24,0.88); }
         .p4u-lock-btn.is-locked { border-color: #ff9000; color: #ff9000; }
-        .p4u-lock-btn svg { width: 19px; height: 19px; fill: currentColor; }
+        .p4u-lock-btn svg { width: 17px; height: 17px; fill: currentColor; stroke: none !important; }
         .p4u-center-play-btn {
           position: absolute;
           left: 50%;
           top: 50%;
           transform: translate(-50%, -50%);
           z-index: 25;
-          width: 60px;
-          height: 60px;
+          width: 54px;
+          height: 54px;
           border: 0;
           background: transparent;
           color: #fff;
@@ -2550,8 +2545,8 @@
           transition: opacity .22s ease, transform .18s ease;
         }
         .p4u-center-play-btn:active { transform: translate(-50%, -50%) scale(0.92); }
-        .p4u-center-play-btn svg { width: 46px; height: 46px; fill: #fff; }
-        /* Strict tap-to-hide / tap-to-show visibility transitions */
+        .p4u-center-play-btn svg { width: 42px; height: 42px; fill: #fff; stroke: none !important; }
+        /* Tap-to-hide / tap-to-show visibility */
         #playerWrapper #v175CustomBar,
         #playerWrapper .p4u-top,
         #playerWrapper .p4u-lock-btn,
