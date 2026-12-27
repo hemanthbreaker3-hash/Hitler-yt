@@ -747,6 +747,28 @@ async def watch_page(request: Request, short_code: str):
 
     fs_user = (player_settings.get("filestore_bot_username") or "").strip().lstrip("@")
 
+    # Instant-play prewarm: fetch first 6 MiB + last 2 MiB into RAM while browser downloads watch.html & movi-player JS
+    try:
+        if file_data and not str(file_data.get("short_code") or "").startswith("ext_"):
+            from app.streamer.engine import prewarm_stream_head
+            _pw_clients = session_manager.get_all_clients()
+            if _pw_clients or main_bot:
+                asyncio.create_task(
+                    prewarm_stream_head(
+                        clients=_pw_clients,
+                        chat_id=int(file_data.get("chat_id") or 0),
+                        message_id=int(file_data.get("message_id") or 0),
+                        file_size=int(file_data.get("file_size") or 0),
+                        file_id=file_data.get("file_id"),
+                        storage_chat_id=file_data.get("storage_chat_id"),
+                        storage_message_id=file_data.get("storage_message_id"),
+                        bot_client=main_bot,
+                        short_code=str(file_data.get("short_code") or short_code),
+                    )
+                )
+    except Exception:
+        pass
+
     return templates.TemplateResponse(
         request=request,
         name="watch.html",

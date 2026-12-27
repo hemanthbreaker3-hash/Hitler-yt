@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block title %}{{ title_page.title if title_page else file.filename }} · {{ BRANDING }}{% endblock %}
 {% block head %}
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="preload" as="script" href="https://cdn.jsdelivr.net/npm/movi-player@0.4.1/dist/element.global.js" crossorigin="anonymous">
 <script src="https://cdn.jsdelivr.net/npm/movi-player@0.4.1/dist/element.global.js" crossorigin="anonymous"></script>
 <style>
   .watch-grid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px;margin-top:14px;align-items:start}
@@ -4403,8 +4405,26 @@ document.addEventListener('click', (e) => {
   });
 
   let __serverTracksCache = {};
-  async function ensureServerTracks() {
+  async function ensureServerTracks(forceNow) {
     if (!SHORT_CODE || SHORT_CODE.startsWith('ext_') || __serverTracksCache[SHORT_CODE]) return;
+    // Do NOT compete with movi-player@0.4.1 for Telegram bandwidth before first frames play!
+    const _mpNow = document.getElementById('moviPlayer');
+    const _hasNativeTracks = (() => {
+      try {
+        const a = (_mpNow && typeof _mpNow.getAudioTracks === 'function') ? _mpNow.getAudioTracks() : [];
+        return Array.isArray(a) && a.length > 0;
+      } catch (_) { return false; }
+    })();
+    if (_hasNativeTracks) return;
+    if (!forceNow && _mpNow && Number(_mpNow.readyState || 0) < 2) {
+      if (!window.__tracksDeferredBound) {
+        window.__tracksDeferredBound = true;
+        const _runLater = () => { setTimeout(() => ensureServerTracks(true), 1200); };
+        _mpNow.addEventListener('playing', _runLater, { once: true });
+        setTimeout(() => ensureServerTracks(true), 6000);
+      }
+      return;
+    }
     __serverTracksCache[SHORT_CODE] = { pending: true };
     try {
       const r = await (window.__fetchTracksCached ? window.__fetchTracksCached('/api/tracks/' + encodeURIComponent(SHORT_CODE)) : fetch('/api/tracks/' + encodeURIComponent(SHORT_CODE)));
@@ -7068,27 +7088,86 @@ window.__saveRecentWatched();
   }
   cancelBtn?.addEventListener('click', (e) => { e.stopPropagation(); cancelUpNext(); });
 
+  let _lastAutoNextKey = '';
+  let _nextPrewarmedKey = '';
+
+  function _forceAutoPlayNext() {
+    try {
+      const mEl = document.getElementById('moviPlayer');
+      if (!mEl) return;
+      const tryPlay = () => {
+        try {
+          if (typeof mEl.play === 'function') {
+            const p = mEl.play();
+            if (p && typeof p.catch === 'function') {
+              p.catch(() => {
+                try { mEl.muted = true; mEl.play().catch(() => {}); } catch (_) {}
+              });
+            }
+          }
+        } catch (_) {}
+      };
+      mEl.addEventListener('loadedmetadata', tryPlay, { once: true });
+      mEl.addEventListener('canplay', tryPlay, { once: true });
+      setTimeout(tryPlay, 350);
+      setTimeout(tryPlay, 1100);
+    } catch (_) {}
+  }
+
   window.__triggerAutoNextEpisode = function() {
     if (!autoNextOn || !WATCH_GROUPS.length || GROUP_INDEX >= WATCH_GROUPS.length - 1) return;
+    const curKey = String(SHORT_CODE || '') + ':' + String(GROUP_INDEX);
+    if (_lastAutoNextKey === curKey) return;
+    _lastAutoNextKey = curKey;
+    cancelUpNext();
     const nextGi = GROUP_INDEX + 1;
     const nextBi = preferredButtonForGroup(nextGi);
     const nextGrp = WATCH_GROUPS[nextGi];
-    if (titleEl) titleEl.textContent = (nextGrp && nextGrp.name) || ('Episode ' + (nextGi + 1));
-    let secs = 5;
-    if (timerEl) timerEl.textContent = 'Up Next in ' + secs + 's';
-    overlay?.classList.add('open');
-    const goNext = () => {
-      cancelUpNext();
-      goToGroupButton(nextGi, nextBi);
-    };
-    if (playNowBtn) playNowBtn.onclick = (e) => { e.stopPropagation(); goNext(); };
-    clearInterval(cdTimer);
-    cdTimer = setInterval(() => {
-      secs -= 1;
-      if (secs <= 0) { goNext(); return; }
-      if (timerEl) timerEl.textContent = 'Up Next in ' + secs + 's';
-    }, 1000);
+    const nextName = (nextGrp && nextGrp.name) || ('Episode ' + (nextGi + 1));
+    if (typeof showToast === 'function') showToast('Playing Next: ' + nextName);
+    goToGroupButton(nextGi, nextBi);
+    _forceAutoPlayNext();
   };
+
+  // Strict end-of-episode detector: catches DOM 'ended', movi-player core 'ended', and final-frame stop
+  (function bindStrictAutoNextWatcher() {
+    let _coreEndedBound = false;
+    setInterval(() => {
+      try {
+        if (!autoNextOn || !WATCH_GROUPS.length || GROUP_INDEX >= WATCH_GROUPS.length - 1) return;
+        const mEl = document.getElementById('moviPlayer');
+        if (!mEl) return;
+        if (!_coreEndedBound && mEl.player && typeof mEl.player.on === 'function') {
+          _coreEndedBound = true;
+          mEl.player.on('ended', () => {
+            if (typeof window.__triggerAutoNextEpisode === 'function') window.__triggerAutoNextEpisode();
+          });
+        }
+        const cur = Number(mEl.currentTime || 0);
+        const dur = Number(mEl.duration || 0);
+        if (!(dur > 10 && isFinite(dur))) return;
+        // Prewarm next episode at 80% so auto-next transition is instant
+        if (cur >= dur * 0.80) {
+          const pwKey = String(SHORT_CODE || '') + ':' + String(GROUP_INDEX);
+          if (_nextPrewarmedKey !== pwKey) {
+            _nextPrewarmedKey = pwKey;
+            const nGi = GROUP_INDEX + 1;
+            const nBi = preferredButtonForGroup(nGi);
+            const nBtn = WATCH_GROUPS[nGi] && WATCH_GROUPS[nGi].buttons && WATCH_GROUPS[nGi].buttons[nBi];
+            const mCode = nBtn && String(nBtn.url || '').match(/\/watch\/([A-Za-z0-9_-]+)/);
+            if (mCode && mCode[1]) {
+              fetch('/api/prewarm/' + encodeURIComponent(mCode[1]), { priority: 'low' }).catch(() => {});
+            }
+          }
+        }
+        // Trigger strictly when episode finishes (ended flag or reached final 0.5s)
+        const reachedEnd = !!mEl.ended || (cur >= dur - 0.5 && (mEl.paused || cur >= dur - 0.15));
+        if (reachedEnd) {
+          window.__triggerAutoNextEpisode();
+        }
+      } catch (_) {}
+    }, 500);
+  })();
 
   // Apply user's saved default quality automatically on initial open
   try {

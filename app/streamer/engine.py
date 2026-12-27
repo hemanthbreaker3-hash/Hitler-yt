@@ -26,8 +26,8 @@ logger = logging.getLogger(__name__)
 TG_CHUNK = 1024 * 1024
 DEFAULT_CHUNK = 4 * TG_CHUNK
 MAX_CONCURRENT_PER_CLIENT = 256
-MAX_PREFETCH_WINDOW = 48
-MAX_DOWNLOAD_PREFETCH_WINDOW = 192
+MAX_PREFETCH_WINDOW = 64
+MAX_DOWNLOAD_PREFETCH_WINDOW = 256
 MEDIA_TARGET_CACHE_TTL = 1800
 
 # Maps (target_chat, target_msg, file_id) -> (list[(Client, msg)], expires_at, live_client_count)
@@ -36,8 +36,8 @@ _chat_usernames_cache: dict[int, str] = {}
 _resolved_media_lock = asyncio.Lock()
 _resolution_locks: dict[tuple, asyncio.Lock] = {}
 
-# Short-lived in-memory LRU+TTL cache for 1 MiB Telegram chunks (accelerates 1DM/IDM overlapping ranges & video seeks)
-_HOT_CHUNK_MAX_ITEMS = 128
+# Short-lived in-memory LRU+TTL cache for 1 MiB Telegram chunks (accelerates instant playback start, seeks & 1DM/IDM downloads)
+_HOT_CHUNK_MAX_ITEMS = 256
 _HOT_CHUNK_TTL = 300.0
 _hot_chunk_cache: OrderedDict[tuple, tuple[bytes, float]] = OrderedDict()
 _hot_chunk_lock = asyncio.Lock()
@@ -703,7 +703,7 @@ async def media_streamer(
         try:
             cur_pairs = _current_pairs()
             # Deduplicated background prefetch: keep Movi Player's next Range reads hot in RAM
-            prefetch_cnt = 16 if is_download else 12
+            prefetch_cnt = 24 if is_download else 16
             for p_off in range(1, prefetch_cnt + 1):
                 p_idx = last_c + p_off
                 p_best = _pick_fastest_pair_idx(cur_pairs, offset=p_off)
@@ -752,8 +752,8 @@ async def media_streamer(
     def _target_window() -> int:
         n_pairs = len(_current_pairs())
         if is_download:
-            return min(total_chunks, max(n_pairs * 6, 12), MAX_DOWNLOAD_PREFETCH_WINDOW)
-        return min(total_chunks, max(n_pairs * 4, 8), MAX_PREFETCH_WINDOW)
+            return min(total_chunks, max(n_pairs * 10, 24), MAX_DOWNLOAD_PREFETCH_WINDOW)
+        return min(total_chunks, max(n_pairs * 6, 12), MAX_PREFETCH_WINDOW)
 
     in_flight: dict[int, asyncio.Task] = {}
     next_to_schedule = first_chunk
@@ -1411,10 +1411,11 @@ async def prewarm_stream_head(
             live_pairs = [(client, media_target)]
 
         last_chunk = (max(0, file_size - 1) // TG_CHUNK) if file_size > 0 else 0
-        chunk_indices = [0]
-        if last_chunk >= 1:
-            chunk_indices.append(1)
-        if last_chunk >= 3:
+        # Instant-play OTT prewarm: first 6 MiB (MKV/MP4 header + opening keyframes) + last 2 MiB (MKV Cues / MP4 moov)
+        chunk_indices = list(range(0, min(6, last_chunk + 1)))
+        if last_chunk >= 7:
+            chunk_indices.append(last_chunk - 1)
+        if last_chunk >= 6 and last_chunk not in chunk_indices:
             chunk_indices.append(last_chunk)
 
         await asyncio.gather(
