@@ -9014,68 +9014,139 @@ window.__bootMoviPlayer();
     }
   });
 
-  // ── Fixed Multi-Layer Picture-in-Picture (handles Movi Document PiP, inner <video>, & canvas captureStream fallback) ──
+  // ── Fixed Universal Picture-in-Picture (Movi Document PiP + Native Video + iOS webkit + WebCodecs Canvas) ──
   let pipProxyVideo = null;
+  let pipProxyStream = null;
+  let pipActiveEl = null;
+
+  function _findInnerMedia(mpEl, tag) {
+    if (!mpEl) return null;
+    try {
+      if (mpEl.tagName === tag.toUpperCase()) return mpEl;
+      if (mpEl.shadowRoot) {
+        const el = mpEl.shadowRoot.querySelector(tag);
+        if (el) return el;
+      }
+      const light = mpEl.querySelector && mpEl.querySelector(tag);
+      if (light) return light;
+      if (tag === 'canvas' && mpEl.player && mpEl.player.renderer && mpEl.player.renderer.canvas) {
+        return mpEl.player.renderer.canvas;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function _cleanupPipProxy() {
+    try {
+      if (pipProxyStream) {
+        pipProxyStream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} });
+        pipProxyStream = null;
+      }
+      if (pipProxyVideo) {
+        pipProxyVideo.srcObject = null;
+      }
+    } catch (_) {}
+    pipActiveEl = null;
+    const btn = document.getElementById('v175PipBtn');
+    if (btn) btn.classList.remove('is-active');
+  }
+
   async function smartTogglePiP(e) {
-    if (e) e.stopPropagation();
+    if (e) { e.preventDefault(); e.stopPropagation(); }
     const mpEl = getMp();
     if (!mpEl) return;
+
+    // 0. Exit any currently active PiP (standard or iOS Safari)
     try {
       if (document.pictureInPictureElement) {
         await document.exitPictureInPicture();
+        _cleanupPipProxy();
+        return;
+      }
+      const anyVid = _findInnerMedia(mpEl, 'video');
+      if (anyVid && anyVid.webkitPresentationMode === 'picture-in-picture' && typeof anyVid.webkitSetPresentationMode === 'function') {
+        anyVid.webkitSetPresentationMode('inline');
+        _cleanupPipProxy();
         return;
       }
     } catch (_) {}
 
-    // 0. Native HTML5 <video> PiP (single-track independent player)
-    try {
-      if (mpEl.tagName === 'VIDEO' && mpEl.readyState >= 1 && typeof mpEl.requestPictureInPicture === 'function') {
-        await mpEl.requestPictureInPicture();
-        return;
-      }
-    } catch (_) {}
-    // 1. Try Movi Player native togglePiP (supports Document PiP + native video PiP)
-    try {
-      if (typeof mpEl.togglePiP === 'function') {
-        await mpEl.togglePiP();
-        return;
-      }
-    } catch (_) {}
+    const btn = document.getElementById('v175PipBtn');
+    const markActive = () => { if (btn) btn.classList.add('is-active'); };
 
-    // 2. Fallback: inner <video> element PiP
+    // 1. Direct HTML5 <video> (light DOM or Movi shadow DOM) — best quality & preserves user gesture token
     try {
-      const vid = mpEl.shadowRoot && mpEl.shadowRoot.querySelector('video');
-      if (vid && vid.readyState >= 1 && typeof vid.requestPictureInPicture === 'function') {
-        await vid.requestPictureInPicture();
-        return;
-      }
-    } catch (_) {}
-
-    // 3. Fallback: WebCodecs <canvas> captureStream -> proxy <video> -> PiP
-    try {
-      const cvs = mpEl.shadowRoot && mpEl.shadowRoot.querySelector('canvas');
-      if (cvs && typeof cvs.captureStream === 'function') {
-        if (!pipProxyVideo) {
-          pipProxyVideo = document.createElement('video');
-          pipProxyVideo.muted = true;
-          pipProxyVideo.playsInline = true;
-          pipProxyVideo.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;bottom:0;right:0;';
-          document.body.appendChild(pipProxyVideo);
+      const vid = _findInnerMedia(mpEl, 'video');
+      if (vid && vid.readyState >= 1) {
+        if (typeof vid.requestPictureInPicture === 'function' && !vid.disablePictureInPicture) {
+          vid.onleavepictureinpicture = _cleanupPipProxy;
+          await vid.requestPictureInPicture();
+          pipActiveEl = vid;
+          markActive();
+          return;
         }
-        pipProxyVideo.srcObject = cvs.captureStream(30);
-        await pipProxyVideo.play();
-        if (typeof pipProxyVideo.requestPictureInPicture === 'function') {
-          await pipProxyVideo.requestPictureInPicture();
+        if (typeof vid.webkitSupportsPresentationMode === 'function' && vid.webkitSupportsPresentationMode('picture-in-picture')) {
+          vid.webkitSetPresentationMode('picture-in-picture');
+          pipActiveEl = vid;
+          markActive();
           return;
         }
       }
     } catch (_) {}
 
-    if (typeof showToast === 'function') showToast('Picture-in-Picture is not supported in this browser');
+    // 2. Movi Player native PiP / Document PiP
+    try {
+      if (typeof mpEl.togglePiP === 'function') {
+        const res = await mpEl.togglePiP();
+        if (document.pictureInPictureElement || res === true) {
+          markActive();
+          return;
+        }
+      }
+    } catch (_) {}
+
+    // 3. WebCodecs <canvas> captureStream -> proxy <video> -> PiP (strict gesture-safe ordering)
+    try {
+      const cvs = _findInnerMedia(mpEl, 'canvas');
+      if (cvs && cvs.width > 0 && cvs.height > 0 && typeof cvs.captureStream === 'function') {
+        if (!pipProxyVideo) {
+          pipProxyVideo = document.createElement('video');
+          pipProxyVideo.muted = true;
+          pipProxyVideo.autoplay = true;
+          pipProxyVideo.playsInline = true;
+          pipProxyVideo.setAttribute('playsinline', '');
+          pipProxyVideo.style.cssText = 'position:fixed;width:2px;height:2px;opacity:0.001;pointer-events:none;bottom:0;right:0;z-index:-1;';
+          document.body.appendChild(pipProxyVideo);
+          pipProxyVideo.addEventListener('leavepictureinpicture', _cleanupPipProxy);
+        }
+        if (pipProxyStream) {
+          pipProxyStream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} });
+        }
+        pipProxyStream = cvs.captureStream(30);
+        pipProxyVideo.srcObject = pipProxyStream;
+        // Kick play() without awaiting before requestPictureInPicture so the user gesture token stays valid
+        const playPromise = pipProxyVideo.play();
+        if (typeof pipProxyVideo.requestPictureInPicture === 'function') {
+          await pipProxyVideo.requestPictureInPicture();
+          if (playPromise && typeof playPromise.catch === 'function') playPromise.catch(() => {});
+          pipActiveEl = pipProxyVideo;
+          markActive();
+          return;
+        }
+        if (typeof pipProxyVideo.webkitSupportsPresentationMode === 'function' && pipProxyVideo.webkitSupportsPresentationMode('picture-in-picture')) {
+          if (playPromise && typeof playPromise.catch === 'function') await playPromise.catch(() => {});
+          pipProxyVideo.webkitSetPresentationMode('picture-in-picture');
+          pipActiveEl = pipProxyVideo;
+          markActive();
+          return;
+        }
+      }
+    } catch (_) {}
+
+    if (typeof showToast === 'function') showToast('Picture-in-Picture unavailable — start playback first or check browser support');
   }
 
   if (pipBtn) {
-    // Replace existing click listener cleanly by cloning node
     const freshPip = pipBtn.cloneNode(true);
     pipBtn.parentNode.replaceChild(freshPip, pipBtn);
     freshPip.addEventListener('click', smartTogglePiP);
