@@ -2049,7 +2049,7 @@
       {% if _bg %}<div class="p4u-backdrop" style="background-image:url('{{ _bg }}')"></div>{% endif %}
       <img id="p4uFramePreview" class="p4u-frame-preview" src="{{ _bg or '/static/images/poster.jpg' }}" alt="" aria-hidden="true">
 
-      <movi-player id="moviPlayer" {% if _bg %}poster="{{ _bg }}"{% endif %} crossorigin="anonymous" renderer="mse" autoplay fastseek resume stablevolume smoothwarning buffersize="24" playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" objectfit="contain" theme="dark" themecolor="#ff7a00" tabindex="0"></movi-player>
+      <movi-player id="moviPlayer" {% if _bg %}poster="{{ _bg }}"{% endif %} crossorigin="anonymous" autoplay fastseek resume resumekey="{{ file.short_code }}" stablevolume smoothwarning nolinkwarning buffersize="64" spinnerdelay="180" posterdelay="150" playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" objectfit="contain" theme="dark" themecolor="#ff7a00" tabindex="0"></movi-player>
       <div class="v205-buf-pill on" id="v205BufPill" role="status" aria-label="Loading"><span class="v205-buf-dot"></span></div>
 <!-- v171: Custom spinner removed; Movi Player handles playback natively -->
 
@@ -2273,6 +2273,7 @@ const EXT_FILE_PART = '/' + encodeURIComponent(FILE_NAME || 'video.mkv');
 let EXTERNAL_STREAM_URL = (IS_SAME_VPS_HOST ? PROXY_STREAM_URL : DIRECT_STREAM_URL) + EXT_FILE_PART;
 let BACKEND_STREAM_URL = PROXY_STREAM_URL;
 let RESUME_KEY = 'ddstream:pos:' + SHORT_CODE;
+  try { const _mpRk = document.getElementById('moviPlayer'); if (_mpRk) _mpRk.setAttribute('resumekey', SHORT_CODE); } catch (_) {}
 let pendingResume = 0;
 try {
   const _p1 = parseFloat(localStorage.getItem(RESUME_KEY)) || 0;
@@ -2366,7 +2367,7 @@ function showToast(msg) {
 
 const framePreviewEl = document.getElementById('p4uFramePreview');
 let _snapCanvas = null;
-function captureVideoFrameSnapshot() {
+function captureVideoFrameSnapshot() { return; /* zero canvas jank on mobile */
   try {
     if (!framePreviewEl || !mp) return false;
     const sr = mp.shadowRoot;
@@ -2751,11 +2752,11 @@ function bindPlayerEvents(el) {
   el.addEventListener('playing', () => { if (el === activeEl()) { if (typeof window.__applySavedVol === 'function') window.__applySavedVol(); wrapper.classList.remove('is-paused-preview'); setTimeout(captureVideoFrameSnapshot, 350); stallRetries = 0; isBuffering = false; lastProgressAt = Date.now(); syncPlayUI(); hideLoading(); } });
   el.addEventListener('pause', () => { if (el === activeEl()) { captureVideoFrameSnapshot(); wrapper.classList.add('is-paused-preview'); syncPlayUI(); clearStallWatch(); } });
   el.addEventListener('ended', () => { if (el === activeEl()) { syncPlayUI(); clearStallWatch(); if (typeof window.__triggerAutoNextEpisode === 'function') window.__triggerAutoNextEpisode(); } });
-  el.addEventListener('waiting', () => { if (el === activeEl()) { isBuffering = true; scheduleSpinShow(); if (!recoveryInFlight) scheduleStallRecovery(); } });
-  el.addEventListener('stalled', () => { if (el === activeEl()) { isBuffering = true; scheduleSpinShow(); if (!recoveryInFlight) scheduleStallRecovery(); } });
+  el.addEventListener('waiting', () => { if (el === activeEl()) { isBuffering = true; scheduleSpinShow();  } });
+  el.addEventListener('stalled', () => { if (el === activeEl()) { isBuffering = true; scheduleSpinShow();  } });
   el.addEventListener('canplay', () => { if (el === activeEl()) { isBuffering = false; cancelSpinShow(); } });
   el.addEventListener('canplaythrough', () => { if (el === activeEl()) { isBuffering = false; cancelSpinShow(); } });
-  el.addEventListener('timeupdate', () => { if (el === activeEl()) { const ct = Number(el.currentTime) || 0; if (Math.abs(ct - lastTimeVal) > 0.1) { if (Math.abs(ct - lastTimeVal) > 0.5) stallRetries = 0; lastTimeVal = ct; lastProgressAt = Date.now(); isBuffering = false; cancelSpinShow(); } if (el.paused === false && !recoveryInFlight) scheduleStallRecovery(); } });
+  el.addEventListener('timeupdate', () => { if (el === activeEl()) { const ct = Number(el.currentTime) || 0; if (Math.abs(ct - lastTimeVal) > 0.1) { if (Math.abs(ct - lastTimeVal) > 0.5) stallRetries = 0; lastTimeVal = ct; lastProgressAt = Date.now(); isBuffering = false; cancelSpinShow(); }  } });
   /* v203: Ensure Movi Player error overlay + Retry button are never blocked by controls overlay */
   (function fixMoviErrorOverlay() {
     try {
@@ -4307,7 +4308,7 @@ function cancelSpinShow() {
   hideLoading();
 }
 function clearStallWatch() { if (stallTimer) { clearTimeout(stallTimer); stallTimer = null; } }
-function scheduleStallRecovery() {
+function scheduleStallRecovery() { return; /* pure movi-player@0.4.1 owns recovery */
   clearStallWatch();
 }
 
@@ -7303,7 +7304,7 @@ window.__bootMoviPlayer();
     const mpEl = getMp();
     const m = getInnerMedia();
     const rawCur = Number((mpEl && mpEl.currentTime) || (m && m.currentTime) || 0);
-    const remuxOff = (String((mpEl && mpEl.src) || '').includes('/remux/')) ? Number(window.__v206RemuxOffset || 0) : 0;
+    const remuxOff = 0;
     const cur = rawCur + remuxOff;
     const rawDur = Number((mpEl && mpEl.duration) || (m && m.duration) || 0);
     const dur = (isFinite(rawDur) && rawDur > 0) ? (remuxOff > 0 && rawDur < remuxOff + 5 ? rawDur + remuxOff : rawDur) : (Number(window.__v206KnownDuration || 0) || 0);
@@ -8967,7 +8968,7 @@ window.__bootMoviPlayer();
       const isMob = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
       const mem = Number(navigator.deviceMemory || 8);
       const lowMem = (isTvUa || isMob) && mem <= 2;
-      mp.setAttribute('buffersize', lowMem ? '12' : (isMob ? '20' : '32'));
+      mp.setAttribute('buffersize', lowMem ? '16' : (isMob ? '32' : '64'));
     }
   } catch (_) {}
 
