@@ -609,9 +609,9 @@ body::before {
 
 .badge-age {
   position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 2;
+  top: 6px;
+  right: 6px;
+  z-index: 4;
   pointer-events: none;
   background: rgba(10, 12, 18, 0.9);
   border: 1px solid rgba(255, 255, 255, 0.22);
@@ -630,48 +630,53 @@ body::before {
 
 .poster-badges {
   position: absolute;
-  bottom: 8px;
-  left: 8px;
-  right: 8px;
-  z-index: 2;
+  bottom: 6px;
+  left: 6px;
+  right: 6px;
+  z-index: 4;
   pointer-events: none;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 4px;
+  gap: 3px;
 }
 .badge-langs {
   display: flex;
   flex-wrap: wrap;
-  gap: 3px;
+  gap: 2.5px;
   width: 100%;
 }
 .badge-lang,
 .chip {
   display: inline-flex;
   align-items: center;
-  min-height: 18px;
-  padding: 0 6px;
-  border-radius: 5px;
-  background: rgba(10, 12, 18, 0.92);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: #fff;
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  justify-content: center;
+  min-height: 15px;
+  padding: 1px 4.5px;
+  border-radius: 4px;
+  background: rgba(9, 11, 18, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #f8fafc;
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
 }
 .badge-season {
   display: inline-flex;
   align-items: center;
-  min-height: 18px;
-  padding: 0 6px;
-  border-radius: 5px;
+  min-height: 15px;
+  padding: 1px 5px;
+  border-radius: 4px;
   background: var(--accent);
   color: #111;
-  font-size: 9.5px;
+  font-size: 8.5px;
   font-weight: 800;
-  letter-spacing: 0.06em;
+  line-height: 1.05;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
 }
 

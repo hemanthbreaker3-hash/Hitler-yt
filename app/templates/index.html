@@ -38,8 +38,10 @@
         {% endif %}
         <div class="poster-badges">
           {% if (p.media_type or '')|lower == 'tv' %}<span class="badge-season">SERIES</span>{% endif %}
-          {% if p.languages %}
-          <div class="badge-langs">{% for lg in p.languages[:3] %}<span class="badge-lang">{{ lg }}</span>{% endfor %}</div>
+          {% set _lmap = {'telugu':'TE','tel':'TE','te':'TE','hindi':'HI','hin':'HI','hi':'HI','tamil':'TA','tam':'TA','ta':'TA','english':'EN','eng':'EN','en':'EN','malayalam':'ML','mal':'ML','ml':'ML','kannada':'KN','kan':'KN','kn':'KN','japanese':'JA','jpn':'JA','jap':'JA','ja':'JA','korean':'KO','kor':'KO','ko':'KO','bengali':'BN','ben':'BN','bn':'BN','marathi':'MR','mar':'MR','mr':'MR','punjabi':'PA','pan':'PA','pa':'PA','gujarati':'GU','guj':'GU','gu':'GU','spanish':'ES','spa':'ES','es':'ES','french':'FR','fre':'FR','fra':'FR','fr':'FR','german':'DE','ger':'DE','deu':'DE','de':'DE','chinese':'ZH','chi':'ZH','zho':'ZH','zh':'ZH','mandarin':'ZH','thai':'TH','tha':'TH','th':'TH','turkish':'TR','tur':'TR','tr':'TR','arabic':'AR','ara':'AR','ar':'AR','russian':'RU','rus':'RU','ru':'RU','italian':'IT','ita':'IT','it':'IT','portuguese':'PT','por':'PT','pt':'PT','indonesian':'ID','ind':'ID','id':'ID','bhojpuri':'BHO','bho':'BHO','urdu':'UR','urd':'UR','ur':'UR','multi':'MULTI','dual':'DUAL'} %}
+          {% set _raw_langs = p.languages if p.languages else ([p.original_language] if p.original_language else ([p.language] if p.language else [])) %}
+          {% if _raw_langs %}
+          <div class="badge-langs">{% set _seen = [] %}{% for lg in _raw_langs %}{% set _k = (lg|string)|trim|lower %}{% set _c = _lmap.get(_k, ((lg|string)|trim|upper)[:3]) %}{% if _c and _c not in _seen %}{% set _ = _seen.append(_c) %}<span class="badge-lang" title="{{ lg }}">{{ _c }}</span>{% endif %}{% endfor %}</div>
           {% endif %}
         </div>
       </div>
@@ -106,30 +108,93 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([], true)|tojson }
     img.onerror = () => { img.onerror = null; img.src = '/static/images/poster.jpg'; };
   }
 
+  const LANG_TINY_MAP = {
+    telugu:'TE', tel:'TE', te:'TE',
+    hindi:'HI', hin:'HI', hi:'HI',
+    tamil:'TA', tam:'TA', ta:'TA',
+    english:'EN', eng:'EN', en:'EN',
+    malayalam:'ML', mal:'ML', ml:'ML',
+    kannada:'KN', kan:'KN', kn:'KN',
+    japanese:'JA', jpn:'JA', jap:'JA', ja:'JA',
+    korean:'KO', kor:'KO', ko:'KO',
+    bengali:'BN', ben:'BN', bn:'BN',
+    marathi:'MR', mar:'MR', mr:'MR',
+    punjabi:'PA', pan:'PA', pa:'PA',
+    gujarati:'GU', guj:'GU', gu:'GU',
+    spanish:'ES', spa:'ES', es:'ES',
+    french:'FR', fre:'FR', fra:'FR', fr:'FR',
+    german:'DE', ger:'DE', deu:'DE', de:'DE',
+    chinese:'ZH', chi:'ZH', zho:'ZH', zh:'ZH', mandarin:'ZH',
+    thai:'TH', tha:'TH', th:'TH',
+    turkish:'TR', tur:'TR', tr:'TR',
+    arabic:'AR', ara:'AR', ar:'AR',
+    russian:'RU', rus:'RU', ru:'RU',
+    italian:'IT', ita:'IT', it:'IT',
+    portuguese:'PT', por:'PT', pt:'PT',
+    indonesian:'ID', ind:'ID', id:'ID',
+    bhojpuri:'BHO', bho:'BHO',
+    urdu:'UR', urd:'UR', ur:'UR'
+  };
+  const LANG_FULL_MAP = {
+    TE:'Telugu', HI:'Hindi', TA:'Tamil', EN:'English', ML:'Malayalam', KN:'Kannada',
+    JA:'Japanese', KO:'Korean', BN:'Bengali', MR:'Marathi', PA:'Punjabi', GU:'Gujarati',
+    ES:'Spanish', FR:'French', DE:'German', ZH:'Chinese', TH:'Thai', TR:'Turkish',
+    AR:'Arabic', RU:'Russian', IT:'Italian', PT:'Portuguese', ID:'Indonesian', BHO:'Bhojpuri', UR:'Urdu'
+  };
+  function tinyLangCode(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    const k = s.toLowerCase();
+    return LANG_TINY_MAP[k] || s.toUpperCase().slice(0, 3);
+  }
+  function fullLangName(raw) {
+    const c = tinyLangCode(raw);
+    return LANG_FULL_MAP[c] || String(raw || '').trim();
+  }
+  function getItemLangs(p) {
+    if (!p) return [];
+    const arr = Array.isArray(p.languages) && p.languages.length
+      ? p.languages
+      : (p.original_language ? [p.original_language] : (p.language ? [p.language] : []));
+    const out = [];
+    const seen = new Set();
+    arr.forEach(l => {
+      const code = tinyLangCode(l);
+      if (code && !seen.has(code)) {
+        seen.add(code);
+        out.push({ code, full: fullLangName(l) });
+      }
+    });
+    return out;
+  }
+
   function renderSidebarFacets(items) {
     const sb = document.getElementById('sideBrowse');
     if (!sb || !Array.isArray(items) || !items.length) return;
     const langCounts = new Map();
     const genreCounts = new Map();
     items.forEach(p => {
-      (Array.isArray(p.languages) ? p.languages : []).forEach(l => {
-        const k = String(l || '').trim();
-        if (k) langCounts.set(k, (langCounts.get(k) || 0) + 1);
+      getItemLangs(p).forEach(({ full }) => {
+        if (full) langCounts.set(full, (langCounts.get(full) || 0) + 1);
       });
       (Array.isArray(p.genres) ? p.genres : []).forEach(g => {
         const k = String(g || '').trim();
         if (k) genreCounts.set(k, (genreCounts.get(k) || 0) + 1);
       });
     });
-    const mkGroup = (title, map) => {
+    const mkGroup = (title, map, isLang) => {
       if (!map.size) return '';
-      const entries = Array.from(map.entries()).sort((a, b) => b[1] - a[1]).slice(0, 12);
-      const btns = entries.map(([name, cnt]) =>
-        `<a class="side-facet-item" href="/search?q=${encodeURIComponent(name)}"><span>${name.replace(/[<>&]/g,'')}</span><span class="side-facet-count">${cnt}</span></a>`
-      ).join('');
-      return `<div class="side-group is-open"><button type="button" class="side-group-btn"><span class="side-group-left">${title}</span></button><div class="side-group-list">${btns}</div></div>`;
+      const entries = Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
+      const btns = entries.map(([name, cnt]) => {
+        const href = isLang ? `/search?language=${encodeURIComponent(name)}` : `/search?genre=${encodeURIComponent(name)}`;
+        return `<a class="side-facet-item" href="${href}"><span>${name.replace(/[<>&]/g,'')}</span><span class="side-facet-count">${cnt}</span></a>`;
+      }).join('');
+      return `<div class="side-group is-open"><button type="button" class="side-group-btn"><span class="side-group-left">${title}</span><span style="opacity:.6">▾</span></button><div class="side-group-list">${btns}</div></div>`;
     };
-    sb.innerHTML = mkGroup('LANGUAGES', langCounts) + mkGroup('GENRES', genreCounts);
+    sb.innerHTML = mkGroup('LANGUAGES', langCounts, true) + mkGroup('GENRES', genreCounts, false);
+    sb.querySelectorAll('.side-group-btn').forEach(btn => {
+      btn.addEventListener('click', () => btn.closest('.side-group')?.classList.toggle('is-open'));
+    });
   }
 
   function renderContinueWatching() {
@@ -277,13 +342,15 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([], true)|tojson }
       s.textContent = 'SERIES';
       badges.appendChild(s);
     }
-    if (Array.isArray(p.languages) && p.languages.length) {
+    const _langs = getItemLangs(p);
+    if (_langs.length) {
       const lWrap = document.createElement('div');
       lWrap.className = 'badge-langs';
-      p.languages.slice(0, 3).forEach(lg => {
+      _langs.forEach(({ code, full }) => {
         const sp = document.createElement('span');
         sp.className = 'badge-lang';
-        sp.textContent = String(lg);
+        sp.textContent = code;
+        sp.title = full;
         lWrap.appendChild(sp);
       });
       badges.appendChild(lWrap);

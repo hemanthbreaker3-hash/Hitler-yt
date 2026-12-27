@@ -108,8 +108,10 @@
         {% endif %}
         <div class="poster-badges">
           <span class="badge-season">{{ 'SERIES' if _is_tv else 'MOVIE' }}</span>
-          {% if _langs %}
-          <div class="badge-langs">{% for lg in _langs[:3] %}<span class="badge-lang">{{ lg }}</span>{% endfor %}</div>
+          {% set _lmap = {'telugu':'TE','tel':'TE','te':'TE','hindi':'HI','hin':'HI','hi':'HI','tamil':'TA','tam':'TA','ta':'TA','english':'EN','eng':'EN','en':'EN','malayalam':'ML','mal':'ML','ml':'ML','kannada':'KN','kan':'KN','kn':'KN','japanese':'JA','jpn':'JA','jap':'JA','ja':'JA','korean':'KO','kor':'KO','ko':'KO','bengali':'BN','ben':'BN','bn':'BN','marathi':'MR','mar':'MR','mr':'MR','punjabi':'PA','pan':'PA','pa':'PA','gujarati':'GU','guj':'GU','gu':'GU','spanish':'ES','spa':'ES','es':'ES','french':'FR','fre':'FR','fra':'FR','fr':'FR','german':'DE','ger':'DE','deu':'DE','de':'DE','chinese':'ZH','chi':'ZH','zho':'ZH','zh':'ZH','mandarin':'ZH','thai':'TH','tha':'TH','th':'TH','turkish':'TR','tur':'TR','tr':'TR','arabic':'AR','ara':'AR','ar':'AR','russian':'RU','rus':'RU','ru':'RU','italian':'IT','ita':'IT','it':'IT','portuguese':'PT','por':'PT','pt':'PT','indonesian':'ID','ind':'ID','id':'ID','bhojpuri':'BHO','bho':'BHO','urdu':'UR','urd':'UR','ur':'UR'} %}
+          {% set _all_l = _langs if _langs else ([p.original_language] if p.original_language else ([p.language] if p.language else [])) %}
+          {% if _all_l %}
+          <div class="badge-langs">{% set _seen = [] %}{% for lg in _all_l %}{% set _k = (lg|string)|trim|lower %}{% set _c = _lmap.get(_k, ((lg|string)|trim|upper)[:3]) %}{% if _c and _c not in _seen %}{% set _ = _seen.append(_c) %}<span class="badge-lang" title="{{ lg }}">{{ _c }}</span>{% endif %}{% endfor %}</div>
           {% endif %}
         </div>
       </div>
