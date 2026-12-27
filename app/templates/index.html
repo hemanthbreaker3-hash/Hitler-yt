@@ -153,10 +153,50 @@ window.__INITIAL_CATEGORIES__ = {{ initial_categories|default([], true)|tojson }
       const thumb = document.createElement('span');
       thumb.className = 'cw-thumb';
       const img = document.createElement('img');
-      img.src = item.img || '/static/images/poster.jpg';
+      const _allCat = (Array.isArray(catalogItems) && catalogItems.length) ? catalogItems : (Array.isArray(window.__INITIAL_CATALOG__) ? window.__INITIAL_CATALOG__ : []);
+      const _normT = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      const _catHit = _allCat.find(p => p && ((item.slug && p.slug === item.slug) || (item.title && _normT(p.title) === _normT(item.title))));
+      const _catBp = (_catHit && _catHit.backdrop_path) ? tmdbUrl(_catHit.backdrop_path, 'w780') : '';
+      let _cwSrc = item.backdrop || _catBp || '';
+      const _fetchLandscape = () => {
+        if (img.dataset.tmdbTried) return;
+        img.dataset.tmdbTried = '1';
+        const qp = new URLSearchParams();
+        if (item.slug || (_catHit && _catHit.slug)) qp.set('slug', item.slug || _catHit.slug);
+        if (item.title) qp.set('title', item.title);
+        const tid = item.tmdbId || (_catHit && _catHit.tmdb_id);
+        if (tid) qp.set('id', String(tid));
+        qp.set('type', item.mediaType || (_catHit && _catHit.media_type) || 'movie');
+        fetch('/api/tmdb-backdrop?' + qp.toString()).then(r => r.ok ? r.json() : null).then(d => {
+          if (!d || !d.backdrop_path) return;
+          const bp = tmdbUrl(d.backdrop_path, 'w780');
+          if (!bp) return;
+          img.src = bp;
+          try {
+            const cur = JSON.parse(localStorage.getItem('amz_recent_watched_v1') || '[]');
+            const hit = cur.find(x => x && ((item.slug && x.slug === item.slug) || (item.code && x.code === item.code)));
+            if (hit) { hit.backdrop = bp; hit.img = bp; localStorage.setItem('amz_recent_watched_v1', JSON.stringify(cur)); }
+          } catch (_) {}
+        }).catch(() => {});
+      };
+      if (_cwSrc && _cwSrc !== item.backdrop) {
+        try {
+          const cur = JSON.parse(localStorage.getItem('amz_recent_watched_v1') || '[]');
+          const hit = cur.find(x => x && ((item.slug && x.slug === item.slug) || (item.code && x.code === item.code)));
+          if (hit) { hit.backdrop = _cwSrc; hit.img = _cwSrc; localStorage.setItem('amz_recent_watched_v1', JSON.stringify(cur)); }
+        } catch (_) {}
+      }
+      img.src = _cwSrc || item.img || '/static/images/poster.jpg';
       img.alt = item.title || 'Resume';
       img.loading = 'lazy';
-      img.onerror = () => { img.onerror = null; img.src = '/static/images/poster.jpg'; };
+      img.onload = () => {
+        // Strictly enforce landscape: if an old portrait poster was cached, fetch TMDB landscape backdrop
+        if (img.naturalWidth > 0 && img.naturalHeight > 0 && img.naturalWidth <= img.naturalHeight) {
+          _fetchLandscape();
+        }
+      };
+      img.onerror = () => { img.onerror = null; img.src = '/static/images/poster.jpg'; _fetchLandscape(); };
+      if (!_cwSrc) _fetchLandscape();
       const play = document.createElement('span');
       play.className = 'cw-play';
       play.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';

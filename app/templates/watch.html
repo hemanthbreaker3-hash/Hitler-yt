@@ -6540,17 +6540,48 @@ window.__saveRecentWatched = function saveRecentWatched(){
       groupIdx: GROUP_INDEX,
       btnIdx: BUTTON_INDEX,
       pos: curPos,
-      {% set _cw_poster = '/static/images/poster.jpg' %}
-{% if title_page is defined and title_page and title_page.poster_path %}
-  {% set _cw_poster = title_page.poster_path if title_page.poster_path.startswith('http') else ('https://image.tmdb.org/t/p/w500' + title_page.poster_path) %}
-{% elif _bg %}
-  {% set _cw_poster = _bg %}
+      {% set _cw_backdrop = '' %}
+{% if title_page is defined and title_page and title_page.backdrop_path %}
+  {% set _cw_backdrop = title_page.backdrop_path if title_page.backdrop_path.startswith('http') else ('https://image.tmdb.org/t/p/w780' + title_page.backdrop_path) %}
+{% elif _bg and ('/w780/' in _bg or '/w1280/' in _bg or '/original/' in _bg) %}
+  {% set _cw_backdrop = _bg %}
 {% endif %}
-      img: {{ _cw_poster|tojson }},
+      backdrop: {{ _cw_backdrop|tojson }},
+      img: {{ (_cw_backdrop or '/static/images/poster.jpg')|tojson }},
+      tmdbId: {{ (title_page.tmdb_id if (title_page is defined and title_page and title_page.tmdb_id) else none)|tojson }},
+      mediaType: {{ (title_page.media_type if (title_page is defined and title_page and title_page.media_type) else 'movie')|tojson }},
+      pct: (() => {
+        try {
+          const d = Math.max(Number(el && el.duration) || 0, Number(m && m.duration) || 0);
+          return (d > 10 && curPos > 0) ? Math.max(4, Math.min(98, Math.round((curPos / d) * 100))) : 15;
+        } catch (_) { return 15; }
+      })(),
       href: location.pathname + location.search,
       ts: Date.now()
     });
-    localStorage.setItem(key, JSON.stringify(list.slice(0, 8)));
+    localStorage.setItem(key, JSON.stringify(list.slice(0, 12)));
+    // Strictly ensure TMDB landscape backdrop is fetched & persisted for Continue Watching
+    if (!{{ _cw_backdrop|tojson }} && !window.__cwBackdropFetched) {
+      window.__cwBackdropFetched = true;
+      const _q = new URLSearchParams();
+      if (TITLE_SLUG) _q.set('slug', TITLE_SLUG);
+      const _t = {{ (title_page.title if title_page else file.filename)|tojson }};
+      if (_t) _q.set('title', _t);
+      const _tid = {{ (title_page.tmdb_id if (title_page is defined and title_page and title_page.tmdb_id) else none)|tojson }};
+      if (_tid) _q.set('id', String(_tid));
+      _q.set('type', {{ (title_page.media_type if (title_page is defined and title_page and title_page.media_type) else 'movie')|tojson }});
+      fetch('/api/tmdb-backdrop?' + _q.toString()).then(r => r.ok ? r.json() : null).then(d => {
+        if (!d || !d.backdrop_path) return;
+        const bp = String(d.backdrop_path).startsWith('http') ? d.backdrop_path : ('https://image.tmdb.org/t/p/w780' + d.backdrop_path);
+        const cur = JSON.parse(localStorage.getItem(key) || '[]');
+        const hit = cur.find(x => x && (TITLE_SLUG ? x.slug === TITLE_SLUG : x.code === SHORT_CODE));
+        if (hit) {
+          hit.backdrop = bp;
+          hit.img = bp;
+          localStorage.setItem(key, JSON.stringify(cur));
+        }
+      }).catch(() => {});
+    }
   } catch (_) {}
 };
 window.__saveRecentWatched();
