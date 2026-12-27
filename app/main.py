@@ -150,6 +150,11 @@ async def lifespan(app: FastAPI):
                     logger.info("Mini App bot restore: %s", ma_info)
             except Exception as e:
                 logger.warning("Could not restore Mini App bot: %s", e)
+            try:
+                from app.utils.autoupdate import backfill_missing_page_languages
+                _asyncio.create_task(backfill_missing_page_languages(client=session_manager.bot_client, limit=500))
+            except Exception as _bl_err:
+                logger.warning("Language MediaInfo backfill skipped: %s", _bl_err)
 
         _asyncio.create_task(_startup_background())
         # Background retry if FileStore or Mini App bot hit transient FloodWait/network error on startup
@@ -1332,6 +1337,11 @@ async def get_tracks(short_code: str):
                 {"short_code": short_code},
                 {"$set": {"tracks_info": tracks_info}}
             )
+            try:
+                from app.utils.autoupdate import backfill_pages_for_short_code
+                asyncio.create_task(backfill_pages_for_short_code(short_code, tracks_info, str(file_data.get("filename") or "")))
+            except Exception:
+                pass
 
         return JSONResponse(tracks_info, headers={"Cache-Control": "public, max-age=3600, s-maxage=3600"})
 

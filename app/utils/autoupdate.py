@@ -335,7 +335,7 @@ async def _detect_audio_languages(page_doc: dict, client=None) -> str:
                 tinfo = fdoc.get("tracks_info")
                 if (not tinfo or tinfo.get("error")) and client is not None:
                     try:
-                        from app.streamer.engine import probe_tracks
+                        from app.streamer.probe import probe_tracks
                         cid = fdoc.get("chat_id") or fdoc.get("storage_chat_id")
                         mid = fdoc.get("message_id") or fdoc.get("storage_message_id")
                         if cid and mid:
@@ -1185,3 +1185,239 @@ async def broadcast_autoupdate_and_get_post(
         except Exception as exc:
             logger.warning("Auto-update post to %s failed: %s", cid, exc)
     return sent, post_info
+
+
+# === Auto MediaInfo Language Extraction & Page Backfill ===
+_CANONICAL_LANG_NAMES = {
+    "TEL": "Telugu", "TE": "Telugu", "TELUGU": "Telugu",
+    "TAM": "Tamil", "TA": "Tamil", "TAMIL": "Tamil",
+    "HIN": "Hindi", "HI": "Hindi", "HINDI": "Hindi",
+    "ENG": "English", "EN": "English", "ENGLISH": "English",
+    "MAL": "Malayalam", "ML": "Malayalam", "MALAYALAM": "Malayalam",
+    "KAN": "Kannada", "KN": "Kannada", "KANNADA": "Kannada",
+    "JPN": "Japanese", "JA": "Japanese", "JAP": "Japanese", "JAPANESE": "Japanese",
+    "KOR": "Korean", "KO": "Korean", "KOREAN": "Korean",
+    "CHI": "Chinese", "ZH": "Chinese", "ZHO": "Chinese", "CHINESE": "Chinese",
+    "SPA": "Spanish", "ES": "Spanish", "SPANISH": "Spanish",
+    "FRE": "French", "FR": "French", "FRA": "French", "FRENCH": "French",
+    "GER": "German", "DE": "German", "DEU": "German", "GERMAN": "German",
+    "BEN": "Bengali", "BN": "Bengali", "BENGALI": "Bengali",
+    "MAR": "Marathi", "MR": "Marathi", "MARATHI": "Marathi",
+    "PAN": "Punjabi", "PA": "Punjabi", "PUNJABI": "Punjabi",
+    "ARA": "Arabic", "AR": "Arabic", "ARABIC": "Arabic",
+    "RUS": "Russian", "RU": "Russian", "RUSSIAN": "Russian",
+    "ITA": "Italian", "IT": "Italian", "ITALIAN": "Italian",
+    "POR": "Portuguese", "PT": "Portuguese", "PORTUGUESE": "Portuguese",
+    "IND": "Indonesian", "ID": "Indonesian", "INDONESIAN": "Indonesian",
+    "THA": "Thai", "TH": "Thai", "THAI": "Thai",
+    "VIE": "Vietnamese", "VI": "Vietnamese", "VIETNAMESE": "Vietnamese",
+}
+
+def _canonical_lang_name(val: str | None) -> str | None:
+    if not val:
+        return None
+    raw = str(val).strip()
+    nc = _norm_lang_code(raw)
+    if nc and nc in _CANONICAL_LANG_NAMES:
+        return _CANONICAL_LANG_NAMES[nc]
+    key = re.sub(r"[^a-zA-Z]", "", raw).upper()
+    if key in _CANONICAL_LANG_NAMES:
+        return _CANONICAL_LANG_NAMES[key]
+    return None
+
+def _extract_page_short_codes(page_doc: dict) -> list[str]:
+    from app.utils.helpers import extract_short_code_from_media_url
+    codes: list[str] = []
+    seen = set()
+    all_groups = [g for g in (page_doc.get("groups") or []) if isinstance(g, dict)]
+    watch_groups = [g for g in all_groups if str(g.get("box") or "watch").strip().lower() in ("watch", "")]
+    ordered = watch_groups + [g for g in all_groups if g not in watch_groups]
+    for g in ordered:
+        for b in (g.get("buttons") or []):
+            if not isinstance(b, dict):
+                continue
+            raw_u = str(b.get("url") or "").strip()
+            sc = extract_short_code_from_media_url(raw_u)
+            if not sc and "start=file_" in raw_u:
+                m_st = re.search(r"start=file_([A-Za-z0-9_-]{3,64})", raw_u)
+                if m_st:
+                    sc = m_st.group(1)
+            if sc and sc not in seen:
+                seen.add(sc)
+                codes.append(sc)
+    return codes
+
+def _langs_from_tracks_and_name(tinfo: dict | None, filename: str = "", extra_text: str = "") -> list[str]:
+    found: list[str] = []
+    seen = set()
+    def _add(name: str | None):
+        if name and name not in seen:
+            seen.add(name)
+            found.append(name)
+    atracks = (tinfo or {}).get("audio_tracks") or []
+    if isinstance(atracks, list):
+        for tr in atracks:
+            if not isinstance(tr, dict):
+                continue
+            for cand in (tr.get("language"), tr.get("title")):
+                name = _canonical_lang_name(cand)
+                if name:
+                    _add(name)
+                    break
+    for txt in (filename, extra_text):
+        if not txt:
+            continue
+        for m in _LANG_TEXT_PAT.findall(str(txt)):
+            _add(_canonical_lang_name(m))
+    return found
+
+async def extract_and_save_page_languages(page_doc: dict | None, client=None, force: bool = False, max_probe_files: int = 3) -> list[str]:
+    """If a catalog page has no languages, auto-extract audio languages from any available file via MediaInfo/ffprobe and save them."""
+    if not isinstance(page_doc, dict):
+        return []
+    manual_raw = page_doc.get("languages")
+    existing: list[str] = []
+    if isinstance(manual_raw, str):
+        existing = [x.strip() for x in manual_raw.split(",") if x.strip()]
+    elif isinstance(manual_raw, list):
+        existing = [str(x).strip() for x in manual_raw if str(x).strip()]
+    if existing and not force:
+        return existing
+
+    from app.database.connection import files_col
+    codes = _extract_page_short_codes(page_doc)
+    detected: list[str] = []
+    seen = set()
+    def _merge(langs: list[str]):
+        for l in langs:
+            if l and l not in seen:
+                seen.add(l)
+                detected.append(l)
+
+    fdocs_for_probe = []
+    if codes:
+        try:
+            fdocs = await files_col.find({"short_code": {"$in": codes[:24]}}).to_list(24)
+        except Exception:
+            fdocs = []
+        fmap = {d.get("short_code"): d for d in fdocs if isinstance(d, dict)}
+        for sc in codes[:24]:
+            fdoc = fmap.get(sc)
+            if not fdoc:
+                continue
+            tinfo = fdoc.get("tracks_info")
+            langs = _langs_from_tracks_and_name(tinfo, str(fdoc.get("filename") or ""))
+            if langs:
+                _merge(langs)
+            elif (not tinfo or tinfo.get("error")) and client is not None:
+                fdocs_for_probe.append((sc, fdoc))
+
+    # If cached tracks_info + filenames yielded nothing, probe up to max_probe_files via MediaInfo/ffprobe from Telegram
+    if not detected and client is not None and fdocs_for_probe:
+        from app.streamer.probe import probe_tracks
+        for sc, fdoc in fdocs_for_probe[:max_probe_files]:
+            try:
+                cid = fdoc.get("chat_id") or fdoc.get("storage_chat_id")
+                mid = fdoc.get("message_id") or fdoc.get("storage_message_id")
+                if not cid or not mid:
+                    continue
+                msg = await client.get_messages(cid, mid)
+                if isinstance(msg, list):
+                    msg = msg[0] if msg else None
+                if not msg or getattr(msg, "empty", False):
+                    continue
+                tinfo = await probe_tracks(client, msg, int(fdoc.get("file_size") or 0))
+                if tinfo and not tinfo.get("error"):
+                    await files_col.update_one({"short_code": sc}, {"$set": {"tracks_info": tinfo}})
+                    langs = _langs_from_tracks_and_name(tinfo, str(fdoc.get("filename") or ""))
+                    if langs:
+                        _merge(langs)
+                        break
+            except Exception as _pe:
+                logger.debug("Auto mediainfo probe skipped for %s: %s", sc, _pe)
+
+    # Final fallback: check group/button names on the page itself
+    if not detected:
+        for g in (page_doc.get("groups") or [])[:12]:
+            if not isinstance(g, dict):
+                continue
+            extra = str(g.get("name") or "") + " " + " ".join(
+                str(b.get("name") or b.get("label") or "") for b in (g.get("buttons") or [])[:6] if isinstance(b, dict)
+            )
+            _merge(_langs_from_tracks_and_name(None, "", extra))
+
+    if detected and page_doc.get("slug"):
+        try:
+            await db.catalog_pages.update_one(
+                {"slug": page_doc["slug"]},
+                {"$set": {"languages": detected, "languages_auto_extracted": True}},
+            )
+            page_doc["languages"] = detected
+        except Exception:
+            pass
+    return detected
+
+async def backfill_pages_for_short_code(short_code: str, tinfo: dict | None, filename: str = "") -> int:
+    """When /api/tracks probes a file, automatically populate languages on any linked catalog page missing them."""
+    if not short_code or not tinfo or tinfo.get("error"):
+        return 0
+    langs = _langs_from_tracks_and_name(tinfo, filename)
+    if not langs:
+        return 0
+    updated = 0
+    try:
+        cursor = db.catalog_pages.find(
+            {
+                "$or": [
+                    {"languages": {"$exists": False}},
+                    {"languages": None},
+                    {"languages": []},
+                    {"languages": ""},
+                ],
+                "groups.buttons.url": {"$regex": re.escape(short_code)},
+            },
+            {"slug": 1, "languages": 1},
+        ).limit(20)
+        docs = await cursor.to_list(20)
+        for d in docs:
+            slug = d.get("slug")
+            if not slug:
+                continue
+            await db.catalog_pages.update_one(
+                {"slug": slug},
+                {"$set": {"languages": langs, "languages_auto_extracted": True}},
+            )
+            updated += 1
+    except Exception:
+        pass
+    return updated
+
+async def backfill_missing_page_languages(client=None, limit: int = 500) -> int:
+    """Startup background job: find all catalog pages missing languages and auto-extract MediaInfo from their files."""
+    try:
+        cursor = db.catalog_pages.find(
+            {
+                "$or": [
+                    {"languages": {"$exists": False}},
+                    {"languages": None},
+                    {"languages": []},
+                    {"languages": ""},
+                ],
+            },
+            {"slug": 1, "languages": 1, "groups": 1, "title": 1},
+        ).limit(limit)
+        rows = await cursor.to_list(limit)
+    except Exception:
+        return 0
+    updated = 0
+    for row in rows:
+        try:
+            langs = await extract_and_save_page_languages(row, client=client, force=False, max_probe_files=2)
+            if langs:
+                updated += 1
+            await asyncio.sleep(0.15)
+        except Exception:
+            continue
+    if updated:
+        logger.info("Auto MediaInfo language backfill updated %s catalog pages", updated)
+    return updated

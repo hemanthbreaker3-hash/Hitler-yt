@@ -558,6 +558,20 @@ async def title_page(request: Request, slug: str):
         raise HTTPException(404, 'Title not found')
     cf_base = await get_active_cloudflare_url() or settings.BASE_URL.rstrip('/')
     page = serialize_catalog_doc(raw_page, cf_base)
+    if not (page.get('languages') or []):
+        try:
+            from app.utils.autoupdate import extract_and_save_page_languages
+            _auto_langs = await extract_and_save_page_languages(raw_page, client=None, force=False)
+            if _auto_langs:
+                page['languages'] = _auto_langs
+            else:
+                import asyncio as _asyncio
+                from app.streamer.manager import session_manager as _sm
+                _bot_cl = getattr(_sm, 'bot_client', None)
+                if _bot_cl is not None:
+                    _asyncio.create_task(extract_and_save_page_languages(raw_page, client=_bot_cl, force=False, max_probe_files=2))
+        except Exception:
+            pass
     # Aggregate persisted view counts from this title's Watch links only.
     watch_codes = set()
     for group in (page.get('groups') or []):
