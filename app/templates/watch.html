@@ -2157,7 +2157,129 @@
         </div>
         <button type="button" class="v182-reset-btn" id="v182ResetBtn">↺ Reset All Enhancements</button>
       </div>
+      <style id="p4uExactBottomControlsCss">
+        #v175CustomBar {
+          background: linear-gradient(to top, rgba(0,0,0,0.94) 0%, rgba(0,0,0,0.65) 58%, transparent 100%) !important;
+          padding: 18px 12px 10px !important;
+          gap: 6px !important;
+          border: 0 !important;
+          backdrop-filter: none !important;
+          -webkit-backdrop-filter: none !important;
+        }
+        .p4u-exact-time-row {
+          display: flex;
+          justify-content: flex-end;
+          align-items: center;
+          width: 100%;
+          padding: 0 2px;
+          margin-bottom: -2px;
+          pointer-events: none;
+        }
+        #v175CustomBar #v175Time {
+          font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace !important;
+          font-size: 12px !important;
+          font-weight: 500 !important;
+          color: rgba(255,255,255,0.62) !important;
+          letter-spacing: 0.04em !important;
+          line-height: 1 !important;
+          margin: 0 !important;
+        }
+        #v175CustomBar .v175-seek-wrap {
+          padding: 6px 0 !important;
+          margin: 0 !important;
+        }
+        #v175CustomBar .v175-seek-track {
+          height: 3px !important;
+          background: rgba(255,255,255,0.28) !important;
+          border-radius: 999px !important;
+        }
+        #v175CustomBar .v175-seek-buf {
+          background: rgba(255,255,255,0.42) !important;
+        }
+        #v175CustomBar .v175-seek-fill {
+          background: #ff9000 !important;
+        }
+        #v175CustomBar .v175-seek-thumb {
+          width: 11px !important;
+          height: 11px !important;
+          background: #fff !important;
+          box-shadow: 0 0 6px rgba(0,0,0,0.6) !important;
+        }
+        #v175CustomBar .v175-row {
+          display: flex !important;
+          align-items: center !important;
+          justify-content: space-between !important;
+          flex-wrap: nowrap !important;
+          gap: 8px !important;
+          width: 100% !important;
+          min-height: 36px !important;
+        }
+        #v175CustomBar .v175-left {
+          display: flex !important;
+          align-items: center !important;
+          gap: 16px !important;
+          flex: 0 0 auto !important;
+        }
+        #v175CustomBar .v175-right {
+          display: flex !important;
+          align-items: center !important;
+          gap: 14px !important;
+          flex: 0 1 auto !important;
+          justify-content: flex-end !important;
+        }
+        #v175CustomBar .v175-btn,
+        #v175CustomBar .v175-chip,
+        #v175CustomBar .v175-play-btn {
+          background: transparent !important;
+          border: 0 !important;
+          box-shadow: none !important;
+          padding: 4px !important;
+          min-width: auto !important;
+          min-height: 32px !important;
+          height: 32px !important;
+          border-radius: 6px !important;
+          color: #ffffff !important;
+          display: inline-flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          gap: 5px !important;
+          cursor: pointer !important;
+          flex-shrink: 0 !important;
+        }
+        #v175CustomBar .v175-btn:active { opacity: 0.72; transform: scale(0.94); }
+        #v175CustomBar #v175PlayBtn svg { width: 22px !important; height: 22px !important; fill: #fff !important; stroke: none !important; }
+        #v175CustomBar #v175MuteBtn svg { width: 21px !important; height: 21px !important; fill: #fff !important; stroke: #fff !important; stroke-width: 1.8 !important; stroke-linecap: round; stroke-linejoin: round; }
+        #v175CustomBar #v175PipBtn svg { width: 21px !important; height: 21px !important; }
+        #v175CustomBar #v175AudioBtn {
+          color: #ff9000 !important;
+          font-family: "Figtree", ui-sans-serif, system-ui, sans-serif !important;
+          font-size: 13px !important;
+          font-weight: 700 !important;
+          letter-spacing: 0.04em !important;
+          text-transform: uppercase !important;
+        }
+        #v175CustomBar #v175AudioBtn svg { width: 17px !important; height: 17px !important; fill: #ff9000 !important; }
+        #v175CustomBar #v175SubBtn svg { width: 20px !important; height: 20px !important; fill: #fff !important; }
+        #v175CustomBar #v175QualityBtn {
+          color: #ffffff !important;
+          font-family: "Figtree", ui-sans-serif, system-ui, sans-serif !important;
+          font-size: 13px !important;
+          font-weight: 600 !important;
+          letter-spacing: 0.01em !important;
+          white-space: nowrap !important;
+        }
+        #v175CustomBar #v175QualityBtn svg { width: 16px !important; height: 16px !important; stroke: #fff !important; fill: none !important; }
+        #v175CustomBar #v175FsBtn svg { width: 20px !important; height: 20px !important; stroke: #fff !important; fill: none !important; stroke-width: 2.1 !important; }
+        @media (max-width: 480px) {
+          #v175CustomBar { padding: 14px 10px 8px !important; }
+          #v175CustomBar .v175-left { gap: 12px !important; }
+          #v175CustomBar .v175-right { gap: 10px !important; }
+          #v175CustomBar #v175AudioBtn,
+          #v175CustomBar #v175QualityBtn { font-size: 12px !important; }
+        }
+      </style>
       <div class="v175-custom-bar" id="v175CustomBar" aria-label="Player Controls">
+        <div class="p4u-exact-time-row"><span class="v175-time" id="v175Time">0:00</span></div>
         <div class="v175-seek-wrap" id="v175SeekWrap" role="slider" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
           <div class="v175-seek-track">
             <div class="v175-seek-buf" id="v175SeekBuf"></div>
@@ -2170,33 +2292,38 @@
             <button type="button" class="v175-btn v175-play-btn" id="v175PlayBtn" title="Play / Pause" aria-label="Play or Pause">
               <svg id="v175PlayIcon" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
             </button>
-            <button type="button" class="v175-btn v175-hide-xs" id="v175Back10Btn" title="Back 10s" aria-label="Rewind 10 seconds">⏪<span class="v175-lbl-desktop"> 10s</span></button>
-            <button type="button" class="v175-btn v175-hide-xs" id="v175Fwd10Btn" title="Forward 10s" aria-label="Forward 10 seconds">⏩<span class="v175-lbl-desktop"> 10s</span></button>
-            <div class="v175-vol-wrap">
-              <button type="button" class="v175-btn" id="v175MuteBtn" title="Mute / Unmute" aria-label="Mute">
-                <svg id="v175VolIcon" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
-              </button>
-              <input type="range" class="v175-vol" id="v175VolRange" min="0" max="1" step="0.05" value="1" aria-label="Volume">
-            </div>
-            <span class="v175-time" id="v175Time">0:00 / 0:00</span>
-            <span class="v175-mobile-end">
-              <button type="button" class="v175-btn" id="v175FsBtnMobile" title="Fullscreen" aria-label="Fullscreen">
-                <svg viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
-              </button>
-            </span>
-          </div>
-          <div class="v175-right">
-            <button type="button" class="v175-btn v175-chip" id="v175AudioBtn" title="Audio Tracks" aria-label="Audio Tracks">🎧<span class="v175-lbl-desktop"> Audio</span></button>
-            <button type="button" class="v175-btn v175-chip" id="v175SubBtn" title="Subtitles" aria-label="Subtitles">💬<span class="v175-lbl-desktop"> Subs</span></button>
-            <button type="button" class="v175-btn v175-chip" id="v175QualityBtn" title="Switch Quality" aria-label="Quality">{{ _cur_btn_name }}</button>
-            <button type="button" class="v175-btn v175-hide-xs" id="v175SpeedBtn" title="Playback Speed" aria-label="Speed">1×</button>
-            <button type="button" class="v175-btn v175-chip" id="v182BoostBtn" title="Volume, Brightness, Dialogue Boost &amp; Noise Removal" aria-label="Enhancements">✨<span class="v175-lbl-desktop"> Boost</span></button>
-            <button type="button" class="v175-btn v175-hide-xs" id="v175AspectBtn" title="Aspect Fit / Cover" aria-label="Aspect Ratio">📐<span class="v175-lbl-desktop"> Fit</span></button>
-            <button type="button" class="v175-btn v175-hide-xs" id="v175PipBtn" title="Picture in Picture" aria-label="PiP">🪟<span class="v175-lbl-desktop"> PiP</span></button>
-            <button type="button" class="v175-btn" id="v175FsBtn" title="Fullscreen" aria-label="Fullscreen">
-              <svg viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+            <button type="button" class="v175-btn" id="v175MuteBtn" title="Mute / Unmute" aria-label="Mute">
+              <svg id="v175VolIcon" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07" fill="none"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14" fill="none"/></svg>
             </button>
           </div>
+          <div class="v175-right">
+            <button type="button" class="v175-btn" id="v175PipBtn" title="Picture in Picture" aria-label="Picture in Picture">
+              <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1" fill="#fff" stroke="none"/></svg>
+            </button>
+            <button type="button" class="v175-btn" id="v175AudioBtn" title="Audio Tracks" aria-label="Audio Tracks">
+              <svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a1 1 0 1 0-2 0 3 3 0 0 1-6 0 1 1 0 1 0-2 0 5 5 0 0 0 4 4.9V19H9a1 1 0 1 0 0 2h6a1 1 0 1 0 0-2h-2v-3.1A5 5 0 0 0 17 11z"/></svg>
+              <span id="v175AudioCode">AUD</span>
+            </button>
+            <button type="button" class="v175-btn" id="v175SubBtn" title="Subtitles" aria-label="Subtitles">
+              <svg viewBox="0 0 24 24"><path d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zm3 6v2a2 2 0 0 0 2 2h2v-2H9v-2h2V9H9a2 2 0 0 0-2 2zm6 0v2a2 2 0 0 0 2 2h2v-2h-2v-2h2V9h-2a2 2 0 0 0-2 2z"/></svg>
+            </button>
+            <button type="button" class="v175-btn" id="v175QualityBtn" title="Switch Quality" aria-label="Quality">
+              <svg viewBox="0 0 24 24" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 11 12 6 7 11"/><polyline points="17 17 12 12 7 17"/></svg>
+              <span id="v175QualLbl">{{ _cur_btn_name or 'Auto' }}</span>
+            </button>
+            <button type="button" class="v175-btn" id="v175FsBtn" title="Fullscreen" aria-label="Fullscreen">
+              <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+            </button>
+          </div>
+        </div>
+        <div hidden style="display:none!important" aria-hidden="true">
+          <button type="button" id="v175Back10Btn"></button>
+          <button type="button" id="v175Fwd10Btn"></button>
+          <input type="range" id="v175VolRange" min="0" max="1" step="0.05" value="1">
+          <button type="button" id="v175FsBtnMobile"></button>
+          <button type="button" id="v175SpeedBtn"></button>
+          <button type="button" id="v182BoostBtn"></button>
+          <button type="button" id="v175AspectBtn"></button>
         </div>
       </div>
 
@@ -7297,7 +7424,7 @@ window.__bootMoviPlayer();
       const cur = btns[BUTTON_INDEX];
       const name = (cur && cur.name) ? String(cur.name).trim() : '';
       if (!name) return;
-      if (qualityBtn) qualityBtn.textContent = name;
+      const _ql = document.getElementById('v175QualLbl'); if (_ql) _ql.textContent = name; else if (qualityBtn) qualityBtn.textContent = name;
       const sw = document.getElementById('pcSwitchBtn');
       if (sw) sw.textContent = '⇄ Switch (' + name + ')';
       const ls = document.querySelector('.p4u-sub .p4u-lang');
@@ -7361,7 +7488,7 @@ window.__bootMoviPlayer();
     const dur = (isFinite(rawDur) && rawDur > 0) ? (remuxOff > 0 && rawDur < remuxOff + 5 ? rawDur + remuxOff : rawDur) : (Number(window.__v206KnownDuration || 0) || 0);
     if (isFinite(dur) && dur > 0) lastDuration = dur;
     const total = lastDuration || 0;
-    if (timeEl) timeEl.textContent = fmtTime(cur) + ' / ' + fmtTime(total);
+    if (timeEl) timeEl.textContent = total > 0 ? fmtTime(Math.max(0, total - cur)) : fmtTime(cur);
     if (!isSeeking && total > 0) {
       const pct = Math.max(0, Math.min(100, (cur / total) * 100));
       if (seekFill) seekFill.style.width = pct + '%';
@@ -7396,7 +7523,7 @@ window.__bootMoviPlayer();
     const pct = lastDuration > 0 ? Math.max(0, Math.min(100, (target / lastDuration) * 100)) : 0;
     if (seekFill) seekFill.style.width = pct + '%';
     if (seekThumb) seekThumb.style.left = pct + '%';
-    if (timeEl) timeEl.textContent = fmtTime(target) + ' / ' + fmtTime(lastDuration);
+    if (timeEl) timeEl.textContent = lastDuration > 0 ? fmtTime(Math.max(0, lastDuration - target)) : fmtTime(target);
   }
 
   function seekByClientX(clientX) {
@@ -7792,7 +7919,7 @@ window.__bootMoviPlayer();
         if (audioBtn) {
           const info = window.__v206NativeTrackInfo || null;
           const lbl = (info && info.shortLabel) ? info.shortLabel : 'Audio';
-          audioBtn.innerHTML = '🎧<span class="v175-lbl-desktop"> ' + lbl + '</span>';
+          const _ac = document.getElementById('v175AudioCode'); const _code3 = String(lbl || 'AUD').replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'AUD'; if (_ac) _ac.textContent = _code3;
           audioBtn.title = 'Single Audio Track (Direct Native Player)';
         }
         return;
@@ -7801,7 +7928,7 @@ window.__bootMoviPlayer();
       const aTracks = getMoviAudioTracks();
       if (audioBtn) {
         const lbl = activeA ? labelForTrack(activeA, 0, 'audio').replace(/\s*\([^)]*\)$/, '').slice(0, 12) : (aTracks.length ? 'Audio' : 'Audio');
-        audioBtn.innerHTML = '🎧<span class="v175-lbl-desktop"> ' + lbl + '</span>';
+        const _ac = document.getElementById('v175AudioCode'); const _code3 = String(lbl || 'AUD').replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'AUD'; if (_ac) _ac.textContent = _code3;
         audioBtn.title = 'Audio Track' + (aTracks.length ? ' (' + aTracks.length + ')' : '');
       }
       const activeS = getMoviActiveSubtitleTrack();
