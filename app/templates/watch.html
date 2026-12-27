@@ -2050,7 +2050,7 @@
       <img id="p4uFramePreview" class="p4u-frame-preview" src="{{ _bg or '/static/images/poster.jpg' }}" alt="" aria-hidden="true">
 
       <movi-player id="moviPlayer" {% if _bg %}poster="{{ _bg }}"{% endif %} crossorigin="anonymous" autoplay fastseek resume resumekey="{{ file.short_code }}" stablevolume smoothwarning nolinkwarning spinnerdelay="180" posterdelay="150" playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" objectfit="contain" theme="dark" themecolor="#ff7a00" tabindex="0"></movi-player>
-      <div class="v205-buf-pill on" id="v205BufPill" role="status" aria-label="Loading"><span class="v205-buf-dot"></span></div>
+      <div class="v205-buf-pill" id="v205BufPill" role="status" aria-label="Loading"><span class="v205-buf-dot"></span></div>
 <!-- v171: Custom spinner removed; Movi Player handles playback natively -->
 
       <div class="p4u-top">
@@ -8586,43 +8586,21 @@ window.__bootMoviPlayer();
   }
 
   function reloadInMovi(srcUrl, reason){
-    if (!srcUrl || !moviEl) return;
-    const prevTime = (() => {
-      try { return Number(moviEl.currentTime || 0); } catch (_) { return 0; }
-    })();
-    const prevAud = (moviEl._activeAudioIdx != null) ? moviEl._activeAudioIdx : window.__activeAudioTrackId;
-    if (prevAud != null) {
-      moviEl._pendingAudioRestore = true;
-      moviEl._savedAudioBeforeRetry = prevAud;
-      moviEl._manualAudioForCode = moviEl._shortCode || (typeof SHORT_CODE !== 'undefined' ? SHORT_CODE : '1');
-    }
-    try {
-      moviEl.style.display = '';
-      if (moviEl.src !== srcUrl) {
-        moviEl.src = srcUrl;
-      } else {
-        const sep = srcUrl.includes('?') ? '&' : '?';
-        moviEl.src = srcUrl + sep + '_r=' + Date.now();
-      }
-      if (typeof moviEl.load === 'function') moviEl.load();
-      if (prevTime > 1) {
-        moviEl.addEventListener('loadedmetadata', () => {
-          try { moviEl.currentTime = prevTime; } catch (_) {}
-        }, { once: true });
-      }
-      if (typeof moviEl.play === 'function') moviEl.play().catch(() => {});
-    } catch (_) {}
+    // Strict movi-player@0.4.1 mode: never abort/reload an active stream automatically
     clearLoading();
     if (reason) toast(reason);
+    return;
   }
 
   const bufPill = document.getElementById('v205BufPill');
   let bufShowTimer = null;
   function showBufPill() {
+    if (!moviEl || moviEl.paused || moviEl.ended || Number(moviEl.readyState || 0) >= 3) return;
     clearTimeout(bufShowTimer);
     bufShowTimer = setTimeout(() => {
+      if (!moviEl || moviEl.paused || moviEl.ended || Number(moviEl.readyState || 0) >= 3) return;
       if (bufPill) bufPill.classList.add('on');
-    }, 250);
+    }, 280);
   }
   function hideBufPill() {
     clearTimeout(bufShowTimer);
@@ -8668,113 +8646,15 @@ window.__bootMoviPlayer();
       hideBufPill();
     }
   });
-  let swFallbackApplied = false;
-  function trySoftwareDecodeRescue(reason) {
-    if (swFallbackApplied || !moviEl) return;
-    swFallbackApplied = true;
-    const curT = (() => { try { return Number(moviEl.currentTime || 0); } catch (_) { return 0; } })();
-    try {
-      moviEl.setAttribute('sw', 'true');
-      const curSrc = String(moviEl.src || getProxyUrl() || '');
-      if (curSrc) {
-        const cleanSrc = curSrc.replace(/([?&])_sw=\d+/g, '').replace(/[?&]$/, '');
-        const sep = cleanSrc.includes('?') ? '&' : '?';
-        moviEl.src = cleanSrc + sep + '_sw=' + Date.now();
-        if (typeof moviEl.load === 'function') moviEl.load();
-        if (curT > 1) {
-          moviEl.addEventListener('loadedmetadata', () => {
-            try { moviEl.currentTime = curT; } catch (_) {}
-          }, { once: true });
-        }
-        if (typeof moviEl.play === 'function') moviEl.play().catch(() => {});
-      }
-    } catch (_) {}
-    if (reason) toast(reason);
-  }
-
-  moviEl.addEventListener('errordisplay', (ev) => {
-    try {
-      const d = (ev && ev.detail) || {};
-      if (d.canTrySoftware && !swFallbackApplied) {
-        showBufPill(); trySoftwareDecodeRescue('');
-      }
-    } catch (_) {}
-  });
-
-  // Detect black/zero-dimension hardware decode while timeline advances -> auto-switch to software FFmpeg WASM decode
-  let blackFrameChecked = false;
-  moviEl.addEventListener('timeupdate', () => {
-    if (blackFrameChecked || swFallbackApplied) return;
-    const cur = Number(moviEl.currentTime || 0);
-    if (cur < 2.6 || moviEl.paused) return;
-    blackFrameChecked = true;
-    try {
-      const sr = moviEl.shadowRoot;
-      const cvs = sr && sr.querySelector('canvas');
-      const vid = sr && sr.querySelector('video');
-      const hasVideoDims = (vid && vid.videoWidth > 0 && vid.videoHeight > 0)
-        || (cvs && cvs.width > 0 && cvs.height > 0)
-        || (Number(moviEl.videoWidth || 0) > 0);
-      if (!hasVideoDims) {
-        showBufPill(); trySoftwareDecodeRescue('');
-      }
-    } catch (_) {}
-  });
+  // Strict movi-player@0.4.1 mode: disabled legacy sw='true' rescue, black-frame reload, and 1.5s stall-reload loop
+  function trySoftwareDecodeRescue() { return; }
 
   moviEl.addEventListener('error', () => {
     if (typeof window.__isNativeSingleMode === 'function' && window.__isNativeSingleMode()) return;
     hideBufPill();
-    const proxyUrl = getProxyUrl();
-    if (retryCount < 2 && proxyUrl) {
-      retryCount++;
-      setTimeout(() => { showBufPill(); reloadInMovi(proxyUrl, ''); }, 900 * retryCount);
-    } else if (IS_EXT_MEDIA && EXT_DIRECT_FALLBACK && !triedDirect) {
-      triedDirect = true;
-      showBufPill(); reloadInMovi(EXT_DIRECT_FALLBACK, '');
-    } else {
-      clearLoading();
-      toast('Stream failed to load — tap Retry or Download');
-    }
+    clearLoading();
+    toast('Stream failed to load — tap Retry');
   });
-
-  // Gentle anti-stall watchdog: nudge playback smoothly at 6s before ever reloading at 16s
-  setInterval(() => {
-    try {
-      if (typeof window.__isNativeSingleMode === 'function' && window.__isNativeSingleMode()) return;
-      if (!moviEl || moviEl.paused || moviEl.ended || document.hidden) {
-        stallTicks = 0;
-        return;
-      }
-      const cur = Number(moviEl.currentTime || 0);
-      if (Math.abs(cur - lastProgressTime) <= 0.08) {
-        stallTicks++;
-        if (stallTicks === 3 && !gentleNudgeUsed) {
-          gentleNudgeUsed = true;
-          showBufPill();
-          try {
-            if (typeof moviEl.play === 'function') moviEl.play().catch(() => {});
-            const b = moviEl.buffered;
-            if (b && b.length > 0 && cur > 0.2) {
-              const bEnd = b.end(b.length - 1);
-              if (bEnd > cur + 0.5) {
-                moviEl.currentTime = cur + 0.05;
-              }
-            }
-          } catch (_) {}
-        } else if (stallTicks >= 8 && retryCount < 3) {
-          stallTicks = 0;
-          retryCount++;
-          const proxyUrl = getProxyUrl();
-          if (proxyUrl) showBufPill(); reloadInMovi(proxyUrl, '');
-        }
-      } else {
-        lastProgressTime = cur;
-        stallTicks = 0;
-        gentleNudgeUsed = false;
-        hideBufPill();
-      }
-    } catch (_) {}
-  }, 1500);
 
   // Wake Movi Player's Web Audio API AudioContext & unmute on the very first user gesture
   ['pointerdown', 'touchstart', 'click', 'keydown'].forEach((evName) => {
@@ -8794,19 +8674,7 @@ window.__bootMoviPlayer();
     }, { passive: true, capture: true });
   });
 
-  // External download-link watch pages: allow up to 18s for initial metadata/buffering before refreshing
-  if (IS_EXT_MEDIA) {
-    setTimeout(() => {
-      if (typeof window.__isNativeSingleMode === 'function' && window.__isNativeSingleMode()) return;
-      if (!playbackStarted && retryCount === 0) {
-        const proxyUrl = getProxyUrl();
-        if (proxyUrl) {
-          retryCount++;
-          showBufPill(); reloadInMovi(proxyUrl, '');
-        }
-      }
-    }, 18000);
-  }
+  // External download-link watch pages: let movi-player@0.4.1 buffer uninterrupted without forced reload
 
   // Smart TV Remote / D-Pad controls directly on Movi Player
   document.addEventListener('keydown', (e) => {
