@@ -2272,12 +2272,102 @@
         #v175CustomBar #v175FsBtn svg { width: 20px !important; height: 20px !important; stroke: #fff !important; fill: none !important; stroke-width: 2.1 !important; }
         @media (max-width: 480px) {
           #v175CustomBar { padding: 14px 10px 8px !important; }
-          #v175CustomBar .v175-left { gap: 12px !important; }
-          #v175CustomBar .v175-right { gap: 10px !important; }
+          #v175CustomBar .v175-left { gap: 14px !important; }
+          #v175CustomBar .v175-right { gap: 11px !important; }
           #v175CustomBar #v175AudioBtn,
           #v175CustomBar #v175QualityBtn { font-size: 12px !important; }
         }
+        /* Floating left-middle Lock button & Center Play triangle (exact screenshot match) */
+        .p4u-lock-btn {
+          position: absolute;
+          left: 14px;
+          top: 50%;
+          transform: translateY(-50%);
+          z-index: 26;
+          width: 42px;
+          height: 42px;
+          border-radius: 50%;
+          border: 1px solid rgba(255,255,255,0.16);
+          background: rgba(12,15,24,0.68);
+          color: #fff;
+          display: grid;
+          place-items: center;
+          cursor: pointer;
+          transition: opacity .22s ease, transform .18s ease, background .18s ease;
+        }
+        .p4u-lock-btn:hover { background: rgba(12,15,24,0.88); }
+        .p4u-lock-btn.is-locked { border-color: #ff9000; color: #ff9000; }
+        .p4u-lock-btn svg { width: 19px; height: 19px; fill: currentColor; }
+        .p4u-center-play-btn {
+          position: absolute;
+          left: 50%;
+          top: 50%;
+          transform: translate(-50%, -50%);
+          z-index: 25;
+          width: 60px;
+          height: 60px;
+          border: 0;
+          background: transparent;
+          color: #fff;
+          display: grid;
+          place-items: center;
+          cursor: pointer;
+          filter: drop-shadow(0 4px 16px rgba(0,0,0,0.65));
+          transition: opacity .22s ease, transform .18s ease;
+        }
+        .p4u-center-play-btn:active { transform: translate(-50%, -50%) scale(0.92); }
+        .p4u-center-play-btn svg { width: 46px; height: 46px; fill: #fff; }
+        /* Strict tap-to-hide / tap-to-show visibility transitions */
+        #playerWrapper #v175CustomBar,
+        #playerWrapper .p4u-top,
+        #playerWrapper .p4u-lock-btn,
+        #playerWrapper .p4u-center-play-btn {
+          transition: opacity .22s ease, visibility .22s ease !important;
+        }
+        #playerWrapper.controls-hidden #v175CustomBar,
+        #playerWrapper.controls-hidden .p4u-top,
+        #playerWrapper.controls-hidden .p4u-lock-btn,
+        #playerWrapper.controls-hidden .p4u-center-play-btn {
+          opacity: 0 !important;
+          visibility: hidden !important;
+          pointer-events: none !important;
+        }
+        #playerWrapper.is-screen-locked #v175CustomBar,
+        #playerWrapper.is-screen-locked .p4u-top,
+        #playerWrapper.is-screen-locked .p4u-center-play-btn {
+          opacity: 0 !important;
+          visibility: hidden !important;
+          pointer-events: none !important;
+        }
+        #playerWrapper.is-screen-locked:not(.controls-hidden) .p4u-lock-btn {
+          opacity: 1 !important;
+          visibility: visible !important;
+          pointer-events: auto !important;
+        }
+        #playerWrapper:not(.controls-hidden):not(.is-screen-locked) #v175CustomBar,
+        #playerWrapper:not(.controls-hidden):not(.is-screen-locked) .p4u-top,
+        #playerWrapper:not(.controls-hidden):not(.is-screen-locked) .p4u-lock-btn {
+          opacity: 1 !important;
+          visibility: visible !important;
+          pointer-events: auto !important;
+        }
+        #playerWrapper.is-playing-now .p4u-center-play-btn {
+          opacity: 0 !important;
+          visibility: hidden !important;
+          pointer-events: none !important;
+        }
+        #playerWrapper:not(.is-playing-now):not(.controls-hidden):not(.is-screen-locked) .p4u-center-play-btn {
+          opacity: 1 !important;
+          visibility: visible !important;
+          pointer-events: auto !important;
+        }
       </style>
+      <button type="button" class="p4u-lock-btn" id="p4uLockBtn" title="Lock controls" aria-label="Lock controls">
+        <svg viewBox="0 0 24 24"><path d="M18 8h-1V6a5 5 0 0 0-10 0v2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2zm-6 9a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm3.1-9H8.9V6a3.1 3.1 0 0 1 6.2 0v2z"/></svg>
+      </button>
+      <button type="button" class="p4u-center-play-btn" id="p4uCenterPlayBtn" title="Play / Pause" aria-label="Play or Pause">
+        <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+      </button>
       <div class="v175-custom-bar" id="v175CustomBar" aria-label="Player Controls">
         <div class="p4u-exact-time-row"><span class="v175-time" id="v175Time">0:00</span></div>
         <div class="v175-seek-wrap" id="v175SeekWrap" role="slider" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
@@ -7013,16 +7103,7 @@ window.__saveRecentWatched();
     }
     lastTapAt = now;
     clearTimeout(singleTapTimer);
-    singleTapTimer = setTimeout(() => {
-      if (wrapper.classList.contains('controls-hidden')) {
-        if (typeof window.togglePlayerControls === 'function') window.togglePlayerControls(true);
-        flashCenterWhilePlaying();
-      } else if (wrapper.classList.contains('show-center-while-playing')) {
-        wrapper.classList.remove('show-center-while-playing');
-      } else {
-        flashCenterWhilePlaying();
-      }
-    }, 240);
+    // Single-tap show/hide is handled exclusively by initV183TapToggleControls (no competing 240ms re-open)
   });
 })();
 
@@ -8646,37 +8727,83 @@ window.__bootMoviPlayer();
   };
 
   const INTERACTIVE_SEL =
-    '.v175-custom-bar, .v175-pop, .p4u-top a, .p4u-top button, .p4u-pop, ' +
+    '.v175-custom-bar, .v175-pop, .p4u-top, .p4u-pop, .p4u-lock-btn, .p4u-center-play-btn, ' +
     '.p4u-upnext-overlay, .p4u-unmute-pill, button, a, input, select, [role="slider"], [role="menu"]';
 
   function isInteractiveEvent(e) {
-    const path = (typeof e.composedPath === 'function') ? e.composedPath() : [e.target];
-    for (const node of path) {
-      if (!node || node === stage || node === document || node === window) break;
-      if (node.nodeType !== 1) continue;
-      if (node.matches && node.matches(INTERACTIVE_SEL)) return true;
+    // Only check light-DOM ancestors up to stage (NEVER treat movi-player shadowRoot internals as overlay buttons!)
+    let node = e.target;
+    const mpEl = document.getElementById('moviPlayer');
+    if (node === mpEl || (mpEl && mpEl.shadowRoot && mpEl.shadowRoot.contains(node))) {
+      return false;
+    }
+    while (node && node !== stage && node !== document && node !== window) {
+      if (node.nodeType === 1 && node.matches && node.matches(INTERACTIVE_SEL)) return true;
+      node = node.parentNode;
     }
     return false;
   }
+
+  // Wire Lock & Center Play buttons
+  const lockBtn = document.getElementById('p4uLockBtn');
+  if (lockBtn) {
+    lockBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const locked = stage.classList.toggle('is-screen-locked');
+      lockBtn.classList.toggle('is-locked', locked);
+      if (locked) {
+        ['v175AudioPop', 'v175SubPop', 'v175SpeedPop', 'v182BoostPop', 'switchPop', 'laptopPop'].forEach(id => {
+          document.getElementById(id)?.classList.remove('open');
+        });
+      }
+      setControlsVisible(true);
+      bumpAutoHide();
+    });
+  }
+  const centerPlayBtn = document.getElementById('p4uCenterPlayBtn');
+  if (centerPlayBtn) {
+    centerPlayBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      document.getElementById('v175PlayBtn')?.click();
+    });
+  }
+  // Sync playing class for center play triangle visibility
+  const syncCenterPlayState = () => {
+    const mpEl = document.getElementById('moviPlayer');
+    const playing = !!(mpEl && !mpEl.paused && !mpEl.ended);
+    stage.classList.toggle('is-playing-now', playing);
+  };
+  const mpForCenter = document.getElementById('moviPlayer');
+  if (mpForCenter) {
+    ['play', 'playing', 'pause', 'ended'].forEach(ev => mpForCenter.addEventListener(ev, syncCenterPlayState));
+  }
+  setInterval(syncCenterPlayState, 500);
 
   let downX = 0, downY = 0, downTime = 0, moved = false;
 
   function handleTap(e) {
     const now = Date.now();
-    // Prevent double-toggle when both pointerup and click fire for the same tap
-    if (now - lastToggleAt < 260) return;
+    if (now - lastToggleAt < 320) return;
     if (moved) return;
-    if (downTime > 0 && (now - downTime) > 650) return;
-    if (isInteractiveEvent(e)) return;
+    if (downTime > 0 && (now - downTime) > 550) return;
+    if (isInteractiveEvent(e)) {
+      // Interacting with controls resets auto-hide timer
+      bumpAutoHide();
+      return;
+    }
 
     const isHidden = stage.classList.contains('controls-hidden');
     const anyOpenPop = stage.querySelector('.v175-pop.open, .p4u-pop.open');
     lastToggleAt = now;
     if (!isHidden && anyOpenPop) {
       anyOpenPop.classList.remove('open');
+      bumpAutoHide();
       return;
     }
-    setControlsVisible(isHidden);
+    const nextVisible = isHidden;
+    setControlsVisible(nextVisible);
+    if (nextVisible) bumpAutoHide();
+    else clearTimeout(autoHideTimer);
   }
 
   stage.addEventListener('pointerdown', (e) => {
@@ -8693,7 +8820,6 @@ window.__bootMoviPlayer();
   }, { passive: true, capture: true });
 
   stage.addEventListener('pointerup', handleTap, { passive: true, capture: true });
-  stage.addEventListener('click', handleTap, true);
 
   // Wire mobile Row-1 Fullscreen button to trigger the main fullscreen button
   const fsMob = document.getElementById('v175FsBtnMobile');
