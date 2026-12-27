@@ -1342,92 +1342,7 @@
       height:15px!important;
     }
 
-    /* Clean 2-row mobile bottom dock: Row 1 = Transport + Time + Mute/FS, Row 2 = Clean Pill Strip */
-    .v175-custom-bar{
-      padding:18px 10px 8px!important;
-      gap:5px!important;
-      background:linear-gradient(to top, rgba(4,6,12,.96) 0%, rgba(4,6,12,.82) 68%, rgba(4,6,12,0) 100%)!important;
-    }
-    .v175-seek-wrap{
-      height:22px!important;
-    }
-    .v175-seek-thumb{
-      width:14px!important;
-      height:14px!important;
-    }
-    .v175-row{
-      flex-direction:column!important;
-      align-items:stretch!important;
-      gap:6px!important;
-    }
-    .v175-left{
-      width:100%!important;
-      justify-content:flex-start!important;
-      gap:4px!important;
-    }
-    .v175-left .v175-time{
-      margin-left:4px!important;
-      margin-right:auto!important;
-      font-size:11.5px!important;
-      font-weight:600!important;
-      opacity:.95!important;
-    }
-    .v175-btn.v175-hide-xs{
-      display:inline-flex!important;
-    }
-    .v175-left .v175-btn{
-      height:34px!important;
-      min-width:34px!important;
-      padding:0 6px!important;
-      border-radius:10px!important;
-    }
-    .v175-vol-wrap{
-      order:8;
-    }
-    .v175-vol{
-      display:none!important;
-    }
-    .v175-mobile-end{
-      display:inline-flex!important;
-      align-items:center!important;
-      gap:4px!important;
-      margin-left:2px!important;
-      order:9;
-    }
-    .v175-right{
-      width:100%!important;
-      display:flex!important;
-      align-items:center!important;
-      justify-content:flex-start!important;
-      gap:6px!important;
-      overflow-x:auto!important;
-      overflow-y:hidden!important;
-      scrollbar-width:none!important;
-      -webkit-overflow-scrolling:touch!important;
-      padding:1px 0 2px!important;
-    }
-    .v175-right::-webkit-scrollbar{display:none!important}
-    .v175-right .v175-btn{
-      flex:0 0 auto!important;
-      height:29px!important;
-      min-width:auto!important;
-      padding:0 10px!important;
-      border-radius:999px!important;
-      background:rgba(255,255,255,.10)!important;
-      border:1px solid rgba(255,255,255,.16)!important;
-      font-size:11.5px!important;
-      font-weight:600!important;
-      gap:4px!important;
-    }
-    .v175-right .v175-btn .v175-lbl-desktop{
-      display:inline!important;
-    }
-    .v175-right #v175FsBtn{
-      display:none!important;
-    }
-    .v175-btn#v175QualityBtn{
-      max-width:96px!important;
-    }
+    /* Replaced by exact single-row #p4uExactBottomControlsCss */
     .v175-pop,
     .p4u-stage .p4u-pop{
       left:10px!important;
@@ -2207,6 +2122,7 @@
         }
         #v175CustomBar .v175-row {
           display: flex !important;
+          flex-direction: row !important;
           align-items: center !important;
           justify-content: space-between !important;
           flex-wrap: nowrap !important;
@@ -2216,16 +2132,25 @@
         }
         #v175CustomBar .v175-left {
           display: flex !important;
+          flex-direction: row !important;
           align-items: center !important;
           gap: 16px !important;
+          width: auto !important;
           flex: 0 0 auto !important;
         }
         #v175CustomBar .v175-right {
           display: flex !important;
+          flex-direction: row !important;
           align-items: center !important;
           gap: 14px !important;
+          width: auto !important;
+          max-width: none !important;
+          overflow: visible !important;
           flex: 0 1 auto !important;
           justify-content: flex-end !important;
+        }
+        #v175CustomBar .v175-right #v175FsBtn {
+          display: inline-flex !important;
         }
         #v175CustomBar .v175-btn,
         #v175CustomBar .v175-chip,
@@ -8727,7 +8652,7 @@ window.__bootMoviPlayer();
   };
 
   const INTERACTIVE_SEL =
-    '.v175-custom-bar, .v175-pop, .p4u-top, .p4u-pop, .p4u-lock-btn, .p4u-center-play-btn, ' +
+    '.v175-custom-bar, .v175-pop, .p4u-top a, .p4u-top button, .p4u-pop, .p4u-lock-btn, .p4u-center-play-btn, ' +
     '.p4u-upnext-overlay, .p4u-unmute-pill, button, a, input, select, [role="slider"], [role="menu"]';
 
   function isInteractiveEvent(e) {
@@ -8820,6 +8745,20 @@ window.__bootMoviPlayer();
   }, { passive: true, capture: true });
 
   stage.addEventListener('pointerup', handleTap, { passive: true, capture: true });
+  // Prevent movi-player from toggling play/pause when user taps the video surface just to show/hide controls
+  stage.addEventListener('click', (e) => {
+    if (isInteractiveEvent(e)) return;
+    if (moved) return;
+    const now = Date.now();
+    if (now - lastToggleAt < 420) {
+      e.stopPropagation();
+      e.preventDefault();
+      return;
+    }
+    handleTap(e);
+    e.stopPropagation();
+    e.preventDefault();
+  }, true);
 
   // Wire mobile Row-1 Fullscreen button to trigger the main fullscreen button
   const fsMob = document.getElementById('v175FsBtnMobile');
