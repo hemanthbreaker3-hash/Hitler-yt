@@ -70,6 +70,18 @@
   .season-selector button:hover{color:#fff;background:rgba(56,189,248,.14);border-color:var(--cyan)}
   .season-selector button.active{background:linear-gradient(135deg,#ffa42a,#ff9000);color:#03050a;border-color:transparent;box-shadow:0 6px 18px rgba(255,122,0,.32)}
 </style>
+
+<style id="allDeviceTitlePolish">
+  @media (max-width: 640px) {
+    .hero-actions { flex-direction: column; align-items: stretch; }
+    .hero-actions .btn, .hero-cta-watch, .hero-cta-dl { width: 100%; justify-content: center; min-height: 46px; }
+    .groups-list { grid-template-columns: minmax(0, 1fr) !important; }
+    .link-box { padding: 16px !important; border-radius: 16px !important; }
+    .dl-pair { width: 100%; justify-content: space-between; }
+    .dl-pair .dl-link-btn, .dl-pair .dl-watch-btn { flex: 1; justify-content: center; }
+  }
+</style>
+
 {% endblock %}
 {% block content %}
 {% set all_groups = page.groups or [] %}

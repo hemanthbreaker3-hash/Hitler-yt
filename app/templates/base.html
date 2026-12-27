@@ -1188,6 +1188,46 @@ body.is-watch-view .topbar { position: static; }
   }
 </style>
 
+
+<style id="allDeviceResponsivePolish">
+  /* ── Universal All-Device Responsive Master Layer (320px Mobile -> 4K Smart TV) ── */
+  html, body { overflow-x: clip !important; max-width: 100vw; }
+  .main-wrap {
+    padding-top: max(14px, env(safe-area-inset-top, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-bottom: max(26px, env(safe-area-inset-bottom, 0px));
+  }
+  @media (min-width: 1600px) {
+    .row-track, .poster-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 20px 16px; }
+  }
+  @media (hover: none) {
+    .cw-remove { opacity: 1 !important; }
+  }
+  @media (max-width: 720px) {
+    .main-wrap { padding: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) max(24px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)); }
+    .cw-card { flex: 0 0 clamp(150px, 46vw, 195px); max-width: clamp(150px, 46vw, 195px); }
+    .filter-pill { min-height: 36px; padding: 6px 14px; font-size: 0.84rem; }
+    .row-head h2, .row-head .row-title { font-size: 1.12rem; }
+  }
+  @media (max-width: 380px) {
+    .main-wrap { padding-left: 10px; padding-right: 10px; }
+    .brand-wordmark { font-size: 1.06rem; }
+    .brand-mark { width: 30px; height: 30px; border-radius: 9px; }
+    .mobile-menu-btn, .tg-btn { width: 38px; height: 38px; }
+    .poster-name { font-size: 0.86rem; }
+    .poster-sub { font-size: 0.74rem; }
+  }
+  /* Smart TV D-Pad high-contrast focus visibility */
+  html.is-tv a:focus-visible,
+  html.is-tv button:focus-visible,
+  html.is-tv .card:focus-visible .poster,
+  html.is-tv .cw-link:focus-visible .cw-thumb {
+    outline: 3px solid #ff9000 !important;
+    outline-offset: 3px !important;
+    box-shadow: 0 0 0 5px rgba(255, 144, 0, 0.28) !important;
+  }
+</style>
+
 </head>
 <body>
   <div class="mobile-backdrop" id="mobileBackdrop"></div>

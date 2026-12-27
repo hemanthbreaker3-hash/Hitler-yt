@@ -1570,6 +1570,96 @@
   }
 </style>
 
+
+<style id="allDeviceWatchPolish">
+  /* ── All-Device Watch Page & Player Controls Polish (Mobile / Landscape / Tablet / Desktop / TV) ── */
+  #playerWrapper .p4u-top {
+    padding: max(10px, env(safe-area-inset-top, 0px)) max(14px, env(safe-area-inset-right, 0px)) 12px max(14px, env(safe-area-inset-left, 0px)) !important;
+  }
+  #playerWrapper .p4u-title-wrap { min-width: 0; flex: 1 1 auto; }
+  #playerWrapper .p4u-titles { min-width: 0; flex: 1 1 auto; }
+  #playerWrapper .p4u-title,
+  #playerWrapper .p4u-sub {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #playerWrapper #v175CustomBar {
+    padding-left: max(14px, env(safe-area-inset-left, 0px)) !important;
+    padding-right: max(14px, env(safe-area-inset-right, 0px)) !important;
+    padding-bottom: max(10px, env(safe-area-inset-bottom, 0px)) !important;
+  }
+  #v175CustomBar #v175QualLbl {
+    display: inline-block;
+    max-width: 110px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: middle;
+  }
+  /* Compact & Small Phones (320px - 480px): keep exact 1-row controls razor-sharp with zero clipping */
+  @media (max-width: 480px) {
+    #playerWrapper .p4u-lock-btn { left: 10px; width: 36px; height: 36px; }
+    #playerWrapper .p4u-lock-btn svg { width: 16px; height: 16px; }
+    #playerWrapper .p4u-center-play-btn { width: 52px; height: 52px; }
+    #playerWrapper .p4u-center-play-btn svg { width: 38px; height: 38px; }
+    #v175CustomBar #v175QualLbl { max-width: 78px; }
+    #playerWrapper .v175-pop,
+    #playerWrapper .p4u-pop {
+      left: 10px !important;
+      right: 10px !important;
+      bottom: 62px !important;
+      max-width: 340px !important;
+      max-height: 62% !important;
+      overflow-y: auto !important;
+      margin: 0 auto !important;
+    }
+  }
+  @media (max-width: 360px) {
+    #v175CustomBar { padding: 12px 8px 8px !important; }
+    #v175CustomBar .v175-left { gap: 10px !important; }
+    #v175CustomBar .v175-right { gap: 7px !important; }
+    #v175CustomBar #v175PlayBtn svg,
+    #v175CustomBar #v175MuteBtn svg,
+    #v175CustomBar #v175PipBtn svg,
+    #v175CustomBar #v175SubBtn svg,
+    #v175CustomBar #v175FsBtn svg { width: 18px !important; height: 18px !important; }
+    #v175CustomBar #v175AudioBtn svg { width: 15px !important; height: 15px !important; }
+    #v175CustomBar #v175AudioBtn,
+    #v175CustomBar #v175QualityBtn { font-size: 11px !important; gap: 3px !important; }
+    #v175CustomBar #v175QualLbl { max-width: 64px; }
+  }
+  /* Landscape Phone & Fullscreen: safe-area notch clearance + compact bottom dock */
+  @media (max-width: 960px) and (orientation: landscape) and (max-height: 520px) {
+    #playerWrapper #v175CustomBar {
+      padding: 12px max(18px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(18px, env(safe-area-inset-left, 0px)) !important;
+    }
+    #playerWrapper .v175-pop,
+    #playerWrapper .p4u-pop {
+      left: auto !important;
+      right: max(14px, env(safe-area-inset-right, 0px)) !important;
+      bottom: 58px !important;
+      width: 260px !important;
+      max-height: calc(100% - 76px) !important;
+      overflow-y: auto !important;
+    }
+  }
+  /* Tablet & Below: clean single-column watch grid below player */
+  @media (max-width: 960px) {
+    .watch-grid { grid-template-columns: minmax(0, 1fr) !important; gap: 14px !important; }
+  }
+  /* Desktop & Large Screens: refined spacious controls */
+  @media (min-width: 961px) {
+    #v175CustomBar { padding: 20px 20px 12px !important; }
+    #v175CustomBar .v175-left { gap: 20px !important; }
+    #v175CustomBar .v175-right { gap: 18px !important; }
+    #v175CustomBar #v175AudioBtn,
+    #v175CustomBar #v175QualityBtn { font-size: 13.5px !important; }
+  }
+  /* Smart TV: larger focusable controls */
+  html.is-tv #v175CustomBar .v175-btn { min-height: 42px !important; height: 42px !important; padding: 6px 10px !important; }
+</style>
+
 {% block content %}
 {% set effective_stream_base = (stream_base_url if stream_base_url is defined and stream_base_url else (base_url if base_url is defined and base_url else '')) %}
 {% set _wg = watch_groups if watch_groups is defined else [] %}
