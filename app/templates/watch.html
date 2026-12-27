@@ -2049,7 +2049,7 @@
       {% if _bg %}<div class="p4u-backdrop" style="background-image:url('{{ _bg }}')"></div>{% endif %}
       <img id="p4uFramePreview" class="p4u-frame-preview" src="{{ _bg or '/static/images/poster.jpg' }}" alt="" aria-hidden="true">
 
-      <movi-player id="moviPlayer" {% if _bg %}poster="{{ _bg }}"{% endif %} crossorigin="anonymous" autoplay fastseek resume resumekey="{{ file.short_code }}" stablevolume smoothwarning nolinkwarning buffersize="64" spinnerdelay="180" posterdelay="150" playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" objectfit="contain" theme="dark" themecolor="#ff7a00" tabindex="0"></movi-player>
+      <movi-player id="moviPlayer" {% if _bg %}poster="{{ _bg }}"{% endif %} crossorigin="anonymous" autoplay fastseek resume resumekey="{{ file.short_code }}" stablevolume smoothwarning nolinkwarning spinnerdelay="180" posterdelay="150" playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" objectfit="contain" theme="dark" themecolor="#ff7a00" tabindex="0"></movi-player>
       <div class="v205-buf-pill on" id="v205BufPill" role="status" aria-label="Loading"><span class="v205-buf-dot"></span></div>
 <!-- v171: Custom spinner removed; Movi Player handles playback natively -->
 
@@ -8968,7 +8968,7 @@ window.__bootMoviPlayer();
       const isMob = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
       const mem = Number(navigator.deviceMemory || 8);
       const lowMem = (isTvUa || isMob) && mem <= 2;
-      mp.setAttribute('buffersize', lowMem ? '16' : (isMob ? '32' : '64'));
+      mp.removeAttribute('buffersize');
     }
   } catch (_) {}
 
@@ -8989,6 +8989,7 @@ window.__bootMoviPlayer();
     mp.addEventListener('loadeddata', hide);
     mp.addEventListener('pause', hide);
     mp.addEventListener('ended', hide);
+    mp.addEventListener('timeupdate', () => { if (!mp.paused && (mp.currentTime || 0) > 0.1) hide(); });
   })();
 })();
 
