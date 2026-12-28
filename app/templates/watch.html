@@ -10926,7 +10926,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       clearTimeout(remuxSeekDebounce);
       remuxSeekDebounce = setTimeout(function () {
         seekBaseOffset = targetSec;
-        var qs = (signedQuery ? signedQuery + '&' : '?') + 'hevc=' + canHevc + '&mkv=0&a=' + Math.max(0, activeAudioIdx) + (seekBaseOffset > 0.5 ? '&start=' + seekBaseOffset.toFixed(1) : '');
+        var qs = (signedQuery ? signedQuery + '&' : '?') + 'hevc=' + (forceTranscodeVideo ? 0 : canHevc) + '&mkv=0&a=' + Math.max(0, activeAudioIdx) + (forceTranscodeVideo ? '&force_v=1' : '') + (seekBaseOffset > 0.5 ? '&start=' + seekBaseOffset.toFixed(1) : '');
         vid.src = '/api/main-stream/' + sc + qs;
         vid.load();
         attachSyncedSubtitle(sc);
@@ -11155,19 +11155,42 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     vid.addEventListener('canplay', function () { wrap.classList.remove('mp-buffering'); });
     vid.addEventListener('seeked', function () { wrap.classList.remove('mp-buffering'); });
 
-    // Direct stream guard: only invoke remux if browser cannot decode raw container natively
-    var remuxUsed = false;
-    vid.addEventListener('error', function () {
-      if (remuxUsed) return;
-      remuxUsed = true;
-      var scNow = getShortCode();
+    // Universal 2-stage stream guard: Stage 1 = zero-CPU copy-remux; Stage 2 = universal 8-bit H.264 + stereo AAC-LC (force_v=1)
+    var remuxUsed = 0;
+    var forceTranscodeVideo = 0;
+    function switchToUniversalRemux(scNow, forceV) {
       if (!scNow) return;
-      var at = seekBaseOffset + (vid.currentTime || 0);
+      var at = getLogicalTime();
       seekBaseOffset = at;
-      vid.src = '/api/main-stream/' + scNow + '?hevc=' + canHevc + '&mkv=0&a=' + Math.max(0, activeAudioIdx) + (at > 0.5 ? '&start=' + at.toFixed(1) : '');
+      if (activeAudioIdx < 0) activeAudioIdx = 0;
+      if (forceV) forceTranscodeVideo = 1;
+      var qs = (signedQuery ? signedQuery + '&' : '?')
+        + 'hevc=' + (forceTranscodeVideo ? 0 : canHevc)
+        + '&mkv=0&a=' + Math.max(0, activeAudioIdx)
+        + (forceTranscodeVideo ? '&force_v=1' : '')
+        + (at > 0.5 ? '&start=' + at.toFixed(1) : '');
+      vid.src = '/api/main-stream/' + scNow + qs;
       vid.load();
       attachSyncedSubtitle(scNow);
       vid.play().catch(function () {});
+    }
+    vid.addEventListener('error', function () {
+      var scNow = getShortCode();
+      if (!scNow || remuxUsed >= 2) return;
+      remuxUsed += 1;
+      switchToUniversalRemux(scNow, remuxUsed >= 2);
+    });
+    // Black-screen guard: if audio plays but browser cannot decode video codec (e.g. 10-bit H.264 / HEVC), auto-switch to universal 8-bit H.264
+    var blackGuardTimer = null;
+    vid.addEventListener('playing', function () {
+      clearTimeout(blackGuardTimer);
+      if (forceTranscodeVideo) return;
+      blackGuardTimer = setTimeout(function () {
+        if (!vid.paused && vid.readyState >= 2 && vid.videoWidth === 0 && remuxUsed < 2) {
+          remuxUsed = 2;
+          switchToUniversalRemux(getShortCode(), true);
+        }
+      }, 2200);
     });
 
     // Touch & Pointer Swipe Gestures (Left = Brightness, Right = Volume 0-300%, Horizontal = Seek, Single-Tap = Hide/Show, Double-Tap = ±10s)
@@ -11506,7 +11529,9 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
 
       // Reset per-video track state cleanly (important when switching episodes/qualities in-place)
       clearTimeout(remuxSeekDebounce);
-      remuxUsed = false;
+      remuxUsed = 0;
+      forceTranscodeVideo = 0;
+      clearTimeout(blackGuardTimer);
       activeAudioIdx = -1;
       activeSubTrack = null;
       seekBaseOffset = 0;
@@ -11555,18 +11580,22 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
         fetch('/api/tracks/' + sc).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (info) {
           if (!info || getShortCode() !== sc) return;
           var _probeDur = Number(info.duration || (info.format && info.format.duration) || 0); if (isFinite(_probeDur) && _probeDur > knownDuration) { knownDuration = _probeDur; syncDurationUI(); }
-          // If primary audio is AC3/EAC3/DTS/TrueHD (browsers play it silently), switch seamlessly to copy-remux
+          // Proactive universal compatibility check: catch 10-bit H.264, unsupported HEVC, or non-browser audio (AC3/EAC3/DTS/FLAC/Opus/5.1) immediately
           try {
-            var _a0 = (info.audio_tracks || [])[0];
-            var _ac = String((_a0 && (_a0.codec_name || _a0.codec)) || '').toLowerCase();
-            if (activeAudioIdx < 0 && /^(ac3|eac3|dts|dca|truehd|mlp)$/.test(_ac)) {
-              var _at = seekBaseOffset + (vid.currentTime || 0);
-              seekBaseOffset = _at;
-              activeAudioIdx = 0;
-              vid.src = '/api/main-stream/' + sc + '?hevc=' + canHevc + '&mkv=0&a=0' + (_at > 0.5 ? '&start=' + _at.toFixed(1) : '');
-              vid.load();
-              attachSyncedSubtitle(sc);
-              vid.play().catch(function () {});
+            var _v0 = (info.video_tracks || [])[0] || {};
+            var _vc = String(_v0.codec_name || _v0.codec || '').toLowerCase();
+            var _vp = String(_v0.pix_fmt || '').toLowerCase();
+            var _vpr = String(_v0.profile || '').toLowerCase();
+            var _a0 = (info.audio_tracks || [])[0] || {};
+            var _ac = String(_a0.codec_name || _a0.codec || '').toLowerCase();
+            var _ach = Number(_a0.channels || 0);
+            var _badVideo = (/^(h264|avc)/.test(_vc) && (/(10le|10be|12le|444|422)/.test(_vp) || /high 10|4:4:4/.test(_vpr)))
+              || (/^(hevc|h265|hev1|hvc1)/.test(_vc) && (!canHevc || /(444|422)/.test(_vp)))
+              || /^(mpeg1video|mpeg2video|mpeg4|msmpeg4|wmv|flv1|vp6|theora|divx|xvid|vc1|rv40)/.test(_vc);
+            var _badAudio = /^(ac3|eac3|dts|dca|truehd|mlp|pcm|flac|wma|mp2|vorbis|amr|alac|adpcm)/.test(_ac) || (_ac === 'aac' && _ach > 2);
+            if (activeAudioIdx < 0 && (_badVideo || _badAudio)) {
+              remuxUsed = _badVideo ? 2 : 1;
+              switchToUniversalRemux(sc, _badVideo);
             }
           } catch (_) {}
 
@@ -11607,7 +11636,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
                   activeAudioIdx = item.origIdx;
                   var resumeAt = getLogicalTime();
                   seekBaseOffset = resumeAt;
-                  var qs = (signedQuery ? signedQuery + '&' : '?') + 'hevc=' + canHevc + '&mkv=0&a=' + item.origIdx + (resumeAt > 0.5 ? '&start=' + resumeAt.toFixed(1) : '');
+                  var qs = (signedQuery ? signedQuery + '&' : '?') + 'hevc=' + (forceTranscodeVideo ? 0 : canHevc) + '&mkv=0&a=' + item.origIdx + (forceTranscodeVideo ? '&force_v=1' : '') + (resumeAt > 0.5 ? '&start=' + resumeAt.toFixed(1) : '');
                   vid.src = '/api/main-stream/' + sc + qs;
                   vid.load();
                   attachSyncedSubtitle(sc);

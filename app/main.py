@@ -1289,7 +1289,7 @@ async def get_tracks(short_code: str, request: Request):
         raise HTTPException(status_code=404, detail="File not found")
 
     cached = file_data.get('tracks_info')
-    if cached and not cached.get('error') and int(cached.get('probe_version') or 0) >= 3 and float(cached.get('duration') or 0) > 0:
+    if cached and not cached.get('error') and int(cached.get('probe_version') or 0) >= 4 and float(cached.get('duration') or 0) > 0:
         if len(_TRACKS_CACHE) > 5000:
             _TRACKS_CACHE.clear()
         _TRACKS_CACHE[short_code] = (now, cached)
@@ -1719,8 +1719,9 @@ async def api_main_stream(
     start: float = 0.0,
     hevc: int = 1,
     mkv: int = 0,
+    force_v: int = 0,
 ):
-    """Turbo zero-buffer stream: instant HTTP 206 Range passthrough whenever natively playable, or low-latency copy-remux fMP4."""
+    """Universal zero-buffer stream: instant HTTP 206 Range passthrough when browser-safe, copy-remux fMP4, or auto H.264 8-bit + AAC-LC."""
     import shutil
     from fastapi.responses import RedirectResponse
     from app.streamer.security import verify_stream_token, is_signing_required
@@ -1739,21 +1740,37 @@ async def api_main_stream(
     tinfo = (fdoc or {}).get("tracks_info") or {}
     vtracks = tinfo.get("video_tracks") or []
     atracks = tinfo.get("audio_tracks") or []
-    vcodec = str(((vtracks[0] if vtracks else {}) or {}).get("codec_name") or ((vtracks[0] if vtracks else {}) or {}).get("codec") or "").lower()
+    v0 = (vtracks[0] if vtracks else {}) or {}
+    vcodec = str(v0.get("codec_name") or v0.get("codec") or "").lower()
+    vpix = str(v0.get("pix_fmt") or "").lower()
+    vprof = str(v0.get("profile") or "").lower()
+
     target_a_idx = a if a >= 0 else 0
-    acodec = ""
-    if atracks and 0 <= target_a_idx < len(atracks):
-        acodec = str((atracks[target_a_idx] or {}).get("codec_name") or (atracks[target_a_idx] or {}).get("codec") or "").lower()
+    a0 = (atracks[target_a_idx] if atracks and 0 <= target_a_idx < len(atracks) else {}) or {}
+    acodec = str(a0.get("codec_name") or a0.get("codec") or "").lower()
+    achannels = int(a0.get("channels") or 0)
+
+    is_hevc = bool(re.match(r"^(hevc|h265|hev1|hvc1)", vcodec))
+    is_10bit_or_444_h264 = bool(
+        re.match(r"^(h264|avc)", vcodec)
+        and (any(k in vpix for k in ("10le", "10be", "12le", "444", "422")) or "high 10" in vprof or "4:4:4" in vprof)
+    )
+    is_bad_hevc_pix = bool(is_hevc and any(k in vpix for k in ("444", "422")))
+    is_legacy_video = bool(re.match(r"^(mpeg1video|mpeg2video|mpeg4|msmpeg4|wmv|flv1|vp6|theora|divx|xvid|vc1|rv40|mjpeg)", vcodec))
 
     is_native_container = fname.endswith((".mp4", ".m4v", ".webm")) or (mkv == 1 and fname.endswith(".mkv"))
-    needs_audio_convert = bool(re.match(r"^(ac3|eac3|dts|dca|truehd|mlp|pcm|flac|wma)", acodec))
+    is_safe_audio_copy = bool(acodec in ("aac", "mp3") and achannels <= 2)
+    needs_audio_convert = not is_safe_audio_copy
     needs_video_transcode = bool(
-        re.match(r"^(mpeg2video|mpeg4|msmpeg4|wmv|flv1|vp6|theora|divx|xvid)", vcodec)
-        or (hevc == 0 and re.match(r"^(hevc|h265|hev1|hvc1)", vcodec))
+        force_v == 1
+        or is_legacy_video
+        or is_10bit_or_444_h264
+        or is_bad_hevc_pix
+        or (hevc == 0 and is_hevc)
     )
 
     # Instant HTTP 206 Range passthrough (full parallel Telegram prefetch + instant scrubbing + ZERO FFmpeg delay)
-    if is_native_container and not needs_audio_convert and not needs_video_transcode and a < 0 and start <= 0.5:
+    if is_native_container and not needs_audio_convert and not needs_video_transcode and a < 0 and start <= 0.5 and force_v == 0:
         qs = f"?exp={request.query_params.get('exp')}&sig={request.query_params.get('sig')}" if request.query_params.get("sig") else ""
         from app.streamer.security import get_cdn_base_url
         _cdn = get_cdn_base_url()
@@ -1776,28 +1793,31 @@ async def api_main_stream(
     ]
     if _is_seek:
         cmd += ["-noaccurate_seek", "-ss", f"{max(0.0, float(start)):.2f}"]
-    cmd += ["-i", src_url, "-map", "0:v:0"]
+    cmd += ["-i", src_url, "-map", "0:v:0?"]
     if a >= 0:
-        cmd += ["-map", f"0:a:{a}"]
+        cmd += ["-map", f"0:a:{a}?"]
     else:
         cmd += ["-map", "0:a:0?"]
 
     if needs_video_transcode:
         cmd += [
             "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
-            "-crf", "24", "-pix_fmt", "yuv420p", "-profile:v", "main",
+            "-crf", "23", "-pix_fmt", "yuv420p", "-profile:v", "high", "-level:v", "4.0",
             "-vf", "scale='min(1280,iw)':-2",
         ]
     else:
         cmd += ["-c:v", "copy"]
+        if is_hevc:
+            cmd += ["-tag:v", "hvc1"]
 
-    # Zero-CPU audio copy when already AAC or MP3; otherwise fast AAC stereo
-    if acodec in ("aac", "mp3") and not needs_audio_convert:
+    # Zero-CPU audio copy ONLY when already stereo AAC/MP3; otherwise universal stereo AAC-LC
+    if is_safe_audio_copy:
         cmd += ["-c:a", "copy"]
     else:
-        cmd += ["-c:a", "aac", "-b:a", "160k", "-ac", "2", "-ar", "48000"]
+        cmd += ["-c:a", "aac", "-profile:a", "aac_low", "-b:a", "160k", "-ac", "2", "-ar", "48000"]
 
     cmd += [
+        "-max_muxing_queue_size", "2048",
         "-avoid_negative_ts", "make_zero",
         "-max_interleave_delta", "0",
         "-flush_packets", "1",

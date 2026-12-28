@@ -184,6 +184,8 @@ def _parse_probe_data(probe_data: dict, fallback_duration: float = 0.0) -> dict:
             video_tracks.append({
                 "index": stream.get("index", 0),
                 "codec": stream.get("codec_name", "unknown"),
+                "pix_fmt": stream.get("pix_fmt", ""),
+                "profile": stream.get("profile", ""),
                 "width": stream.get("width", 0),
                 "height": stream.get("height", 0),
                 "fps": _parse_fps(stream.get("r_frame_rate", "0/1")),
@@ -214,7 +216,7 @@ def _parse_probe_data(probe_data: dict, fallback_duration: float = 0.0) -> dict:
     if fallback_duration and float(fallback_duration) > best_dur:
         best_dur = float(fallback_duration)
     return {
-        "probe_version": 3,
+        "probe_version": 4,
         "duration": round(best_dur, 3),
         "video_tracks": video_tracks,
         "audio_tracks": audio_tracks,
