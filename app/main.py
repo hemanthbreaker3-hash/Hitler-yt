@@ -1103,7 +1103,9 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
                 resp_headers["accept-ranges"] = "bytes"
             resp_headers["Access-Control-Allow-Origin"] = "*"
             resp_headers["Access-Control-Expose-Headers"] = "Content-Length, Content-Range, Accept-Ranges, Content-Type"
-            resp_headers["Cache-Control"] = "no-transform"
+            resp_headers["Cache-Control"] = "public, max-age=86400, s-maxage=86400, no-transform"
+            resp_headers["CDN-Cache-Control"] = "public, max-age=86400"
+            resp_headers["Cloudflare-CDN-Cache-Control"] = "public, max-age=86400"
             resp_headers["Content-Encoding"] = "identity"
             resp_headers["X-Accel-Buffering"] = "no"
             resp_headers["Vary"] = "Range"
@@ -1633,6 +1635,7 @@ async def api_subtitle_vtt(short_code: str, track_idx: int, request: Request):
 
 
 @app.get("/api/main-stream/{short_code}")
+@app.get("/api/main-stream/{short_code}/video.mp4")
 async def api_main_stream(
     short_code: str,
     request: Request,
@@ -1676,7 +1679,10 @@ async def api_main_stream(
     # Instant HTTP 206 Range passthrough (full parallel Telegram prefetch + instant scrubbing + ZERO FFmpeg delay)
     if is_native_container and not needs_audio_convert and not needs_video_transcode and a < 0 and start <= 0.5:
         qs = f"?exp={request.query_params.get('exp')}&sig={request.query_params.get('sig')}" if request.query_params.get("sig") else ""
-        return RedirectResponse(url=f"/stream/{short_code}{qs}", status_code=307)
+        from app.streamer.security import get_cdn_base_url
+        _cdn = get_cdn_base_url()
+        _ext = ".webm" if fname.endswith(".webm") else (".mkv" if fname.endswith(".mkv") else ".mp4")
+        return RedirectResponse(url=f"{_cdn}/stream/{short_code}/video{_ext}{qs}", status_code=307)
 
     if not shutil.which("ffmpeg"):
         return RedirectResponse(url=f"/stream/{short_code}", status_code=307)

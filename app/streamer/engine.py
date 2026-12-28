@@ -900,10 +900,8 @@ async def get_streaming_response(
     content_length = end - start + 1
     # Streams: no-store so proxies/players do not cache partial ranges incorrectly.
     # Full downloads may be briefly cached.
-    if is_download:
-        cache_control = "public, max-age=3600, no-transform"
-    else:
-        cache_control = "private, max-age=300, no-transform"
+    # Cloudflare CDN Origin Range Requests require public Cache-Control + strong ETag + Accept-Ranges: bytes
+    cache_control = "public, max-age=86400, s-maxage=86400, no-transform"
 
     headers = {
         "Content-Type": content_type,
@@ -914,6 +912,8 @@ async def get_streaming_response(
         "Accept-Ranges": "bytes",
         "Content-Encoding": "identity",
         "Cache-Control": cache_control,
+        "CDN-Cache-Control": "public, max-age=86400",
+        "Cloudflare-CDN-Cache-Control": "public, max-age=86400",
         "Connection": "keep-alive",
         "Keep-Alive": "timeout=120, max=1000",
         "X-Content-Type-Options": "nosniff",

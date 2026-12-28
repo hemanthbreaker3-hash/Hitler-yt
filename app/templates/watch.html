@@ -10751,8 +10751,45 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       [audioMenu, subMenu, qualMenu].forEach(function (m) { if (m && m !== except) m.classList.remove('open'); });
     }
     function updateSeekFill(pct) {
-      seekRange.style.background = 'linear-gradient(to right, #ff9000 ' + pct + '%, rgba(255,255,255,0.28) ' + pct + '%)';
+      var bufPct = pct;
+      try {
+        var dur = knownDuration || vid.duration || 0;
+        if (dur > 0 && vid.buffered && vid.buffered.length > 0) {
+          var bEnd = seekBaseOffset + vid.buffered.end(vid.buffered.length - 1);
+          bufPct = Math.max(pct, Math.min(100, (bEnd / dur) * 100));
+        }
+      } catch (_) {}
+      seekRange.style.background = 'linear-gradient(to right, #ff9000 0%, #ff9000 ' + pct + '%, rgba(255,255,255,0.52) ' + pct + '%, rgba(255,255,255,0.52) ' + bufPct + '%, rgba(255,255,255,0.22) ' + bufPct + '%, rgba(255,255,255,0.22) 100%)';
     }
+    vid.addEventListener('progress', function () {
+      if (!isSeeking) {
+        var dur = knownDuration || vid.duration || 0;
+        var cur = seekBaseOffset + (vid.currentTime || 0);
+        if (dur > 0) updateSeekFill(Math.min(100, (cur / dur) * 100));
+      }
+    });
+    // Smart micro-stall auto-unstick (never freezes on tiny container timestamp gaps)
+    var stallTimer = null;
+    vid.addEventListener('waiting', function () {
+      clearTimeout(stallTimer);
+      stallTimer = setTimeout(function () {
+        if (vid.paused || vid.ended) return;
+        try {
+          if (vid.buffered && vid.buffered.length > 0) {
+            var cur = vid.currentTime || 0;
+            for (var bi = 0; bi < vid.buffered.length; bi++) {
+              if (vid.buffered.start(bi) > cur && vid.buffered.start(bi) - cur < 2.5) {
+                vid.currentTime = vid.buffered.start(bi) + 0.05;
+                vid.play().catch(function () {});
+                return;
+              }
+            }
+          }
+          vid.play().catch(function () {});
+        } catch (_) {}
+      }, 3200);
+    });
+    vid.addEventListener('playing', function () { clearTimeout(stallTimer); });
     function syncPlayUI() {
       var paused = vid.paused;
       var icon = paused
@@ -11274,7 +11311,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       // 1. INSTANT PLAYBACK AT T=0ms: set vid.src IMMEDIATELY without waiting for /api/tracks or /api/stream-token!
       activeAudioIdx = -1;
       seekBaseOffset = 0;
-      var immediateUrl = '/api/main-stream/' + sc + '?hevc=' + canHevc + '&mkv=' + canMkv;
+      var immediateUrl = '/api/main-stream/' + sc + '/video.mp4?hevc=' + canHevc + '&mkv=' + canMkv;
       if (!vid.src || vid.src.indexOf(sc) === -1) {
         vid.src = immediateUrl;
         vid.load();
