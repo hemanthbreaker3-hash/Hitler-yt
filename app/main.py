@@ -1278,7 +1278,7 @@ async def prewarm_stream_endpoint(short_code: str):
 
 
 @app.get("/api/tracks/{short_code}")
-async def get_tracks(short_code: str):
+async def get_tracks(short_code: str, request: Request):
     """Return available audio/video/subtitle tracks for a media file."""
     now = time.monotonic()
     mem_cached = _TRACKS_CACHE.get(short_code)
@@ -1289,7 +1289,7 @@ async def get_tracks(short_code: str):
         raise HTTPException(status_code=404, detail="File not found")
 
     cached = file_data.get('tracks_info')
-    if cached and not cached.get('error'):
+    if cached and not cached.get('error') and int(cached.get('probe_version') or 0) >= 3 and float(cached.get('duration') or 0) > 0:
         if len(_TRACKS_CACHE) > 5000:
             _TRACKS_CACHE.clear()
         _TRACKS_CACHE[short_code] = (now, cached)
@@ -1330,7 +1330,8 @@ async def get_tracks(short_code: str):
                 "has_multiple_audio": False
             })
 
-        tracks_info = await probe_tracks(client, msg, file_data['file_size'])
+        _probe_url = f"{_get_local_loopback_origin(request)}/stream/{short_code}"
+        tracks_info = await probe_tracks(client, msg, file_data['file_size'], local_stream_url=_probe_url)
 
         if not tracks_info.get('error'):
             if len(_TRACKS_CACHE) > 5000:
@@ -1338,7 +1339,7 @@ async def get_tracks(short_code: str):
             _TRACKS_CACHE[short_code] = (now, tracks_info)
             await files_col.update_one(
                 {"short_code": short_code},
-                {"$set": {"tracks_info": tracks_info}}
+                {"$set": {"tracks_info": tracks_info, "duration": float(tracks_info.get("duration") or 0.0)}}
             )
             try:
                 from app.utils.autoupdate import backfill_pages_for_short_code
@@ -1800,7 +1801,7 @@ async def api_main_stream(
         "-avoid_negative_ts", "make_zero",
         "-max_interleave_delta", "0",
         "-flush_packets", "1",
-        "-movflags", "frag_keyframe+empty_moov+default_base_moof+faststart",
+        "-movflags", "frag_keyframe+empty_moov+default_base_moof+omit_tfhd_offset",
         "-f", "mp4",
         "pipe:1",
     ]

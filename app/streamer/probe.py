@@ -1,10 +1,11 @@
-"""Track probe via ffprobe on a partial download from Telegram (cbgram)."""
+"""Track probe via Range-assisted ffprobe (full duration + all tracks) with Telegram fallback."""
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
 import os
+import re
 import subprocess
 import tempfile
 import traceback
@@ -13,7 +14,79 @@ logger = logging.getLogger(__name__)
 PROBE_DOWNLOAD_SIZE = 5 * 1024 * 1024
 
 
-async def probe_tracks(client, message, file_size: int) -> dict:
+def _parse_tag_duration(val) -> float:
+    """Parse MKV/Matroska tag duration strings like '01:24:10.500000000' or numeric seconds."""
+    if not val:
+        return 0.0
+    if isinstance(val, (int, float)):
+        return float(val) if float(val) > 0 else 0.0
+    s = str(val).strip()
+    try:
+        v = float(s)
+        return v if v > 0 else 0.0
+    except ValueError:
+        pass
+    m = re.match(r"^(\d+):(\d{2}):(\d{2})(?:\.(\d+))?$", s)
+    if m:
+        h, mn, sc, frac = m.groups()
+        return int(h) * 3600 + int(mn) * 60 + int(sc) + (float("0." + frac) if frac else 0.0)
+    return 0.0
+
+
+async def probe_tracks_from_url(stream_url: str, fallback_duration: float = 0.0) -> dict:
+    """Fast HTTP 206 Range-assisted ffprobe that reads head + tail (MP4 moov / MKV Cues) for exact full duration."""
+    cmd = [
+        "ffprobe", "-v", "quiet",
+        "-print_format", "json",
+        "-show_streams", "-show_format",
+        "-seekable", "1",
+        stream_url,
+    ]
+    try:
+        result = await asyncio.to_thread(
+            subprocess.run, cmd, capture_output=True, timeout=25.0, check=False
+        )
+    except Exception as e:
+        return {
+            "video_tracks": [], "audio_tracks": [], "subtitle_tracks": [],
+            "has_multiple_audio": False, "duration": float(fallback_duration or 0.0),
+            "error": f"ffprobe url failed: {e}",
+        }
+    if result.returncode != 0 or not result.stdout:
+        return {
+            "video_tracks": [], "audio_tracks": [], "subtitle_tracks": [],
+            "has_multiple_audio": False, "duration": float(fallback_duration or 0.0),
+            "error": f"ffprobe url error: {result.stderr.decode(errors='replace').strip()}",
+        }
+    try:
+        probe_data = json.loads(result.stdout.decode(errors="replace"))
+    except json.JSONDecodeError:
+        return {
+            "video_tracks": [], "audio_tracks": [], "subtitle_tracks": [],
+            "has_multiple_audio": False, "duration": float(fallback_duration or 0.0),
+            "error": "Failed to parse ffprobe url output",
+        }
+    return _parse_probe_data(probe_data, fallback_duration=fallback_duration)
+
+
+async def probe_tracks(client, message, file_size: int, local_stream_url: str | None = None) -> dict:
+    tg_dur = 0.0
+    try:
+        media_obj = getattr(message, "video", None) or getattr(message, "audio", None)
+        if media_obj and getattr(media_obj, "duration", None):
+            tg_dur = float(media_obj.duration)
+    except Exception:
+        tg_dur = 0.0
+
+    # Primary: HTTP Range-assisted ffprobe (gets true full duration & tail moov atoms without downloading whole file)
+    if local_stream_url:
+        try:
+            url_res = await probe_tracks_from_url(local_stream_url, fallback_duration=tg_dur)
+            if not url_res.get("error") and (url_res.get("video_tracks") or url_res.get("audio_tracks")):
+                return url_res
+        except Exception as e:
+            logger.debug("URL ffprobe fallback triggered: %s", e)
+
     temp_path = None
     try:
         fd, temp_path = tempfile.mkstemp(suffix=".bin")
@@ -38,9 +111,10 @@ async def probe_tracks(client, message, file_size: int) -> dict:
                 "audio_tracks": [],
                 "subtitle_tracks": [],
                 "has_multiple_audio": False,
+                "duration": tg_dur,
                 "error": "Downloaded 0 bytes from Telegram",
             }
-        return await _run_ffprobe(temp_path)
+        return await _run_ffprobe(temp_path, fallback_duration=tg_dur)
     except Exception as e:
         logger.error("Track probing failed: %s\n%s", e, traceback.format_exc())
         return {
@@ -48,6 +122,7 @@ async def probe_tracks(client, message, file_size: int) -> dict:
             "audio_tracks": [],
             "subtitle_tracks": [],
             "has_multiple_audio": False,
+            "duration": tg_dur,
             "error": f"{type(e).__name__}: {e}",
         }
     finally:
@@ -58,7 +133,7 @@ async def probe_tracks(client, message, file_size: int) -> dict:
                 pass
 
 
-async def _run_ffprobe(file_path: str) -> dict:
+async def _run_ffprobe(file_path: str, fallback_duration: float = 0.0) -> dict:
     cmd = ["ffprobe", "-v", "quiet", "-print_format", "json", "-show_streams", "-show_format", file_path]
     try:
         result = await asyncio.to_thread(
@@ -67,12 +142,13 @@ async def _run_ffprobe(file_path: str) -> dict:
     except Exception as e:
         return {
             "video_tracks": [], "audio_tracks": [], "subtitle_tracks": [],
-            "has_multiple_audio": False, "error": f"ffprobe execution failed: {e}",
+            "has_multiple_audio": False, "duration": float(fallback_duration or 0.0),
+            "error": f"ffprobe execution failed: {e}",
         }
     if result.returncode != 0:
         return {
             "video_tracks": [], "audio_tracks": [], "subtitle_tracks": [],
-            "has_multiple_audio": False,
+            "has_multiple_audio": False, "duration": float(fallback_duration or 0.0),
             "error": f"ffprobe error: {result.stderr.decode(errors='replace').strip()}",
         }
     try:
@@ -80,19 +156,30 @@ async def _run_ffprobe(file_path: str) -> dict:
     except json.JSONDecodeError:
         return {
             "video_tracks": [], "audio_tracks": [], "subtitle_tracks": [],
-            "has_multiple_audio": False, "error": "Failed to parse ffprobe output",
+            "has_multiple_audio": False, "duration": float(fallback_duration or 0.0),
+            "error": "Failed to parse ffprobe output",
         }
-    return _parse_probe_data(probe_data)
+    return _parse_probe_data(probe_data, fallback_duration=fallback_duration)
 
 
-def _parse_probe_data(probe_data: dict) -> dict:
+def _parse_probe_data(probe_data: dict, fallback_duration: float = 0.0) -> dict:
     video_tracks, audio_tracks, subtitle_tracks = [], [], []
     audio_index = 0
+    best_dur = 0.0
+    try:
+        best_dur = max(best_dur, _parse_tag_duration((probe_data.get("format") or {}).get("duration")))
+    except Exception:
+        pass
     for stream in probe_data.get("streams", []):
         codec_type = stream.get("codec_type", "")
         tags = stream.get("tags", {}) or {}
         language = tags.get("language", "und")
         title = tags.get("title", "")
+        best_dur = max(
+            best_dur,
+            _parse_tag_duration(stream.get("duration")),
+            _parse_tag_duration(tags.get("DURATION") or tags.get("duration")),
+        )
         if codec_type == "video":
             video_tracks.append({
                 "index": stream.get("index", 0),
@@ -124,20 +211,16 @@ def _parse_probe_data(probe_data: dict) -> dict:
                 "language": language,
                 "title": title,
             })
-    fmt_dur = 0.0
-    try:
-        fmt_dur = float((probe_data.get("format") or {}).get("duration") or 0.0)
-    except (TypeError, ValueError):
-        fmt_dur = 0.0
+    if fallback_duration and float(fallback_duration) > best_dur:
+        best_dur = float(fallback_duration)
     return {
-        "probe_version": 2,
-        "duration": fmt_dur,
+        "probe_version": 3,
+        "duration": round(best_dur, 3),
         "video_tracks": video_tracks,
         "audio_tracks": audio_tracks,
         "subtitle_tracks": subtitle_tracks,
         "has_multiple_audio": len(audio_tracks) > 1,
     }
-
 
 def _build_audio_label(language: str, title: str, stream: dict) -> str:
     """Return ONLY the clean audio language name (no title, codec, channels, or extras)."""
