@@ -10001,8 +10001,9 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
   }
 
   function isInteractiveTarget(el) {
+    if (stage && stage.classList.contains('engine-main')) return true;
     if (!el || !el.closest) return false;
-    return !!el.closest('button, a, input, select, textarea, .v175-bar, .v175-pop, .p4u-top, .tv-modal, #audioPop, #subPop, #speedPop, #qualPop');
+    return !!el.closest('button, a, input, select, textarea, .v175-bar, .v175-pop, .p4u-top, .tv-modal, #audioPop, #subPop, #speedPop, #qualPop, #mainCustomPlayerWrap');
   }
 
   /* Touch gestures: left vertical = brightness, right vertical = volume (up to 200%), horizontal = seek */
@@ -10093,6 +10094,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
 
   /* Desktop keyboard: ArrowUp/ArrowDown volume 0-200%, ArrowLeft/ArrowRight skip -10s/+10s */
   window.addEventListener('keydown', (e) => {
+    if (stage && stage.classList.contains('engine-main')) return;
     const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (document.documentElement.classList.contains('tv-mode')) return;
@@ -10146,7 +10148,9 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
   #playerWrapper.engine-main #v175CustomBar,
   #playerWrapper.engine-main #p4uLockBtn,
   #playerWrapper.engine-main #p4uCenterPlayBtn,
-  #playerWrapper.engine-main #v205BufPill {
+  #playerWrapper.engine-main #v205BufPill,
+  #playerWrapper.engine-main .plx-dt,
+  #playerWrapper.engine-main .plx-hud {
     display: none !important;
     visibility: hidden !important;
     pointer-events: none !important;
@@ -10491,14 +10495,25 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
   #mainCustomPlayerWrap.mp-buffering .mp-spinner { display: block; }
   #mainCustomPlayerWrap.mp-buffering .mp-center-btn { opacity: 0 !important; pointer-events: none !important; }
   @keyframes mpSpin { to { transform: translate(-50%, -50%) rotate(360deg); } }
-  /* Sync top title bar fade with Main Player tap-to-hide */
+  /* Ensure top bar (.p4u-top) sits ABOVE #mainCustomPlayerWrap (z-index 30) and syncs with tap-to-hide on ALL browsers */
+  #playerWrapper.engine-main .p4u-top {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    z-index: 60 !important;
+    display: flex !important;
+    transition: opacity 0.2s ease, visibility 0.2s ease !important;
+  }
+  #playerWrapper.engine-main.mp-ui-hidden .p4u-top,
+  #playerWrapper.engine-main.mp-ui-locked .p4u-top,
   #playerWrapper.engine-main:has(#mainCustomPlayerWrap.mp-hidden) .p4u-top,
   #playerWrapper.engine-main:has(#mainCustomPlayerWrap.mp-locked) .p4u-top {
     opacity: 0 !important;
     visibility: hidden !important;
     pointer-events: none !important;
   }
-  #playerWrapper.engine-main:has(#mainCustomPlayerWrap:not(.mp-hidden):not(.mp-locked)) .p4u-top {
+  #playerWrapper.engine-main:not(.mp-ui-hidden):not(.mp-ui-locked) .p4u-top {
     opacity: 1 !important;
     visibility: visible !important;
     pointer-events: auto !important;
@@ -10923,10 +10938,18 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     playBtn.addEventListener('click', function (e) { e.stopPropagation(); togglePlay(); });
     centerBtn.addEventListener('click', function (e) { e.stopPropagation(); togglePlay(); });
     muteBtn.addEventListener('click', function (e) { e.stopPropagation(); vid.muted = !vid.muted; syncMuteUI(); });
+    function syncUiVisibilityClasses() {
+      stage.classList.toggle('mp-ui-hidden', wrap.classList.contains('mp-hidden'));
+      stage.classList.toggle('mp-ui-locked', wrap.classList.contains('mp-locked'));
+    }
+    syncUiVisibilityClasses();
+
     lockBtn.addEventListener('click', function (e) {
       e.stopPropagation();
       var locked = wrap.classList.toggle('mp-locked');
       lockBtn.classList.toggle('is-locked', locked);
+      if (locked) wrap.classList.remove('mp-hidden');
+      syncUiVisibilityClasses();
       closeMenus(null);
     });
     pipBtn.addEventListener('click', async function (e) {
@@ -11147,13 +11170,12 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       vid.play().catch(function () {});
     });
 
-    // Touch & Pointer Swipe Gestures (Left = Brightness, Right = Volume 0-300%, Horizontal = Seek, Double-Tap = ±10s)
+    // Touch & Pointer Swipe Gestures (Left = Brightness, Right = Volume 0-300%, Horizontal = Seek, Single-Tap = Hide/Show, Double-Tap = ±10s)
     var gActive = false, gMode = null, gStartX = 0, gStartY = 0, gStartVal = 0, gMoved = false, gSeekTarget = 0;
-    var lastTapTime = 0, lastTapX = 0, singleTapTimer = null;
+    var lastTapTime = 0, lastTapX = 0, singleTapTimer = null, lastTouchTime = 0, holdTriggered = false;
 
     function onGestureStart(cx, cy, target) {
-      if (wrap.classList.contains('mp-locked')) return;
-      if (target && target.closest && target.closest('.mp-main-bar, .mp-menu, .mp-lock-btn, .mp-center-btn, .p4u-top')) return;
+      if (target && target.closest && target.closest('.mp-main-bar, .mp-menu, .mp-lock-btn, .mp-center-btn, .p4u-top, .mp-resume-bar')) return;
       gActive = true;
       gMode = null;
       gMoved = false;
@@ -11161,7 +11183,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       gStartY = cy;
     }
     function onGestureMove(cx, cy, ev) {
-      if (!gActive) return;
+      if (!gActive || wrap.classList.contains('mp-locked')) return;
       var dx = cx - gStartX;
       var dy = cy - gStartY;
       if (!gMode) {
@@ -11198,60 +11220,103 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     function onGestureEnd(cx) {
       if (!gActive) return;
       gActive = false;
+      if (holdTriggered) {
+        holdTriggered = false;
+        return;
+      }
       if (gMoved) {
         if (gMode === 'seek') doSeek(gSeekTarget);
         gMode = null;
         return;
       }
-      // Tap or Double-Tap
+      // If locked, a single tap simply toggles lock-button visibility
+      if (wrap.classList.contains('mp-locked')) {
+        wrap.classList.toggle('mp-hidden');
+        syncUiVisibilityClasses();
+        return;
+      }
+      // Single-Tap (Hide/Show all controls + top bar) vs Double-Tap Left/Right (-10s / +10s with stacking)
       var now = Date.now();
       var rect = wrap.getBoundingClientRect();
-      if (now - lastTapTime < 280 && Math.abs(cx - lastTapX) < 80) {
+      var isRight = (cx - rect.left) >= rect.width * 0.5;
+      var tapSide = isRight ? 'R' : 'L';
+      var isStackTap = (now < dtStackUntil && dtLastSide === tapSide);
+      var isDoubleTap = (now - lastTapTime < 340 && dtLastSide === tapSide && Math.abs(cx - lastTapX) < Math.max(120, rect.width * 0.45));
+      if (isDoubleTap || isStackTap) {
         clearTimeout(singleTapTimer);
         lastTapTime = 0;
-        var isRight = (cx - rect.left) >= rect.width * 0.5;
+        dtLastSide = tapSide;
+        dtStackUntil = now + 680;
+        dtAccSec = isStackTap ? (dtAccSec + (isRight ? 10 : -10)) : (isRight ? 10 : -10);
         doSeek(getLogicalTime() + (isRight ? 10 : -10));
-        showHud(isRight ? '⏩' : '⏪', isRight ? '+10s' : '-10s', null);
+        var lbl = (dtAccSec > 0 ? '+' : '') + dtAccSec + 's';
+        showHud(isRight ? '⏩' : '⏪', lbl, null);
+        try {
+          var rip = isRight ? dtRight : dtLeft;
+          var otherRip = isRight ? dtLeft : dtRight;
+          if (otherRip) otherRip.classList.remove('show');
+          if (rip) {
+            rip.textContent = (isRight ? '⏩ ' : '⏪ ') + lbl;
+            rip.classList.add('show');
+            clearTimeout(dtRippleTimer);
+            dtRippleTimer = setTimeout(function () {
+              rip.classList.remove('show');
+              dtAccSec = 0;
+            }, 680);
+          }
+        } catch (_) {}
       } else {
         lastTapTime = now;
         lastTapX = cx;
+        dtLastSide = tapSide;
         clearTimeout(singleTapTimer);
         singleTapTimer = setTimeout(function () {
           if (audioMenu.classList.contains('open') || subMenu.classList.contains('open') || qualMenu.classList.contains('open')) {
             closeMenus(null);
           } else {
             wrap.classList.toggle('mp-hidden');
+            syncUiVisibilityClasses();
           }
-        }, 230);
+        }, 240);
       }
     }
 
+    var dtLastSide = '', dtAccSec = 0, dtRippleTimer = null, dtStackUntil = 0;
+
     wrap.addEventListener('touchstart', function (e) {
+      lastTouchTime = Date.now();
       if (e.touches.length !== 1) return;
+      e.stopPropagation();
       onGestureStart(e.touches[0].clientX, e.touches[0].clientY, e.target);
     }, { passive: true });
     wrap.addEventListener('touchmove', function (e) {
+      lastTouchTime = Date.now();
       if (e.touches.length !== 1) return;
+      e.stopPropagation();
       onGestureMove(e.touches[0].clientX, e.touches[0].clientY, e);
     }, { passive: false });
     wrap.addEventListener('touchend', function (e) {
+      lastTouchTime = Date.now();
+      e.stopPropagation();
       var cx = (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0].clientX : gStartX;
       onGestureEnd(cx);
     }, { passive: true });
 
-    // Mouse drag + Wheel volume on Desktop
+    // Mouse drag + Wheel volume on Desktop (ignore synthetic mouse events fired right after touch)
     var mouseDown = false;
     wrap.addEventListener('mousedown', function (e) {
+      if (Date.now() - lastTouchTime < 700) return;
       if (e.button !== 0) return;
+      e.stopPropagation();
       mouseDown = true;
       onGestureStart(e.clientX, e.clientY, e.target);
     });
     window.addEventListener('mousemove', function (e) {
-      if (!mouseDown) return;
+      if (!mouseDown || Date.now() - lastTouchTime < 700) return;
       onGestureMove(e.clientX, e.clientY, e);
     });
     window.addEventListener('mouseup', function (e) {
-      if (!mouseDown) return;
+      if (!mouseDown || Date.now() - lastTouchTime < 700) return;
       mouseDown = false;
       onGestureEnd(e.clientX);
     });
@@ -11348,6 +11413,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       holdTimer = setTimeout(function () {
         if (gMoved || !gActive) return;
         holdActive = true;
+        holdTriggered = true;
         prevRate = vid.playbackRate || 1;
         vid.playbackRate = 2;
         speedHoldPill.classList.add('show');
