@@ -1551,6 +1551,197 @@ def _tv_make_unique_code() -> str:
     return f"{int(_tv_time.time() * 1000) % 9000 + 1000}"
 
 
+
+
+# === Dual Player Backend: Signed Stream Tokens, CDN Headers, WebVTT Subtitles & Main Player Fast Audio Remux ===
+@app.get("/api/stream-token/{short_code}")
+async def api_stream_token(short_code: str, request: Request):
+    from app.streamer.security import sign_stream_token, get_cdn_base_url, get_drm_config, cdn_headers
+    exp, sig = sign_stream_token(short_code, ttl_seconds=14400)
+    cdn_base = get_cdn_base_url()
+    base = cdn_base or str(request.base_url).rstrip("/")
+    return JSONResponse(
+        {
+            "ok": True,
+            "short_code": short_code,
+            "exp": exp,
+            "sig": sig,
+            "cdn_base": cdn_base or None,
+            "stream_url": f"{base}/stream/{short_code}?exp={exp}&sig={sig}",
+            "main_stream_url": f"{base}/api/main-stream/{short_code}?exp={exp}&sig={sig}",
+            "drm": get_drm_config(),
+        },
+        headers=cdn_headers(max_age=300, s_maxage=300),
+    )
+
+
+@app.get("/api/sub/{short_code}/{track_idx}.vtt")
+async def api_subtitle_vtt(short_code: str, track_idx: int, request: Request):
+    """Extract embedded subtitle stream to WebVTT via FFmpeg and cache locally + CDN headers."""
+    import hashlib
+    import shutil
+    from app.streamer.security import cdn_headers, verify_stream_token, is_signing_required
+
+    if is_signing_required():
+        if not verify_stream_token(short_code, request.query_params.get("exp"), request.query_params.get("sig")):
+            raise HTTPException(status_code=403, detail="Invalid or expired stream token")
+
+    if track_idx < 0 or track_idx > 64:
+        raise HTTPException(status_code=400, detail="Invalid subtitle index")
+
+    cache_dir = "/tmp/hitler_sub_cache"
+    os.makedirs(cache_dir, exist_ok=True)
+    safe_key = hashlib.sha256(f"{short_code}:{track_idx}".encode("utf-8")).hexdigest()[:24]
+    cache_path = os.path.join(cache_dir, f"{safe_key}.vtt")
+    if os.path.exists(cache_path) and os.path.getsize(cache_path) > 10:
+        with open(cache_path, "r", encoding="utf-8", errors="replace") as f:
+            return Response(content=f.read(), media_type="text/vtt; charset=utf-8", headers=cdn_headers(max_age=86400, s_maxage=86400))
+
+    if not shutil.which("ffmpeg"):
+        raise HTTPException(status_code=503, detail="ffmpeg not installed on server")
+
+    # Source from local stream loop for fast range-assisted demux
+    port = int(os.getenv("PORT", "8000"))
+    src_url = f"http://127.0.0.1:{port}/stream/{short_code}"
+    cmd = [
+        "ffmpeg", "-nostdin", "-loglevel", "error",
+        "-i", src_url,
+        "-map", f"0:s:{track_idx}",
+        "-f", "webvtt",
+        "pipe:1",
+    ]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=45.0)
+        if proc.returncode != 0 or not stdout:
+            raise HTTPException(status_code=404, detail="Subtitle track unavailable")
+        vtt_text = stdout.decode("utf-8", errors="replace")
+        if "WEBVTT" not in vtt_text[:32]:
+            vtt_text = "WEBVTT\n\n" + vtt_text
+        try:
+            with open(cache_path, "w", encoding="utf-8") as f:
+                f.write(vtt_text)
+        except Exception:
+            pass
+        return Response(content=vtt_text, media_type="text/vtt; charset=utf-8", headers=cdn_headers(max_age=86400, s_maxage=86400))
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=504, detail="Subtitle extraction timed out")
+
+
+@app.get("/api/main-stream/{short_code}")
+async def api_main_stream(
+    short_code: str,
+    request: Request,
+    a: int = -1,
+    start: float = 0.0,
+    hevc: int = 1,
+):
+    """Smart first-try universal stream: inspects cached tracks & container up front and serves native Range or instant FFmpeg fMP4 with ZERO fallback reload."""
+    import shutil
+    from fastapi.responses import RedirectResponse
+    from app.streamer.security import verify_stream_token, is_signing_required
+
+    if is_signing_required():
+        if not verify_stream_token(short_code, request.query_params.get("exp"), request.query_params.get("sig")):
+            raise HTTPException(status_code=403, detail="Invalid or expired stream token")
+
+    fdoc = None
+    try:
+        fdoc = await files_col.find_one({"short_code": short_code}, {"filename": 1, "tracks_info": 1})
+    except Exception:
+        fdoc = None
+
+    fname = str((fdoc or {}).get("filename") or "").lower()
+    tinfo = (fdoc or {}).get("tracks_info") or {}
+    vtracks = tinfo.get("video_tracks") or []
+    atracks = tinfo.get("audio_tracks") or []
+    vcodec = str(((vtracks[0] if vtracks else {}) or {}).get("codec_name") or ((vtracks[0] if vtracks else {}) or {}).get("codec") or "").lower()
+    target_a_idx = a if a >= 0 else 0
+    acodec = ""
+    if atracks and 0 <= target_a_idx < len(atracks):
+        acodec = str((atracks[target_a_idx] or {}).get("codec_name") or (atracks[target_a_idx] or {}).get("codec") or "").lower()
+
+    is_native_container = fname.endswith((".mp4", ".m4v", ".webm"))
+    needs_audio_convert = bool(re.match(r"^(ac3|eac3|dts|dca|truehd|mlp|pcm|flac|wma)", acodec))
+    needs_video_transcode = bool(
+        re.match(r"^(mpeg2video|mpeg4|msmpeg4|wmv|flv1|vp6|theora|divx|xvid)", vcodec)
+        or (hevc == 0 and re.match(r"^(hevc|h265|hev1|hvc1)", vcodec))
+    )
+
+    # Direct fast HTTP 206 Range only when container + video + audio are 100% natively playable and no track/seek override
+    if is_native_container and not needs_audio_convert and not needs_video_transcode and a < 0 and start <= 0.5:
+        qs = f"?exp={request.query_params.get('exp')}&sig={request.query_params.get('sig')}" if request.query_params.get("sig") else ""
+        return RedirectResponse(url=f"/stream/{short_code}{qs}", status_code=307)
+
+    if not shutil.which("ffmpeg"):
+        return RedirectResponse(url=f"/stream/{short_code}", status_code=307)
+
+    port = int(os.getenv("PORT", "8000"))
+    src_url = f"http://127.0.0.1:{port}/stream/{short_code}"
+    cmd = ["ffmpeg", "-nostdin", "-loglevel", "error", "-fflags", "+genpts+discardcorrupt"]
+    if start > 0.5:
+        cmd += ["-ss", f"{max(0.0, float(start)):.2f}"]
+    cmd += ["-i", src_url, "-map", "0:v:0"]
+    if a >= 0:
+        cmd += ["-map", f"0:a:{a}"]
+    else:
+        cmd += ["-map", "0:a:0?"]
+
+    if needs_video_transcode:
+        cmd += [
+            "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+            "-crf", "23", "-pix_fmt", "yuv420p", "-profile:v", "main",
+            "-vf", "scale='min(1280,iw)':-2",
+        ]
+    else:
+        cmd += ["-c:v", "copy"]
+
+    cmd += [
+        "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000",
+        "-movflags", "frag_keyframe+empty_moov+default_base_moof+faststart",
+        "-f", "mp4",
+        "pipe:1",
+    ]
+
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+
+    async def _gen():
+        try:
+            while True:
+                if await request.is_disconnected():
+                    break
+                chunk = await proc.stdout.read(256 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            if proc.returncode is None:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+                try:
+                    await proc.wait()
+                except Exception:
+                    pass
+
+    headers = {
+        "Cache-Control": "no-store, no-transform",
+        "Accept-Ranges": "none",
+        "Access-Control-Allow-Origin": "*",
+        "X-Accel-Buffering": "no",
+    }
+    return StreamingResponse(_gen(), media_type="video/mp4", headers=headers)
+
+
 @app.get("/tv", response_class=HTMLResponse)
 async def tv_pairing_page(request: Request):
     return templates.TemplateResponse(request, "tv.html", {"request": request})
