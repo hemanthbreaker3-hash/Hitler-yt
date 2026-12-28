@@ -168,7 +168,7 @@ _SETTINGS_CACHE: dict = {'data': None, 'ts': 0.0}
 async def get_settings():
     import time as _t
     now = _t.monotonic()
-    if _SETTINGS_CACHE['data'] is not None and (now - _SETTINGS_CACHE['ts']) < 15.0:
+    if _SETTINGS_CACHE['data'] is not None and (now - _SETTINGS_CACHE['ts']) < 30.0:
         return dict(_SETTINGS_CACHE['data'])
     doc = await site_settings.find_one({'_id': 'runtime'}) or {}
     rows = await settings_col.find(

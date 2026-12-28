@@ -903,7 +903,7 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
             _proxy_client = _httpx.AsyncClient(
                 follow_redirects=True,
                 http2=False,
-                limits=_httpx.Limits(max_connections=120, max_keepalive_connections=30, keepalive_expiry=45.0),
+                limits=_httpx.Limits(max_connections=200, max_keepalive_connections=60, keepalive_expiry=60.0),
                 timeout=_httpx.Timeout(connect=20.0, read=120.0, write=30.0, pool=20.0),
             )
             globals()["_EXT_PROXY_HTTPX_CLIENT"] = _proxy_client
@@ -1655,7 +1655,7 @@ async def api_main_stream(
 
     fdoc = None
     try:
-        fdoc = await files_col.find_one({"short_code": short_code}, {"filename": 1, "tracks_info": 1})
+        fdoc = await _get_file_cached(short_code)
     except Exception:
         fdoc = None
 

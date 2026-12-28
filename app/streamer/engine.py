@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 TG_CHUNK = 1024 * 1024
 DEFAULT_CHUNK = 4 * TG_CHUNK
 MAX_CONCURRENT_PER_CLIENT = 256
-MAX_PREFETCH_WINDOW = 64
+MAX_PREFETCH_WINDOW = 96
 MAX_DOWNLOAD_PREFETCH_WINDOW = 256
 MEDIA_TARGET_CACHE_TTL = 1800
 
@@ -37,8 +37,8 @@ _resolved_media_lock = asyncio.Lock()
 _resolution_locks: dict[tuple, asyncio.Lock] = {}
 
 # Short-lived in-memory LRU+TTL cache for 1 MiB Telegram chunks (accelerates instant playback start, seeks & 1DM/IDM downloads)
-_HOT_CHUNK_MAX_ITEMS = 256
-_HOT_CHUNK_TTL = 300.0
+_HOT_CHUNK_MAX_ITEMS = 384
+_HOT_CHUNK_TTL = 600.0
 _hot_chunk_cache: OrderedDict[tuple, tuple[bytes, float]] = OrderedDict()
 _hot_chunk_lock = asyncio.Lock()
 _hot_chunk_inflight: dict[tuple, asyncio.Future] = {}
@@ -753,7 +753,7 @@ async def media_streamer(
         n_pairs = len(_current_pairs())
         if is_download:
             return min(total_chunks, max(n_pairs * 10, 24), MAX_DOWNLOAD_PREFETCH_WINDOW)
-        return min(total_chunks, max(n_pairs * 6, 12), MAX_PREFETCH_WINDOW)
+        return min(total_chunks, max(n_pairs * 8, 16), MAX_PREFETCH_WINDOW)
 
     in_flight: dict[int, asyncio.Task] = {}
     next_to_schedule = first_chunk

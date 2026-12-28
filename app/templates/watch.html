@@ -11017,7 +11017,19 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     vid.addEventListener('canplay', function () { wrap.classList.remove('mp-buffering'); });
     vid.addEventListener('seeked', function () { wrap.classList.remove('mp-buffering'); });
 
-    // Smart first-try universal stream active (zero error-fallback reload)
+    // Direct stream guard: only invoke remux if browser cannot decode raw container natively
+    var remuxUsed = false;
+    vid.addEventListener('error', function () {
+      if (remuxUsed) return;
+      remuxUsed = true;
+      var scNow = getShortCode();
+      if (!scNow) return;
+      var at = seekBaseOffset + (vid.currentTime || 0);
+      seekBaseOffset = at;
+      vid.src = '/api/main-stream/' + scNow + '?hevc=' + canHevc + '&mkv=0&a=' + Math.max(0, activeAudioIdx) + (at > 0.5 ? '&start=' + at.toFixed(1) : '');
+      vid.load();
+      vid.play().catch(function () {});
+    });
 
     // Touch & Pointer Swipe Gestures (Left = Brightness, Right = Volume 0-300%, Horizontal = Seek, Double-Tap = ±10s)
     var gActive = false, gMode = null, gStartX = 0, gStartY = 0, gStartVal = 0, gMoved = false, gSeekTarget = 0;
@@ -11311,7 +11323,9 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       // 1. INSTANT PLAYBACK AT T=0ms: set vid.src IMMEDIATELY without waiting for /api/tracks or /api/stream-token!
       activeAudioIdx = -1;
       seekBaseOffset = 0;
-      var immediateUrl = '/api/main-stream/' + sc + '/video.mp4?hevc=' + canHevc + '&mkv=' + canMkv;
+      // Direct zero-redirect CDN-cacheable Range stream for instant zero-buffer start
+      var directBase = (typeof PLAY_ORIGIN === 'string' && PLAY_ORIGIN) ? PLAY_ORIGIN : '';
+      var immediateUrl = directBase + '/stream/' + sc + '/video.mp4';
       if (!vid.src || vid.src.indexOf(sc) === -1) {
         vid.src = immediateUrl;
         vid.load();
@@ -11340,6 +11354,18 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
         fetch('/api/tracks/' + sc).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (info) {
           if (!info) return;
           if (info.format && info.format.duration) knownDuration = Number(info.format.duration) || knownDuration;
+          // If primary audio is AC3/EAC3/DTS/TrueHD (browsers play it silently), switch seamlessly to copy-remux
+          try {
+            var _a0 = (info.audio_tracks || [])[0];
+            var _ac = String((_a0 && (_a0.codec_name || _a0.codec)) || '').toLowerCase();
+            if (activeAudioIdx < 0 && /^(ac3|eac3|dts|dca|truehd|mlp)$/.test(_ac)) {
+              var _at = seekBaseOffset + (vid.currentTime || 0);
+              seekBaseOffset = _at;
+              activeAudioIdx = 0;
+              vid.src = '/api/main-stream/' + sc + '?hevc=' + canHevc + '&mkv=0&a=0' + (_at > 0.5 ? '&start=' + _at.toFixed(1) : '');
+              vid.play().catch(function () {});
+            }
+          } catch (_) {}
 
           var aTracks = info.audio_tracks || [];
           var mappedAudio = aTracks.map(function (tr, origIdx) {
