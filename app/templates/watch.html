@@ -11075,6 +11075,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       seekBaseOffset = at;
       vid.src = '/api/main-stream/' + scNow + '?hevc=' + canHevc + '&mkv=0&a=' + Math.max(0, activeAudioIdx) + (at > 0.5 ? '&start=' + at.toFixed(1) : '');
       vid.load();
+      attachSyncedSubtitle(scNow);
       vid.play().catch(function () {});
     });
 
@@ -11370,6 +11371,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       }
 
       // Reset per-video track state cleanly (important when switching episodes/qualities in-place)
+      remuxUsed = false;
       activeAudioIdx = -1;
       activeSubTrack = null;
       seekBaseOffset = 0;

@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urlparse
 
-from cbgram import Client, filters
+from cbgram import Client, filters, enums
 from cbgram.enums import ParseMode
 from cbgram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, CallbackQuery, BotCommand
 

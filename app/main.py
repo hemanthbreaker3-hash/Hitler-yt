@@ -2,7 +2,7 @@ from datetime import datetime
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from fastapi.responses import JSONResponse, RedirectResponse, HTMLResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, HTMLResponse, Response, StreamingResponse
 from app.database.connection import (
     settings,
     files_col,
@@ -53,6 +53,7 @@ import time
 import secrets
 import logging
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -757,7 +758,7 @@ async def watch_page(request: Request, short_code: str):
         if file_data and not str(file_data.get("short_code") or "").startswith("ext_"):
             from app.streamer.engine import prewarm_stream_head
             _pw_clients = session_manager.get_all_clients()
-            if _pw_clients or main_bot:
+            if _pw_clients or session_manager.bot_client:
                 asyncio.create_task(
                     prewarm_stream_head(
                         clients=_pw_clients,
@@ -767,7 +768,7 @@ async def watch_page(request: Request, short_code: str):
                         file_id=file_data.get("file_id"),
                         storage_chat_id=file_data.get("storage_chat_id"),
                         storage_message_id=file_data.get("storage_message_id"),
-                        bot_client=main_bot,
+                        bot_client=session_manager.bot_client,
                         short_code=str(file_data.get("short_code") or short_code),
                     )
                 )

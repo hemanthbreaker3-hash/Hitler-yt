@@ -165,8 +165,8 @@ def is_duckdns_enabled_for_deployment() -> bool:
 async def _duckdns_loop() -> None:
     while not _duckdns_stop:
         try:
-            from app.utils.dynu import get_dns_provider
-            if await get_dns_provider() == "dynu":
+            from app.utils.dynu import get_active_dns_provider
+            if get_active_dns_provider() == "dynu":
                 await asyncio.sleep(60)
                 continue
             if is_duckdns_enabled_for_deployment():

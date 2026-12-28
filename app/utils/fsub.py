@@ -204,6 +204,20 @@ async def _check_single_channel_state(
     return "missing"
 
 
+async def _check_single_channel(
+    client,
+    fallback_client,
+    channel_id,
+    user_id: int,
+    join_mode: str = "direct",
+) -> bool:
+    """Boolean compatibility wrapper around _check_single_channel_state."""
+    state = await _check_single_channel_state(
+        client, fallback_client, channel_id, user_id, join_mode=join_mode
+    )
+    return state == "active"
+
+
 async def _check_channels_states(
     client,
     user_id: int,
