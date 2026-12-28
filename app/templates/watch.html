@@ -10844,21 +10844,59 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     function togglePlay() {
       if (vid.paused) vid.play().catch(function () {}); else vid.pause();
     }
+    var remuxSeekDebounce = null;
     function doSeek(targetSec) {
       var sc = getShortCode();
-      var dur = knownDuration || vid.duration || 0;
-      if (dur > 0) targetSec = Math.min(dur, Math.max(0, targetSec));
+      var dur = knownDuration || (isFinite(vid.duration) ? vid.duration : 0) || 0;
+      if (dur > 0) targetSec = Math.min(Math.max(0, dur - 0.25), Math.max(0, targetSec));
       else targetSec = Math.max(0, targetSec);
+
+      // Immediate zero-lag seekbar & time UI update (never snaps back)
+      if (dur > 0) {
+        var pctNow = Math.min(100, Math.max(0, (targetSec / dur) * 100));
+        seekRange.value = String(Math.round(pctNow * 10));
+        updateSeekFill(pctNow);
+        timeLbl.textContent = fmt(Math.max(0, dur - targetSec));
+      } else {
+        timeLbl.textContent = fmt(targetSec);
+        if (typeof triggerTrackLoad === 'function') triggerTrackLoad();
+      }
+
+      // Fast-path 1: Native HTTP 206 Range stream (instant browser seek)
       if (activeAudioIdx < 0 && seekBaseOffset === 0 && isFinite(vid.duration) && vid.duration > 0) {
-        vid.currentTime = targetSec;
+        clearTimeout(remuxSeekDebounce);
+        try {
+          if (typeof vid.fastSeek === 'function' && Math.abs((vid.currentTime || 0) - targetSec) > 15) {
+            vid.currentTime = targetSec;
+          } else {
+            vid.currentTime = targetSec;
+          }
+        } catch (_) {}
         return;
       }
-      seekBaseOffset = targetSec;
-      var qs = (signedQuery ? signedQuery + '&' : '?') + 'hevc=' + canHevc + '&mkv=0&a=' + Math.max(0, activeAudioIdx) + '&start=' + seekBaseOffset.toFixed(1);
-      vid.src = '/api/main-stream/' + sc + qs;
-      vid.load();
-      attachSyncedSubtitle(sc);
-      vid.play().catch(function () {});
+
+      // Fast-path 2: 0ms in-RAM buffered seek even on remuxed/multi-audio streams!
+      var relTarget = targetSec - seekBaseOffset;
+      if (relTarget >= 0 && vid.buffered && vid.buffered.length > 0) {
+        for (var bi = 0; bi < vid.buffered.length; bi++) {
+          if (relTarget >= vid.buffered.start(bi) && relTarget <= vid.buffered.end(bi) - 0.25) {
+            clearTimeout(remuxSeekDebounce);
+            try { vid.currentTime = relTarget; } catch (_) {}
+            return;
+          }
+        }
+      }
+
+      // Fast-path 3: Debounced instant-keyframe remux seek (prevents rapid-tap FFmpeg storms)
+      clearTimeout(remuxSeekDebounce);
+      remuxSeekDebounce = setTimeout(function () {
+        seekBaseOffset = targetSec;
+        var qs = (signedQuery ? signedQuery + '&' : '?') + 'hevc=' + canHevc + '&mkv=0&a=' + Math.max(0, activeAudioIdx) + '&start=' + seekBaseOffset.toFixed(1);
+        vid.src = '/api/main-stream/' + sc + qs;
+        vid.load();
+        attachSyncedSubtitle(sc);
+        vid.play().catch(function () {});
+      }, 150);
     }
 
     // Unified tap, double-tap & swipe gestures attached below

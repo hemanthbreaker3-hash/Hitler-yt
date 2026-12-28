@@ -702,8 +702,16 @@ async def media_streamer(
         last_c = end // TG_CHUNK
         try:
             cur_pairs = _current_pairs()
-            # Deduplicated background prefetch: keep Movi Player's next Range reads hot in RAM
-            prefetch_cnt = 24 if is_download else 16
+            # Launch ALL chunks in the requested <=4 MiB range FIRST at t=0 (zero head-of-line blocking on seeks!)
+            cur_pairs_now = _current_pairs()
+            chunk_tasks = {}
+            for c_idx in range(first_c, last_c + 1):
+                best_idx = _pick_fastest_pair_idx(cur_pairs_now, offset=(c_idx - first_c))
+                chunk_tasks[c_idx] = asyncio.create_task(
+                    _fetch_chunk_resilient(cur_pairs_now, c_idx, best_idx, expected_full=False)
+                )
+            # Schedule background lookahead AFTER requested seek chunks are in flight
+            prefetch_cnt = 24 if is_download else 12
             for p_off in range(1, prefetch_cnt + 1):
                 p_idx = last_c + p_off
                 p_best = _pick_fastest_pair_idx(cur_pairs, offset=p_off)
@@ -712,15 +720,6 @@ async def media_streamer(
                     continue
                 asyncio.create_task(
                     _fetch_chunk_resilient(cur_pairs, p_idx, p_best, expected_full=False)
-                )
-            # Launch ALL chunks in the requested <=4 MiB range IN PARALLEL at t=0
-            # (cuts cold seek / mid-file Range latency from ~5.9s down to ~1.5s!)
-            cur_pairs_now = _current_pairs()
-            chunk_tasks = {}
-            for c_idx in range(first_c, last_c + 1):
-                best_idx = _pick_fastest_pair_idx(cur_pairs_now, offset=(c_idx - first_c))
-                chunk_tasks[c_idx] = asyncio.create_task(
-                    _fetch_chunk_resilient(cur_pairs_now, c_idx, best_idx, expected_full=False)
                 )
             for c_idx in range(first_c, last_c + 1):
                 raw = await chunk_tasks[c_idx]
@@ -772,16 +771,19 @@ async def media_streamer(
         )
 
     try:
-        while next_to_schedule <= last_chunk and len(in_flight) < _target_window():
+        # Priority seek head: schedule first 2 chunks immediately so cold seeks never wait behind 16-96 prefetch tasks
+        _init_win = _target_window() if is_download else min(_target_window(), 2)
+        while next_to_schedule <= last_chunk and len(in_flight) < _init_win:
             _schedule(next_to_schedule)
             next_to_schedule += 1
 
         for c_idx in range(first_chunk, last_chunk + 1):
             task = in_flight.pop(c_idx)
-            # Keep the parallel pipeline saturated before awaiting
-            while next_to_schedule <= last_chunk and len(in_flight) < _target_window():
-                _schedule(next_to_schedule)
-                next_to_schedule += 1
+            # Ramp up full parallel pipeline right after the priority first seek chunk is dispatched
+            if is_download or c_idx > first_chunk:
+                while next_to_schedule <= last_chunk and len(in_flight) < _target_window():
+                    _schedule(next_to_schedule)
+                    next_to_schedule += 1
 
             cur_pairs_now = _current_pairs()
             if len(cur_pairs_now) > 1 and not task.done():
