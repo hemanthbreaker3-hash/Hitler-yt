@@ -458,4 +458,29 @@
   setupBox('watch'); setupBox('download'); setupBox('telegram');
 })();
 </script>
+<script>
+(function(){
+  var warmed = new Set();
+  function extractCode(href) {
+    if (!href) return '';
+    var m = String(href).match(/\/watch\/([A-Za-z0-9_-]+)/);
+    return m ? m[1] : '';
+  }
+  function prewarm(sc) {
+    if (!sc || warmed.has(sc)) return;
+    warmed.add(sc);
+    try { fetch('/api/prewarm/' + encodeURIComponent(sc), { method: 'POST', keepalive: true }).catch(function(){}); } catch (_) {}
+  }
+  function onInteract(e) {
+    var a = e.target && e.target.closest ? e.target.closest('a[href*="/watch/"]') : null;
+    if (a) prewarm(extractCode(a.getAttribute('href')));
+  }
+  document.addEventListener('pointerenter', onInteract, true);
+  document.addEventListener('touchstart', onInteract, { capture: true, passive: true });
+  setTimeout(function () {
+    var firstWatch = document.querySelector('a[href*="/watch/"]');
+    if (firstWatch) prewarm(extractCode(firstWatch.getAttribute('href')));
+  }, 350);
+})();
+</script>
 {% endblock %}

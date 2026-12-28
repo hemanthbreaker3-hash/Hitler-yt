@@ -10847,7 +10847,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
           if (vid.buffered && vid.buffered.length > 0) {
             var cur = vid.currentTime || 0;
             for (var bi = 0; bi < vid.buffered.length; bi++) {
-              if (vid.buffered.start(bi) > cur && vid.buffered.start(bi) - cur < 2.5) {
+              if (vid.buffered.start(bi) > cur && vid.buffered.start(bi) - cur < 3.5) {
                 vid.currentTime = vid.buffered.start(bi) + 0.05;
                 vid.play().catch(function () {});
                 return;
@@ -10856,7 +10856,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
           }
           vid.play().catch(function () {});
         } catch (_) {}
-      }, 3200);
+      }, 1800);
     });
     vid.addEventListener('playing', function () { clearTimeout(stallTimer); });
     function syncPlayUI() {
@@ -11695,7 +11695,26 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       }
       triggerTrackLoad = loadTracksInBackground;
       vid.addEventListener('playing', loadTracksInBackground, { once: true });
-      setTimeout(loadTracksInBackground, 600);
+      vid.addEventListener('loadeddata', loadTracksInBackground, { once: true });
+      setTimeout(loadTracksInBackground, 2800);
+
+      // Proactive next-episode prewarm once current video plays past 12s (0ms instant Next Episode!)
+      var nextWarmedFor = '';
+      vid.addEventListener('timeupdate', function _warmNextEp() {
+        try {
+          if (typeof WATCH_GROUPS === 'undefined' || !Array.isArray(WATCH_GROUPS)) return;
+          var curT = seekBaseOffset + (vid.currentTime || 0);
+          if (curT < 12) return;
+          var nextG = WATCH_GROUPS[(typeof GROUP_INDEX === 'number' ? GROUP_INDEX : 0) + 1];
+          var nextBtn = nextG && nextG.buttons && (nextG.buttons[typeof BUTTON_INDEX === 'number' ? BUTTON_INDEX : 0] || nextG.buttons[0]);
+          if (!nextBtn || !nextBtn.url || typeof extractWatchCode !== 'function') return;
+          var nsc = extractWatchCode(nextBtn.url);
+          if (nsc && nsc !== nextWarmedFor) {
+            nextWarmedFor = nsc;
+            fetch('/api/prewarm/' + encodeURIComponent(nsc), { method: 'POST', keepalive: true }).catch(function () {});
+          }
+        } catch (_) {}
+      });
     };
   }
 

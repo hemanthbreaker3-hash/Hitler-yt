@@ -37,8 +37,8 @@ _resolved_media_lock = asyncio.Lock()
 _resolution_locks: dict[tuple, asyncio.Lock] = {}
 
 # Short-lived in-memory LRU+TTL cache for 1 MiB Telegram chunks (accelerates instant playback start, seeks & 1DM/IDM downloads)
-_HOT_CHUNK_MAX_ITEMS = 384
-_HOT_CHUNK_TTL = 600.0
+_HOT_CHUNK_MAX_ITEMS = 512
+_HOT_CHUNK_TTL = 900.0
 _hot_chunk_cache: OrderedDict[tuple, tuple[bytes, float]] = OrderedDict()
 _hot_chunk_lock = asyncio.Lock()
 _hot_chunk_inflight: dict[tuple, asyncio.Future] = {}
@@ -1413,13 +1413,10 @@ async def prewarm_stream_head(
             live_pairs = [(client, media_target)]
 
         last_chunk = (max(0, file_size - 1) // TG_CHUNK) if file_size > 0 else 0
-        # Instant-play OTT prewarm: first 6 MiB (MKV/MP4 header + opening keyframes) + last 2 MiB (MKV Cues / MP4 moov)
-        chunk_indices = list(range(0, min(6, last_chunk + 1)))
-        if last_chunk >= 7:
-            chunk_indices.append(last_chunk - 1)
-        if last_chunk >= 6 and last_chunk not in chunk_indices:
-            chunk_indices.append(last_chunk)
-
+        # Wave 1 (priority <250ms): Chunk 0 (opening header/keyframes) + Last Chunk (MP4 moov / MKV Cues)
+        wave1 = [0]
+        if last_chunk > 0:
+            wave1.append(last_chunk)
         await asyncio.gather(
             *[
                 _fetch_chunk_resilient(
@@ -1428,10 +1425,27 @@ async def prewarm_stream_head(
                     _pick_fastest_pair_idx(live_pairs, offset=i),
                     expected_full=(c_idx < last_chunk),
                 )
-                for i, c_idx in enumerate(chunk_indices)
+                for i, c_idx in enumerate(wave1)
             ],
             return_exceptions=True,
         )
+        # Wave 2 (instant-play 8 MiB opening buffer + tail-1): zero-stutter first 15-30 seconds
+        wave2 = [c for c in range(1, min(8, last_chunk + 1)) if c not in wave1]
+        if last_chunk >= 8 and (last_chunk - 1) not in wave1 and (last_chunk - 1) not in wave2:
+            wave2.append(last_chunk - 1)
+        if wave2:
+            await asyncio.gather(
+                *[
+                    _fetch_chunk_resilient(
+                        live_pairs,
+                        c_idx,
+                        _pick_fastest_pair_idx(live_pairs, offset=i + 2),
+                        expected_full=(c_idx < last_chunk),
+                    )
+                    for i, c_idx in enumerate(wave2)
+                ],
+                return_exceptions=True,
+            )
     except Exception:
         pass
     finally:
