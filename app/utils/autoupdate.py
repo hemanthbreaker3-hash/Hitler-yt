@@ -308,7 +308,7 @@ async def _detect_audio_languages(page_doc: dict, client=None) -> str:
 
     all_groups = [g for g in (page_doc.get("groups") or []) if isinstance(g, dict)]
     watch_groups = [g for g in all_groups if str(g.get("box") or "watch").strip().lower() in ("watch", "")]
-    ordered_groups = watch_groups + [g for g in all_groups if g not in watch_groups]
+    ordered_groups = list(reversed(watch_groups)) + list(reversed([g for g in all_groups if g not in watch_groups]))
 
     first_group_codes: list[str] = []
     group_code_lists: list[list[str]] = []
@@ -1226,14 +1226,17 @@ def _canonical_lang_name(val: str | None) -> str | None:
     return None
 
 def _extract_page_short_codes(page_doc: dict) -> list[str]:
+    """Return short codes ordered from LAST (most recent) watch video backward, never strictly first."""
     from app.utils.helpers import extract_short_code_from_media_url
     codes: list[str] = []
     seen = set()
     all_groups = [g for g in (page_doc.get("groups") or []) if isinstance(g, dict)]
     watch_groups = [g for g in all_groups if str(g.get("box") or "watch").strip().lower() in ("watch", "")]
-    ordered = watch_groups + [g for g in all_groups if g not in watch_groups]
+    other_groups = [g for g in all_groups if g not in watch_groups]
+    # Most recent / LAST watch video FIRST, walking backward
+    ordered = list(reversed(watch_groups)) + list(reversed(other_groups))
     for g in ordered:
-        for b in (g.get("buttons") or []):
+        for b in reversed(g.get("buttons") or []):
             if not isinstance(b, dict):
                 continue
             raw_u = str(b.get("url") or "").strip()
@@ -1272,7 +1275,7 @@ def _langs_from_tracks_and_name(tinfo: dict | None, filename: str = "", extra_te
     return found
 
 async def extract_and_save_page_languages(page_doc: dict | None, client=None, force: bool = False, max_probe_files: int = 3) -> list[str]:
-    """If a catalog page has no languages, auto-extract audio languages from any available file via MediaInfo/ffprobe and save them."""
+    """Extract page languages strictly from the LAST (most recently added) watch video via MediaInfo/ffprobe (falling back backward only if unavailable)."""
     if not isinstance(page_doc, dict):
         return []
     manual_raw = page_doc.get("languages")
@@ -1287,20 +1290,16 @@ async def extract_and_save_page_languages(page_doc: dict | None, client=None, fo
     from app.database.connection import files_col
     codes = _extract_page_short_codes(page_doc)
     detected: list[str] = []
-    seen = set()
-    def _merge(langs: list[str]):
-        for l in langs:
-            if l and l not in seen:
-                seen.add(l)
-                detected.append(l)
 
-    fdocs_for_probe = []
     if codes:
         try:
             fdocs = await files_col.find({"short_code": {"$in": codes[:24]}}).to_list(24)
         except Exception:
             fdocs = []
         fmap = {d.get("short_code"): d for d in fdocs if isinstance(d, dict)}
+
+        # Strictly prioritize the LAST (most recent) watch video on the page
+        fdocs_for_probe = []
         for sc in codes[:24]:
             fdoc = fmap.get(sc)
             if not fdoc:
@@ -1308,43 +1307,46 @@ async def extract_and_save_page_languages(page_doc: dict | None, client=None, fo
             tinfo = fdoc.get("tracks_info")
             langs = _langs_from_tracks_and_name(tinfo, str(fdoc.get("filename") or ""))
             if langs:
-                _merge(langs)
-            elif (not tinfo or tinfo.get("error")) and client is not None:
+                detected = langs
+                break
+            if (not tinfo or tinfo.get("error")) and client is not None:
                 fdocs_for_probe.append((sc, fdoc))
 
-    # If cached tracks_info + filenames yielded nothing, probe up to max_probe_files via MediaInfo/ffprobe from Telegram
-    if not detected and client is not None and fdocs_for_probe:
-        from app.streamer.probe import probe_tracks
-        for sc, fdoc in fdocs_for_probe[:max_probe_files]:
-            try:
-                cid = fdoc.get("chat_id") or fdoc.get("storage_chat_id")
-                mid = fdoc.get("message_id") or fdoc.get("storage_message_id")
-                if not cid or not mid:
-                    continue
-                msg = await client.get_messages(cid, mid)
-                if isinstance(msg, list):
-                    msg = msg[0] if msg else None
-                if not msg or getattr(msg, "empty", False):
-                    continue
-                tinfo = await probe_tracks(client, msg, int(fdoc.get("file_size") or 0))
-                if tinfo and not tinfo.get("error"):
-                    await files_col.update_one({"short_code": sc}, {"$set": {"tracks_info": tinfo}})
-                    langs = _langs_from_tracks_and_name(tinfo, str(fdoc.get("filename") or ""))
-                    if langs:
-                        _merge(langs)
-                        break
-            except Exception as _pe:
-                logger.debug("Auto mediainfo probe skipped for %s: %s", sc, _pe)
+        # If cached tracks_info + filename had nothing, probe the LAST watch video first via ffprobe MediaInfo
+        if not detected and client is not None and fdocs_for_probe:
+            from app.streamer.probe import probe_tracks
+            for sc, fdoc in fdocs_for_probe[:max_probe_files]:
+                try:
+                    cid = fdoc.get("chat_id") or fdoc.get("storage_chat_id")
+                    mid = fdoc.get("message_id") or fdoc.get("storage_message_id")
+                    if not cid or not mid:
+                        continue
+                    msg = await client.get_messages(cid, mid)
+                    if isinstance(msg, list):
+                        msg = msg[0] if msg else None
+                    if not msg or getattr(msg, "empty", False):
+                        continue
+                    tinfo = await probe_tracks(client, msg, int(fdoc.get("file_size") or 0))
+                    if tinfo and not tinfo.get("error"):
+                        await files_col.update_one({"short_code": sc}, {"$set": {"tracks_info": tinfo}})
+                        langs = _langs_from_tracks_and_name(tinfo, str(fdoc.get("filename") or ""))
+                        if langs:
+                            detected = langs
+                            break
+                except Exception as _pe:
+                    logger.debug("Auto mediainfo probe skipped for %s: %s", sc, _pe)
 
-    # Final fallback: check group/button names on the page itself
+    # Final fallback: check the LAST group/button names on the page
     if not detected:
-        for g in (page_doc.get("groups") or [])[:12]:
-            if not isinstance(g, dict):
-                continue
+        all_groups = [g for g in (page_doc.get("groups") or []) if isinstance(g, dict)]
+        for g in reversed(all_groups[-12:]):
             extra = str(g.get("name") or "") + " " + " ".join(
-                str(b.get("name") or b.get("label") or "") for b in (g.get("buttons") or [])[:6] if isinstance(b, dict)
+                str(b.get("name") or b.get("label") or "") for b in reversed((g.get("buttons") or [])[-6:]) if isinstance(b, dict)
             )
-            _merge(_langs_from_tracks_and_name(None, "", extra))
+            langs = _langs_from_tracks_and_name(None, "", extra)
+            if langs:
+                detected = langs
+                break
 
     if detected and page_doc.get("slug"):
         try:
@@ -1358,7 +1360,7 @@ async def extract_and_save_page_languages(page_doc: dict | None, client=None, fo
     return detected
 
 async def backfill_pages_for_short_code(short_code: str, tinfo: dict | None, filename: str = "") -> int:
-    """When /api/tracks probes a file, automatically populate languages on any linked catalog page missing them."""
+    """When /api/tracks probes a file, update linked catalog pages if they have no languages OR if this file is their LAST (most recent) watch video."""
     if not short_code or not tinfo or tinfo.get("error"):
         return 0
     langs = _langs_from_tracks_and_name(tinfo, filename)
@@ -1367,27 +1369,24 @@ async def backfill_pages_for_short_code(short_code: str, tinfo: dict | None, fil
     updated = 0
     try:
         cursor = db.catalog_pages.find(
-            {
-                "$or": [
-                    {"languages": {"$exists": False}},
-                    {"languages": None},
-                    {"languages": []},
-                    {"languages": ""},
-                ],
-                "groups.buttons.url": {"$regex": re.escape(short_code)},
-            },
-            {"slug": 1, "languages": 1},
+            {"groups.buttons.url": {"$regex": re.escape(short_code)}},
+            {"slug": 1, "languages": 1, "groups": 1, "languages_auto_extracted": 1},
         ).limit(20)
         docs = await cursor.to_list(20)
         for d in docs:
             slug = d.get("slug")
             if not slug:
                 continue
-            await db.catalog_pages.update_one(
-                {"slug": slug},
-                {"$set": {"languages": langs, "languages_auto_extracted": True}},
-            )
-            updated += 1
+            cur_langs = d.get("languages")
+            has_langs = bool(cur_langs and (len(cur_langs) > 0 if isinstance(cur_langs, list) else str(cur_langs).strip()))
+            codes = _extract_page_short_codes(d)
+            is_last_video = bool(codes and codes[0] == short_code)
+            if (not has_langs) or is_last_video:
+                await db.catalog_pages.update_one(
+                    {"slug": slug},
+                    {"$set": {"languages": langs, "languages_auto_extracted": True}},
+                )
+                updated += 1
     except Exception:
         pass
     return updated

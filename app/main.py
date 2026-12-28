@@ -1639,8 +1639,9 @@ async def api_main_stream(
     a: int = -1,
     start: float = 0.0,
     hevc: int = 1,
+    mkv: int = 0,
 ):
-    """Smart first-try universal stream: inspects cached tracks & container up front and serves native Range or instant FFmpeg fMP4 with ZERO fallback reload."""
+    """Turbo zero-buffer stream: instant HTTP 206 Range passthrough whenever natively playable, or low-latency copy-remux fMP4."""
     import shutil
     from fastapi.responses import RedirectResponse
     from app.streamer.security import verify_stream_token, is_signing_required
@@ -1665,14 +1666,14 @@ async def api_main_stream(
     if atracks and 0 <= target_a_idx < len(atracks):
         acodec = str((atracks[target_a_idx] or {}).get("codec_name") or (atracks[target_a_idx] or {}).get("codec") or "").lower()
 
-    is_native_container = fname.endswith((".mp4", ".m4v", ".webm"))
+    is_native_container = fname.endswith((".mp4", ".m4v", ".webm")) or (mkv == 1 and fname.endswith(".mkv"))
     needs_audio_convert = bool(re.match(r"^(ac3|eac3|dts|dca|truehd|mlp|pcm|flac|wma)", acodec))
     needs_video_transcode = bool(
         re.match(r"^(mpeg2video|mpeg4|msmpeg4|wmv|flv1|vp6|theora|divx|xvid)", vcodec)
         or (hevc == 0 and re.match(r"^(hevc|h265|hev1|hvc1)", vcodec))
     )
 
-    # Direct fast HTTP 206 Range only when container + video + audio are 100% natively playable and no track/seek override
+    # Instant HTTP 206 Range passthrough (full parallel Telegram prefetch + instant scrubbing + ZERO FFmpeg delay)
     if is_native_container and not needs_audio_convert and not needs_video_transcode and a < 0 and start <= 0.5:
         qs = f"?exp={request.query_params.get('exp')}&sig={request.query_params.get('sig')}" if request.query_params.get("sig") else ""
         return RedirectResponse(url=f"/stream/{short_code}{qs}", status_code=307)
@@ -1682,7 +1683,12 @@ async def api_main_stream(
 
     port = int(os.getenv("PORT", "8000"))
     src_url = f"http://127.0.0.1:{port}/stream/{short_code}"
-    cmd = ["ffmpeg", "-nostdin", "-loglevel", "error", "-fflags", "+genpts+discardcorrupt"]
+    # Ultra-low-latency FFmpeg startup flags: 1MB probe + 1s analyze + immediate packet flush
+    cmd = [
+        "ffmpeg", "-nostdin", "-loglevel", "error",
+        "-probesize", "1048576", "-analyzeduration", "1000000",
+        "-fflags", "+genpts+discardcorrupt+nobuffer",
+    ]
     if start > 0.5:
         cmd += ["-ss", f"{max(0.0, float(start)):.2f}"]
     cmd += ["-i", src_url, "-map", "0:v:0"]
@@ -1694,15 +1700,21 @@ async def api_main_stream(
     if needs_video_transcode:
         cmd += [
             "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
-            "-crf", "23", "-pix_fmt", "yuv420p", "-profile:v", "main",
+            "-crf", "24", "-pix_fmt", "yuv420p", "-profile:v", "main",
             "-vf", "scale='min(1280,iw)':-2",
         ]
     else:
         cmd += ["-c:v", "copy"]
 
+    # Zero-CPU audio copy when already AAC or MP3; otherwise fast AAC stereo
+    if acodec in ("aac", "mp3") and not needs_audio_convert:
+        cmd += ["-c:a", "copy"]
+    else:
+        cmd += ["-c:a", "aac", "-b:a", "160k", "-ac", "2", "-ar", "48000"]
+
     cmd += [
-        "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000",
-        "-movflags", "frag_keyframe+empty_moov+default_base_moof+faststart",
+        "-flush_packets", "1",
+        "-movflags", "frag_keyframe+empty_moov+default_base_moof",
         "-f", "mp4",
         "pipe:1",
     ]
@@ -1714,13 +1726,17 @@ async def api_main_stream(
     )
 
     async def _gen():
+        chunk_idx = 0
         try:
             while True:
                 if await request.is_disconnected():
                     break
-                chunk = await proc.stdout.read(256 * 1024)
+                # Flush tiny 32KB chunks first for sub-second first frame, then 128KB steady-state
+                read_sz = 32768 if chunk_idx < 16 else 131072
+                chunk = await proc.stdout.read(read_sz)
                 if not chunk:
                     break
+                chunk_idx += 1
                 yield chunk
         finally:
             if proc.returncode is None:

@@ -11229,14 +11229,22 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       if (!sc) return;
       qualLbl.textContent = getCurQualityLabel();
 
-      // Add PLAYit Fit / Fill / Zoom option cleanly at bottom of Quality menu
-      var qBtnOrig = qualBtn;
-      if (!qBtnOrig.dataset.aspectHooked) {
-        qBtnOrig.dataset.aspectHooked = '1';
+      // Detect native MKV support (Chrome/Edge/Android/Chromium TVs play H.264+AAC MKV directly via fast HTTP 206 Range!)
+      var canMkv = 0;
+      try {
+        if (vid.canPlayType && (vid.canPlayType('video/x-matroska; codecs="avc1.42E01E, mp4a.40.2"') || vid.canPlayType('video/webm'))) {
+          var isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent || '');
+          if (!isSafari) canMkv = 1;
+        }
+      } catch (_) {}
+
+      // Add PLAYit Fit / Fill / Zoom option cleanly inside Quality menu
+      if (!qualBtn.dataset.aspectHooked) {
+        qualBtn.dataset.aspectHooked = '1';
         var aspectModes = ['contain', 'cover', 'fill'];
         var aspectNames = ['Fit', 'Zoom', 'Stretch'];
         var aspectIdx = 0;
-        qBtnOrig.addEventListener('click', function () {
+        qualBtn.addEventListener('click', function () {
           setTimeout(function () {
             var qList = document.getElementById('mpQualityList');
             if (!qList || qList.querySelector('#mpAspectItem')) return;
@@ -11263,163 +11271,119 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       var savedPos = 0;
       try { savedPos = Number(localStorage.getItem('mp_pos_' + sc) || 0) || 0; } catch (_) {}
 
-      Promise.all([
-        fetch('/api/stream-token/' + sc).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
-        fetch('/api/tracks/' + sc).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
-      ]).then(function (res) {
-        var tok = res[0], info = res[1];
-        if (tok && tok.sig && tok.exp) signedQuery = '?exp=' + tok.exp + '&sig=' + tok.sig;
-        if (info && info.format && info.format.duration) knownDuration = Number(info.format.duration) || knownDuration;
-
-        var recentAudio = '';
-        var recentSub = '';
-        try {
-          recentAudio = String(localStorage.getItem(RECENT_AUDIO_KEY) || '').trim().toLowerCase();
-          recentSub = String(localStorage.getItem(RECENT_SUB_KEY) || '').trim().toLowerCase();
-        } catch (_) {}
-
-        // Build language-only Audio tracks sorted with RECENTLY WATCHED language strictly FIRST
-        var aTracks = (info && info.audio_tracks) ? info.audio_tracks : [];
-        var mappedAudio = aTracks.map(function (tr, origIdx) {
-          var lang = cleanLanguageOnly(tr, 'Audio ' + (origIdx + 1));
-          return { origIdx: origIdx, name: lang.name, code: lang.code };
-        });
-        if (recentAudio && mappedAudio.length > 1) {
-          mappedAudio.sort(function (x, y) {
-            var xm = (x.name.toLowerCase() === recentAudio || x.code.toLowerCase() === recentAudio) ? 0 : 1;
-            var ym = (y.name.toLowerCase() === recentAudio || y.code.toLowerCase() === recentAudio) ? 0 : 1;
-            return xm - ym;
-          });
-        }
-
-        // Auto-pick the recently watched audio track if present (otherwise track 0)
-        var initialAudio = mappedAudio.length ? mappedAudio[0] : null;
-        if (initialAudio) {
-          audioCode.textContent = initialAudio.code;
-          if (recentAudio && initialAudio.origIdx > 0 && (initialAudio.name.toLowerCase() === recentAudio || initialAudio.code.toLowerCase() === recentAudio)) {
-            activeAudioIdx = initialAudio.origIdx;
-          }
-        }
-
-        // Start playback on first try via smart /api/main-stream (zero fallback reload!)
-        var startAt = (savedPos > 10 && (!knownDuration || savedPos < knownDuration - 20)) ? savedPos : 0;
-        var baseQs = (signedQuery ? signedQuery + '&' : '?') + 'hevc=' + canHevc;
-        if (activeAudioIdx >= 0) baseQs += '&a=' + activeAudioIdx;
-        if (startAt > 0 && activeAudioIdx >= 0) {
-          seekBaseOffset = startAt;
-          baseQs += '&start=' + startAt.toFixed(1);
-        }
-        vid.src = '/api/main-stream/' + sc + baseQs;
+      // 1. INSTANT PLAYBACK AT T=0ms: set vid.src IMMEDIATELY without waiting for /api/tracks or /api/stream-token!
+      activeAudioIdx = -1;
+      seekBaseOffset = 0;
+      var immediateUrl = '/api/main-stream/' + sc + '?hevc=' + canHevc + '&mkv=' + canMkv;
+      if (!vid.src || vid.src.indexOf(sc) === -1) {
+        vid.src = immediateUrl;
         vid.load();
-        if (startAt > 0 && activeAudioIdx < 0) {
+        if (savedPos > 10) {
           vid.addEventListener('loadedmetadata', function _onceResume() {
             vid.removeEventListener('loadedmetadata', _onceResume);
-            try { if (isFinite(vid.duration) && startAt < vid.duration - 15) vid.currentTime = startAt; } catch (_) {}
+            try {
+              if (isFinite(vid.duration) && savedPos < vid.duration - 15) {
+                vid.currentTime = savedPos;
+                resumeBar.querySelector('#mpResumeTxt').textContent = 'Resumed ' + fmt(savedPos);
+                resumeBar.classList.add('show');
+                clearTimeout(resumeHideTimer);
+                resumeHideTimer = setTimeout(function () { resumeBar.classList.remove('show'); }, 4500);
+              }
+            } catch (_) {}
           });
-        }
-        if (startAt > 0) {
-          resumeBar.querySelector('#mpResumeTxt').textContent = 'Resumed ' + fmt(startAt);
-          resumeBar.classList.add('show');
-          clearTimeout(resumeHideTimer);
-          resumeHideTimer = setTimeout(function () { resumeBar.classList.remove('show'); }, 5000);
         }
         vid.play().catch(function () {});
+      }
 
-        // Render Audio menu (strictly language names ONLY, recent language strictly FIRST)
-        var aList = document.getElementById('mpAudioList');
-        if (aList) {
-          aList.innerHTML = '';
-          if (!mappedAudio.length) {
-            aList.innerHTML = '<button class="active">Default</button>';
-          } else {
-            mappedAudio.forEach(function (item, pos) {
-              var b = document.createElement('button');
-              b.textContent = item.name;
-              var isSel = (activeAudioIdx >= 0) ? (item.origIdx === activeAudioIdx) : (pos === 0);
-              if (isSel) {
-                b.classList.add('active');
-                audioCode.textContent = item.code;
-                try { if (!recentAudio) localStorage.setItem(RECENT_AUDIO_KEY, item.name); } catch (_) {}
-              }
-              b.addEventListener('click', function (e) {
-                e.stopPropagation();
-                activeAudioIdx = item.origIdx;
-                try { localStorage.setItem(RECENT_AUDIO_KEY, item.name); } catch (_) {}
-                var resumeAt = seekBaseOffset + (vid.currentTime || 0);
-                seekBaseOffset = resumeAt;
-                audioCode.textContent = item.code;
-                aList.querySelectorAll('button').forEach(function (x) { x.classList.toggle('active', x === b); });
-                var qs = (signedQuery ? signedQuery + '&' : '?') + 'hevc=' + canHevc + '&a=' + item.origIdx + '&start=' + resumeAt.toFixed(1);
-                vid.src = '/api/main-stream/' + sc + qs;
-                vid.play().catch(function () {});
-                closeMenus(null);
+      // 2. DEFERRED TRACK LOADING: wait until video starts playing (or 2.2s max) so /api/tracks NEVER steals first-frame Telegram bandwidth!
+      var tracksFetched = false;
+      function loadTracksInBackground() {
+        if (tracksFetched) return;
+        tracksFetched = true;
+        fetch('/api/tracks/' + sc).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (info) {
+          if (!info) return;
+          if (info.format && info.format.duration) knownDuration = Number(info.format.duration) || knownDuration;
+
+          var aTracks = info.audio_tracks || [];
+          var mappedAudio = aTracks.map(function (tr, origIdx) {
+            var lang = cleanLanguageOnly(tr, 'Audio ' + (origIdx + 1));
+            return { origIdx: origIdx, name: lang.name, code: lang.code };
+          });
+
+          var aList = document.getElementById('mpAudioList');
+          if (aList) {
+            aList.innerHTML = '';
+            if (!mappedAudio.length) {
+              aList.innerHTML = '<button class="active">Default</button>';
+            } else {
+              mappedAudio.forEach(function (item, pos) {
+                var b = document.createElement('button');
+                b.textContent = item.name;
+                if (pos === 0) { b.classList.add('active'); audioCode.textContent = item.code; }
+                b.addEventListener('click', function (e) {
+                  e.stopPropagation();
+                  activeAudioIdx = item.origIdx;
+                  var resumeAt = seekBaseOffset + (vid.currentTime || 0);
+                  seekBaseOffset = resumeAt;
+                  audioCode.textContent = item.code;
+                  aList.querySelectorAll('button').forEach(function (x) { x.classList.toggle('active', x === b); });
+                  var qs = '?hevc=' + canHevc + '&mkv=0&a=' + item.origIdx + '&start=' + resumeAt.toFixed(1);
+                  vid.src = '/api/main-stream/' + sc + qs;
+                  vid.play().catch(function () {});
+                  closeMenus(null);
+                });
+                aList.appendChild(b);
               });
-              aList.appendChild(b);
-            });
-          }
-        }
-
-        // Render Subtitle menu (strictly language names ONLY, recent language strictly FIRST after Off)
-        var sList = document.getElementById('mpSubList');
-        var sTracks = (info && info.subtitle_tracks) ? info.subtitle_tracks : [];
-        var mappedSubs = sTracks.map(function (tr, origIdx) {
-          var lang = cleanLanguageOnly(tr, 'Subtitle ' + (origIdx + 1));
-          return { origIdx: origIdx, name: lang.name, code: lang.code };
-        });
-        if (recentSub && recentSub !== 'off' && mappedSubs.length > 1) {
-          mappedSubs.sort(function (x, y) {
-            var xm = (x.name.toLowerCase() === recentSub || x.code.toLowerCase() === recentSub) ? 0 : 1;
-            var ym = (y.name.toLowerCase() === recentSub || y.code.toLowerCase() === recentSub) ? 0 : 1;
-            return xm - ym;
-          });
-        }
-        if (sList) {
-          sList.innerHTML = '';
-          var offBtn = document.createElement('button');
-          offBtn.textContent = 'Off';
-          offBtn.classList.add('active');
-          offBtn.addEventListener('click', function (e) {
-            e.stopPropagation();
-            try { localStorage.setItem(RECENT_SUB_KEY, 'off'); } catch (_) {}
-            Array.from(vid.textTracks || []).forEach(function (t) { t.mode = 'disabled'; });
-            sList.querySelectorAll('button').forEach(function (x) { x.classList.toggle('active', x === offBtn); });
-            subBtn.classList.remove('is-active');
-            closeMenus(null);
-          });
-          sList.appendChild(offBtn);
-
-          function enableSubItem(item, btnEl) {
-            vid.querySelectorAll('track').forEach(function (t) { t.remove(); });
-            var trEl = document.createElement('track');
-            trEl.kind = 'subtitles';
-            trEl.label = item.name;
-            trEl.srclang = item.code.slice(0, 2).toLowerCase();
-            trEl.default = true;
-            trEl.src = '/api/sub/' + sc + '/' + item.origIdx + '.vtt' + signedQuery;
-            vid.appendChild(trEl);
-            setTimeout(function () {
-              Array.from(vid.textTracks || []).forEach(function (t, ti) { t.mode = (ti === 0 ? 'showing' : 'disabled'); });
-            }, 100);
-            sList.querySelectorAll('button').forEach(function (x) { x.classList.toggle('active', x === btnEl); });
-            subBtn.classList.add('is-active');
+            }
           }
 
-          mappedSubs.forEach(function (item) {
-            var b = document.createElement('button');
-            b.textContent = item.name;
-            b.addEventListener('click', function (e) {
+          var sList = document.getElementById('mpSubList');
+          var sTracks = info.subtitle_tracks || [];
+          var mappedSubs = sTracks.map(function (tr, origIdx) {
+            var lang = cleanLanguageOnly(tr, 'Subtitle ' + (origIdx + 1));
+            return { origIdx: origIdx, name: lang.name, code: lang.code };
+          });
+          if (sList) {
+            sList.innerHTML = '';
+            var offBtn = document.createElement('button');
+            offBtn.textContent = 'Off';
+            offBtn.classList.add('active');
+            offBtn.addEventListener('click', function (e) {
               e.stopPropagation();
-              try { localStorage.setItem(RECENT_SUB_KEY, item.name); } catch (_) {}
-              enableSubItem(item, b);
+              Array.from(vid.textTracks || []).forEach(function (t) { t.mode = 'disabled'; });
+              sList.querySelectorAll('button').forEach(function (x) { x.classList.toggle('active', x === offBtn); });
+              subBtn.classList.remove('is-active');
               closeMenus(null);
             });
-            sList.appendChild(b);
-            if (recentSub && recentSub !== 'off' && (item.name.toLowerCase() === recentSub || item.code.toLowerCase() === recentSub)) {
-              enableSubItem(item, b);
-            }
-          });
-        }
-      });
+            sList.appendChild(offBtn);
+
+            mappedSubs.forEach(function (item) {
+              var b = document.createElement('button');
+              b.textContent = item.name;
+              b.addEventListener('click', function (e) {
+                e.stopPropagation();
+                vid.querySelectorAll('track').forEach(function (t) { t.remove(); });
+                var trEl = document.createElement('track');
+                trEl.kind = 'subtitles';
+                trEl.label = item.name;
+                trEl.srclang = item.code.slice(0, 2).toLowerCase();
+                trEl.default = true;
+                trEl.src = '/api/sub/' + sc + '/' + item.origIdx + '.vtt';
+                vid.appendChild(trEl);
+                setTimeout(function () {
+                  Array.from(vid.textTracks || []).forEach(function (t, ti) { t.mode = (ti === 0 ? 'showing' : 'disabled'); });
+                }, 100);
+                sList.querySelectorAll('button').forEach(function (x) { x.classList.toggle('active', x === b); });
+                subBtn.classList.add('is-active');
+                closeMenus(null);
+              });
+              sList.appendChild(b);
+            });
+          }
+        });
+      }
+      vid.addEventListener('playing', loadTracksInBackground, { once: true });
+      setTimeout(loadTracksInBackground, 2200);
     };
   }
 
