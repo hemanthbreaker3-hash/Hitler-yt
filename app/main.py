@@ -552,19 +552,43 @@ async def watch_page(request: Request, short_code: str):
         ext_url = (request.query_params.get("url") or "").strip()
         if not ext_url or not ext_url.startswith(("http://", "https://")):
             raise HTTPException(status_code=400, detail="Valid external media url is required")
+        from app.utils.helpers import extract_any_playable_short_code as _ext_sc
+        _own_sc = _ext_sc(ext_url)
+        if _own_sc:
+            return await watch_page(request, _own_sc)
+        # Normalize Pixeldrain share URLs (/u/<id>) to direct download URLs
+        _pd_m = re.match(r"^https?://(?:www\.)?pixeldrain\.com/u/([A-Za-z0-9_-]+)", ext_url, re.I)
+        if _pd_m:
+            ext_url = f"https://pixeldrain.com/api/file/{_pd_m.group(1)}?download"
+        # Resolve GoFile share URLs (/d/<id>) to live direct video URL + metadata
+        _gf_share = None
+        _gf_meta = None
+        if re.match(r"^https?://(?:www\.)?gofile\.io/d/[A-Za-z0-9_-]+", ext_url, re.I):
+            _gf_share = ext_url
+            try:
+                from app.utils.gofile import resolve_gofile_share_url
+                _gf_files = await resolve_gofile_share_url(ext_url, db=db)
+                if _gf_files and isinstance(_gf_files, list):
+                    _gf_meta = _gf_files[0]
+                    if _gf_meta.get("direct_url"):
+                        ext_url = str(_gf_meta["direct_url"])
+            except Exception:
+                pass
         import hashlib as _hl
         from urllib.parse import urlparse as _up, unquote as _uq
-        ext_code = "ext_" + _hl.sha1(ext_url.encode("utf-8")).hexdigest()[:12]
+        ext_code = "ext_" + _hl.sha1((_gf_share or ext_url).encode("utf-8")).hexdigest()[:12]
         path_name = _uq(_up(ext_url).path.rstrip("/").split("/")[-1]) or "video.mp4"
         req_name = (request.query_params.get("name") or "").strip()
         file_data = await files_col.find_one({"short_code": ext_code})
         if not file_data:
             file_data = {
                 "short_code": ext_code,
-                "filename": req_name or path_name,
+                "filename": req_name or (_gf_meta.get("name") if isinstance(_gf_meta, dict) and _gf_meta.get("name") else path_name),
                 "mime_type": "video/mp4",
-                "file_size": 0,
+                "file_size": int(_gf_meta.get("size") or 0) if isinstance(_gf_meta, dict) else 0,
                 "external_url": ext_url,
+                "source_type": "gofile" if _gf_share else "external",
+                "gofile_share_url": _gf_share or "",
                 "access_count": 0,
             }
             try:
@@ -755,42 +779,44 @@ async def watch_page(request: Request, short_code: str):
 
     # Instant-play prewarm: fetch first 6 MiB + last 2 MiB into RAM while browser downloads watch.html & movi-player JS
     try:
-        if file_data and player_settings.get("streaming_enabled", True) and player_settings.get("built_in_player_enabled", True) and not str(file_data.get("short_code") or "").startswith("ext_"):
-            from app.streamer.engine import prewarm_stream_head
-            _pw_clients = session_manager.get_all_clients()
-            if _pw_clients or session_manager.bot_client:
-                asyncio.create_task(
-                    prewarm_stream_head(
-                        clients=_pw_clients,
-                        chat_id=int(file_data.get("chat_id") or 0),
-                        message_id=int(file_data.get("message_id") or 0),
-                        file_size=int(file_data.get("file_size") or 0),
-                        file_id=file_data.get("file_id"),
-                        storage_chat_id=file_data.get("storage_chat_id"),
-                        storage_message_id=file_data.get("storage_message_id"),
-                        bot_client=session_manager.bot_client,
-                        short_code=str(file_data.get("short_code") or short_code),
-                    )
-                )
-                # Also prewarm HLS seg_0 + sequential lookahead in background so HLS starts instantly!
-                from app.streamer.hls import get_or_build_hls_segment, get_cached_hls_duration, set_cached_hls_duration
-                _hls_sc = str(file_data.get("short_code") or short_code)
-                _hls_dur = get_cached_hls_duration(_hls_sc) or float(((file_data.get("tracks_info") or {}).get("duration") if isinstance(file_data.get("tracks_info"), dict) else 0) or file_data.get("duration") or 0.0)
-                if _hls_dur > 0.5:
-                    set_cached_hls_duration(_hls_sc, _hls_dur)
+        if file_data and player_settings.get("streaming_enabled", True) and player_settings.get("built_in_player_enabled", True):
+            _hls_sc = str(file_data.get("short_code") or short_code)
+            _is_ext_file = _hls_sc.startswith("ext_") or bool(file_data.get("external_url") and not (file_data.get("chat_id") or file_data.get("storage_chat_id")))
+            if not _is_ext_file:
+                from app.streamer.engine import prewarm_stream_head
+                _pw_clients = session_manager.get_all_clients()
+                if _pw_clients or session_manager.bot_client:
                     asyncio.create_task(
-                        get_or_build_hls_segment(
+                        prewarm_stream_head(
+                            clients=_pw_clients,
+                            chat_id=int(file_data.get("chat_id") or 0),
+                            message_id=int(file_data.get("message_id") or 0),
+                            file_size=int(file_data.get("file_size") or 0),
+                            file_id=file_data.get("file_id"),
+                            storage_chat_id=file_data.get("storage_chat_id"),
+                            storage_message_id=file_data.get("storage_message_id"),
+                            bot_client=session_manager.bot_client,
                             short_code=_hls_sc,
-                            audio_idx=0,
-                            seg_idx=0,
-                            total_duration=_hls_dur,
-                            src_url=f"{_get_local_loopback_origin(request)}/stream/{_hls_sc}",
-                            fdoc=file_data,
-                            force_v=0,
-                            prewarm_next=True,
-                            is_background=True,
                         )
                     )
+            # Prewarm HLS seg_0 + sequential lookahead for BOTH Telegram and external download-link watch URLs!
+            from app.streamer.hls import get_or_build_hls_segment, get_cached_hls_duration, set_cached_hls_duration
+            _hls_dur = get_cached_hls_duration(_hls_sc) or float(((file_data.get("tracks_info") or {}).get("duration") if isinstance(file_data.get("tracks_info"), dict) else 0) or file_data.get("duration") or 0.0)
+            if _hls_dur > 0.5:
+                set_cached_hls_duration(_hls_sc, _hls_dur)
+                asyncio.create_task(
+                    get_or_build_hls_segment(
+                        short_code=_hls_sc,
+                        audio_idx=0,
+                        seg_idx=0,
+                        total_duration=_hls_dur,
+                        src_url=f"{_get_local_loopback_origin(request)}/stream/{_hls_sc}",
+                        fdoc=file_data,
+                        force_v=0,
+                        prewarm_next=True,
+                        is_background=True,
+                    )
+                )
     except Exception:
         pass
 
@@ -1316,6 +1342,23 @@ async def get_tracks(short_code: str, request: Request):
         return JSONResponse(cached, headers={"Cache-Control": "public, max-age=86400, s-maxage=86400", "CDN-Cache-Control": "public, max-age=86400", "Cloudflare-CDN-Cache-Control": "public, max-age=86400", "Access-Control-Allow-Origin": "*"})
 
     if file_data.get("external_url") and not (file_data.get("chat_id") or file_data.get("storage_chat_id")):
+        from app.streamer.probe import probe_tracks_from_url
+        _ext_probe_url = f"{_get_local_loopback_origin(request)}/stream/{short_code}"
+        _probed = await probe_tracks_from_url(_ext_probe_url, fallback_duration=float(file_data.get("duration") or 0.0))
+        if _probed and not _probed.get("error"):
+            _probed["external"] = True
+            _dur_p = float(_probed.get("duration") or 0.0)
+            try:
+                await files_col.update_one(
+                    {"short_code": short_code},
+                    {"$set": {"tracks_info": _probed, **({"duration": _dur_p} if _dur_p > 0.5 else {})}},
+                )
+            except Exception:
+                pass
+            if len(_TRACKS_CACHE) > 5000:
+                _TRACKS_CACHE.clear()
+            _TRACKS_CACHE[short_code] = (now, _probed)
+            return JSONResponse(_probed, headers={"Cache-Control": "public, max-age=86400, s-maxage=86400", "CDN-Cache-Control": "public, max-age=86400", "Cloudflare-CDN-Cache-Control": "public, max-age=86400", "Access-Control-Allow-Origin": "*"})
         return JSONResponse({
             "video_tracks": [],
             "audio_tracks": [],

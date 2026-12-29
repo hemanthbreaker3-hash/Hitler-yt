@@ -256,9 +256,9 @@
     try {
       const raw = String(url).trim();
       const m = raw.match(/(?:^|\/)(?:watch|dl|stream|remux)\/([A-Za-z0-9_-]{3,64})(?:\/|$|\?|#)/i);
-      if (m) return m[1];
-      const mTg = raw.match(/[?&]start=file_([A-Za-z0-9_-]{3,64})(?:&|$|#)/i);
-      if (mTg) return mTg[1];
+      if (m && m[1].toLowerCase() !== 'ext') return m[1];
+      const mTg = raw.match(/[?&]start=(?:file|watch|dl)_([A-Za-z0-9_-]{3,64})(?:&|$|#)/i);
+      if (mTg && mTg[1].toLowerCase() !== 'ext') return mTg[1];
       return null;
     } catch (_) { return null; }
   }
@@ -273,6 +273,17 @@
       return '/watch/' + encodeURIComponent(code) + '?' + params.toString();
     }
     const clean = String(rawUrl || '').trim();
+    // Preserve existing /watch/ext?url=... target URL cleanly
+    const extQ = clean.match(/\/watch\/ext\?(.*)$/i);
+    if (extQ) {
+      const existing = new URLSearchParams(extQ[1]);
+      const innerUrl = existing.get('url');
+      if (innerUrl) {
+        params.set('url', innerUrl);
+        params.set('name', existing.get('name') || btnName || '');
+        return '/watch/ext?' + params.toString();
+      }
+    }
     if (/^https?:\/\//i.test(clean)) {
       params.set('url', clean);
       if (btnName) params.set('name', btnName);

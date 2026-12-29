@@ -4623,9 +4623,14 @@ def register_handlers(bot):
                             disable_web_page_preview=True,
                         )
 
-                    # Case A: Own /dl/<short_code> or /stream/<short_code> link
+                    # Normalize Pixeldrain share URLs (/u/<id>) to direct download URLs
+                    _pd_bm = re.match(r"^https?://(?:www\.)?pixeldrain\.com/u/([A-Za-z0-9_-]+)", dl_url, re.I)
+                    if _pd_bm:
+                        dl_url = f"https://pixeldrain.com/api/file/{_pd_bm.group(1)}?download"
+
+                    # Case A: Own /dl/<short_code> or /stream/<short_code> link (never match /watch/ext)
                     own_m = re.search(r"/(?:dl|stream|watch)/([A-Za-z0-9_-]{3,64})(?:[/?#]|$)", dl_url, re.I)
-                    if own_m:
+                    if own_m and own_m.group(1).lower() != "ext":
                         sc = own_m.group(1)
                         rec = await files_col.find_one({"short_code": sc})
                         if not rec:

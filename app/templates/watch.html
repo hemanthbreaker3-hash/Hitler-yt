@@ -2952,11 +2952,11 @@ function extractWatchCode(url) {
   if (!url) return null;
   const s = String(url).trim();
   const m = s.match(/(?:^|\/)?(?:watch|dl|stream|remux)\/([A-Za-z0-9_-]{3,64})(?:\/|$|\?|#)/i);
-  if (m) return m[1];
+  if (m && m[1].toLowerCase() !== 'ext') return m[1];
   const q = s.match(/[?&](?:path|code)=([A-Za-z0-9_-]{3,64})(?:&|$|#)/i);
-  if (q) return q[1];
-  const tg = s.match(/[?&]start=file_([A-Za-z0-9_-]{3,64})(?:&|$|#)/i);
-  return tg ? tg[1] : null;
+  if (q && q[1].toLowerCase() !== 'ext') return q[1];
+  const tg = s.match(/[?&]start=(?:file|watch|dl)_([A-Za-z0-9_-]{3,64})(?:&|$|#)/i);
+  return (tg && tg[1].toLowerCase() !== 'ext') ? tg[1] : null;
 }
 
 const PREF_QUALITY_KEY = 'ddstream:pref_quality';
