@@ -63,13 +63,14 @@ def verify_stream_token(short_code: str, exp: Optional[str | int], sig: Optional
     return hmac.compare_digest(expected, str(sig).strip())
 
 
-def cdn_headers(max_age: int = 3600, s_maxage: Optional[int] = None, vary_range: bool = False) -> Dict[str, str]:
+def cdn_headers(max_age: int = 86400, s_maxage: Optional[int] = None, vary_range: bool = False) -> Dict[str, str]:
     s_age = max_age if s_maxage is None else s_maxage
     hdrs = {
-        "Cache-Control": f"public, max-age={max_age}, s-maxage={s_age}, stale-while-revalidate=60",
+        "Cache-Control": f"public, max-age={max_age}, s-maxage={s_age}, stale-while-revalidate=300",
+        "CDN-Cache-Control": f"public, max-age={s_age}",
+        "Cloudflare-CDN-Cache-Control": f"public, max-age={s_age}",
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges, Content-Type, ETag",
         "X-Content-Type-Options": "nosniff",
     }
-    hdrs["Vary"] = "Origin, Range" if vary_range else "Origin"
     return hdrs
