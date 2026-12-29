@@ -10881,9 +10881,11 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
         isHlsMode = true;
         var hls = new window.Hls({
           startPosition: startAt,
-          maxBufferLength: 20,
-          maxMaxBufferLength: 48,
-          backBufferLength: 15,
+          startFragPrefetch: true,
+          progressive: true,
+          maxBufferLength: 30,
+          maxMaxBufferLength: 60,
+          backBufferLength: 20,
           maxBufferHole: 0.5,
           nudgeOffset: 0.15,
           nudgeMaxRetry: 8,

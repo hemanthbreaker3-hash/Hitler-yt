@@ -33,6 +33,7 @@ _RATE_LIMIT_EXEMPT_PREFIXES = (
     "/remux/",
     "/subtitle/",
     "/api/hls/",
+    "/range/",
     "/api/main-stream/",
     "/api/tracks/",
     "/api/subtitle/",

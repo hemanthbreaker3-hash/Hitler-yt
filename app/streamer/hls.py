@@ -1,8 +1,10 @@
-"""On-demand Virtual-VOD HLS (.m3u8 + 4s GOP-safe MPEG-TS segments) with RAM + disk LRU cache, sequential prewarm, and Cloudflare CDN headers."""
+"""On-demand Virtual-VOD HLS (.m3u8 + 4s GOP-safe MPEG-TS segments) with CDN /range/<token>.<ext> edge caching, RAM + disk LRU cache, and sequential prewarm."""
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
+import hmac
 import logging
 import math
 import os
@@ -12,12 +14,122 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Dict
 
+from app.security import get_signing_secret
+
 logger = logging.getLogger(__name__)
 
 HLS_SEG_DUR = 4.0
 HLS_CACHE_DIR = Path("/tmp/hitler_hls_cache")
 HLS_CACHE_MAX_BYTES = 450 * 1024 * 1024  # 450 MiB strict disk cap so VPS disk never fills up
 HLS_RAM_MAX_BYTES = 128 * 1024 * 1024    # 128 MiB hot RAM segment cache for <1ms instant replay/seeks
+
+# Cloudflare caches strictly by URL file extension (not MIME type) on all plans including Free.
+# Default '.jpg' is cached globally on Cloudflare Free with ZERO Cache Rules while hls.js & Safari
+# play the raw MPEG-TS (video/mp2t) payload natively. Admins can override via HLS_CDN_SEG_EXT
+# (e.g. 'html', 'png', 'webp', 'js', 'ts').
+HLS_ALLOWED_CDN_EXTS = frozenset({"jpg", "jpeg", "png", "webp", "js", "css", "html", "ts"})
+
+
+def get_hls_cdn_seg_ext() -> str:
+    ext = (os.environ.get("HLS_CDN_SEG_EXT") or "jpg").strip().lstrip(".").lower()
+    return ext if ext in HLS_ALLOWED_CDN_EXTS else "jpg"
+
+
+def _range_hmac_tag(payload_bytes: bytes) -> bytes:
+    return hmac.new(get_signing_secret(), b"hls-range-v1:" + payload_bytes, hashlib.sha256).digest()[:10]
+
+
+def encode_hls_range_token(
+    short_code: str,
+    audio_idx: int,
+    seg_idx: int,
+    force_v: int = 0,
+    burn_sub: int = -1,
+    exp: str | int = "",
+    sig: str = "",
+) -> str:
+    """Encode segment parameters into an opaque, tamper-proof URL-safe token for /range/<token>.<ext>."""
+    exp_s = str(exp or "").strip()
+    sig_s = str(sig or "").strip()
+    raw = f"s|{short_code}|{int(audio_idx)}|{int(seg_idx)}|{int(bool(force_v))}|{int(burn_sub)}|{exp_s}|{sig_s}".encode("utf-8")
+    blob = _range_hmac_tag(raw) + raw
+    return base64.urlsafe_b64encode(blob).decode("ascii").rstrip("=")
+
+
+def decode_hls_range_token(token: str) -> dict | None:
+    """Verify and decode an opaque /range/<token>.<ext> segment token."""
+    tok = str(token or "").strip()
+    if not tok or len(tok) > 512:
+        return None
+    try:
+        pad = "=" * (-len(tok) % 4)
+        blob = base64.urlsafe_b64decode(tok + pad)
+        if len(blob) <= 12:
+            return None
+        tag, raw = blob[:10], blob[10:]
+        if not hmac.compare_digest(tag, _range_hmac_tag(raw)):
+            return None
+        parts = raw.decode("utf-8").split("|")
+        if len(parts) != 8 or parts[0] != "s":
+            return None
+        return {
+            "kind": "segment",
+            "short_code": parts[1],
+            "audio_idx": int(parts[2]),
+            "seg_idx": int(parts[3]),
+            "force_v": int(parts[4]),
+            "burn_sub": int(parts[5]),
+            "exp": parts[6],
+            "sig": parts[7],
+        }
+    except Exception:
+        return None
+
+
+def encode_hls_playlist_token(
+    short_code: str,
+    audio_idx: int,
+    force_v: int = 0,
+    burn_sub: int = -1,
+    exp: str | int = "",
+    sig: str = "",
+) -> str:
+    """Encode playlist parameters into an opaque token for /range/<token>.m3u8."""
+    exp_s = str(exp or "").strip()
+    sig_s = str(sig or "").strip()
+    raw = f"p|{short_code}|{int(audio_idx)}|{int(bool(force_v))}|{int(burn_sub)}|{exp_s}|{sig_s}".encode("utf-8")
+    blob = _range_hmac_tag(raw) + raw
+    return base64.urlsafe_b64encode(blob).decode("ascii").rstrip("=")
+
+
+def decode_hls_playlist_token(token: str) -> dict | None:
+    """Verify and decode an opaque /range/<token>.m3u8 playlist token."""
+    tok = str(token or "").strip()
+    if not tok or len(tok) > 512:
+        return None
+    try:
+        pad = "=" * (-len(tok) % 4)
+        blob = base64.urlsafe_b64decode(tok + pad)
+        if len(blob) <= 12:
+            return None
+        tag, raw = blob[:10], blob[10:]
+        if not hmac.compare_digest(tag, _range_hmac_tag(raw)):
+            return None
+        parts = raw.decode("utf-8").split("|")
+        if len(parts) != 7 or parts[0] != "p":
+            return None
+        return {
+            "kind": "playlist",
+            "short_code": parts[1],
+            "audio_idx": int(parts[2]),
+            "force_v": int(parts[3]),
+            "burn_sub": int(parts[4]),
+            "exp": parts[5],
+            "sig": parts[6],
+        }
+    except Exception:
+        return None
+
 
 _SEG_LOCKS: Dict[str, asyncio.Lock] = {}
 _PREWARM_INFLIGHT: set[str] = set()
@@ -126,12 +238,24 @@ def build_hls_playlist(
     audio_idx: int,
     duration: float,
     query_str: str = "",
+    *,
+    force_v: int = 0,
+    burn_sub: int = -1,
+    exp: str | int = "",
+    sig: str = "",
+    cdn_origin: str = "",
+    seg_ext: str | None = None,
+    use_cdn_range: bool = True,
 ) -> str:
-    """Build a complete RFC 8216 VOD .m3u8 playlist with exact full duration for instant 0-100% seeking."""
+    """Build a complete RFC 8216 VOD .m3u8 playlist with zero-query-string CDN /range/<token>.<ext> URLs."""
     dur = max(HLS_SEG_DUR, float(duration or 0.0))
     total_segs = max(1, int(math.ceil(dur / HLS_SEG_DUR)))
     target_dur = int(math.ceil(HLS_SEG_DUR)) + 1
     qs = f"?{query_str.lstrip('?')}" if query_str else ""
+    ext = (seg_ext or get_hls_cdn_seg_ext()).strip().lstrip(".").lower()
+    if ext not in HLS_ALLOWED_CDN_EXTS:
+        ext = "jpg"
+    prefix = str(cdn_origin or "").strip().rstrip("/")
 
     lines = [
         "#EXTM3U",
@@ -144,7 +268,19 @@ def build_hls_playlist(
         start = idx * HLS_SEG_DUR
         seg_len = min(HLS_SEG_DUR, max(0.5, dur - start))
         lines.append(f"#EXTINF:{seg_len:.3f},")
-        lines.append(f"seg_{idx}.ts{qs}")
+        if use_cdn_range:
+            tok = encode_hls_range_token(
+                short_code=short_code,
+                audio_idx=audio_idx,
+                seg_idx=idx,
+                force_v=force_v,
+                burn_sub=burn_sub,
+                exp=exp,
+                sig=sig,
+            )
+            lines.append(f"{prefix}/range/{tok}.{ext}")
+        else:
+            lines.append(f"seg_{idx}.ts{qs}")
     lines.append("#EXT-X-ENDLIST")
     return "\n".join(lines) + "\n"
 

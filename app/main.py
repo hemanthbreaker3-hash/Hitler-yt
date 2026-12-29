@@ -348,7 +348,7 @@ _PWA_SCREENSHOT_WIDE_BYTES = __import__('base64').b64decode("iVBORw0KGgoAAAANSUh
 _PWA_SCREENSHOT_NARROW_BYTES = __import__('base64').b64decode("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")
 _PWA_OFFLINE_HTML = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Offline</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#07090e;color:#f5f6fa;font-family:system-ui,sans-serif;text-align:center;padding:24px}.card{max-width:360px;padding:28px;border-radius:16px;background:#121722;border:1px solid rgba(255,255,255,.1)}button{margin-top:16px;padding:10px 18px;border:0;border-radius:10px;background:#8b5cf6;color:#fff;font-weight:700;cursor:pointer}</style></head><body><div class=\"card\"><h2>You are offline</h2><p>Check your internet connection and tap Retry.</p><button onclick=\"location.reload()\">Retry</button></div></body></html>"
 _PWA_MANIFEST_STR = "{\n  \"id\": \"/\",\n  \"name\": \"HITLER YT\",\n  \"short_name\": \"HYF\",\n  \"description\": \"HITLER YT \\u2014 discover & stream anime, movies, and series.\",\n  \"start_url\": \"/\",\n  \"scope\": \"/\",\n  \"display\": \"standalone\",\n  \"display_override\": [\n    \"window-controls-overlay\",\n    \"standalone\"\n  ],\n  \"orientation\": \"any\",\n  \"dir\": \"ltr\",\n  \"lang\": \"en\",\n  \"background_color\": \"#07090e\",\n  \"theme_color\": \"#07090e\",\n  \"categories\": [\n    \"entertainment\",\n    \"video\"\n  ],\n  \"prefer_related_applications\": false,\n  \"related_applications\": [],\n  \"launch_handler\": {\n    \"client_mode\": \"focus-existing\"\n  },\n  \"edge_side_panel\": {\n    \"preferred_width\": 480\n  },\n  \"share_target\": {\n    \"action\": \"/search\",\n    \"method\": \"GET\",\n    \"params\": {\n      \"title\": \"q\",\n      \"text\": \"q\"\n    }\n  },\n  \"protocol_handlers\": [\n    {\n      \"protocol\": \"web+stream\",\n      \"url\": \"/search?q=%s\"\n    }\n  ],\n  \"icons\": [\n    {\n      \"src\": \"https://i.imgur.com/Mq3gehr.jpeg\",\n      \"sizes\": \"192x192\",\n      \"type\": \"image/jpeg\",\n      \"purpose\": \"any\"\n    },\n    {\n      \"src\": \"https://i.imgur.com/Mq3gehr.jpeg\",\n      \"sizes\": \"512x512\",\n      \"type\": \"image/jpeg\",\n      \"purpose\": \"any\"\n    },\n    {\n      \"src\": \"https://i.imgur.com/Mq3gehr.jpeg\",\n      \"sizes\": \"512x512\",\n      \"type\": \"image/jpeg\",\n      \"purpose\": \"maskable\"\n    }\n  ],\n  \"screenshots\": [\n    {\n      \"src\": \"/pwa-screenshot-wide.png\",\n      \"sizes\": \"1280x720\",\n      \"type\": \"image/png\",\n      \"form_factor\": \"wide\",\n      \"label\": \"HITLER YT Home\"\n    },\n    {\n      \"src\": \"/pwa-screenshot-narrow.png\",\n      \"sizes\": \"540x720\",\n      \"type\": \"image/png\",\n      \"form_factor\": \"narrow\",\n      \"label\": \"HITLER YT Mobile\"\n    }\n  ],\n  \"shortcuts\": [\n    {\n      \"name\": \"Search Catalog\",\n      \"short_name\": \"Search\",\n      \"description\": \"Search movies, anime, and series\",\n      \"url\": \"/search\",\n      \"icons\": [\n        {\n          \"src\": \"https://i.imgur.com/Mq3gehr.jpeg\",\n          \"sizes\": \"192x192\",\n          \"type\": \"image/jpeg\"\n        }\n      ]\n    }\n  ]\n}"
-_PWA_SW_STR = "const CACHE_NAME = 'stream-pwa-v4';\nconst PRECACHE_URLS = ['/offline.html'];\n\nself.addEventListener('install', (event) => {\n  event.waitUntil(\n    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)).catch(() => {}).then(() => self.skipWaiting())\n  );\n});\n\nself.addEventListener('activate', (event) => {\n  event.waitUntil(\n    caches.keys()\n      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))\n      .then(() => self.clients.claim())\n  );\n});\n\nself.addEventListener('fetch', (event) => {\n  const req = event.request;\n  if (req.method !== 'GET') return;\n  let url;\n  try { url = new URL(req.url); } catch (_) { return; }\n  if (url.origin !== self.location.origin) return;\n  const p = url.pathname;\n  if (p.startsWith('/api/') || p.startsWith('/stream/') || p.startsWith('/dl/') || p.startsWith('/remux/') || p.startsWith('/probe/') || p.startsWith('/subtitle/')) {\n    return;\n  }\n  if (req.mode === 'navigate') {\n    event.respondWith(\n      fetch(req).catch(() => caches.match('/offline.html'))\n    );\n    return;\n  }\n  if (p === '/pwa-icon-192.png' || p === '/pwa-icon-512.png' || p === '/manifest.json') {\n    event.respondWith(\n      caches.match(req).then((cached) => cached || fetch(req).then((resp) => {\n        if (resp && resp.ok) {\n          const clone = resp.clone();\n          caches.open(CACHE_NAME).then((c) => c.put(req, clone)).catch(() => {});\n        }\n        return resp;\n      }))\n    );\n  }\n});\n"
+_PWA_SW_STR = "const CACHE_NAME = 'stream-pwa-v4';\nconst PRECACHE_URLS = ['/offline.html'];\n\nself.addEventListener('install', (event) => {\n  event.waitUntil(\n    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)).catch(() => {}).then(() => self.skipWaiting())\n  );\n});\n\nself.addEventListener('activate', (event) => {\n  event.waitUntil(\n    caches.keys()\n      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))\n      .then(() => self.clients.claim())\n  );\n});\n\nself.addEventListener('fetch', (event) => {\n  const req = event.request;\n  if (req.method !== 'GET') return;\n  let url;\n  try { url = new URL(req.url); } catch (_) { return; }\n  if (url.origin !== self.location.origin) return;\n  const p = url.pathname;\n  if (p.startsWith('/api/') || p.startsWith('/stream/') || p.startsWith('/dl/') || p.startsWith('/remux/') || p.startsWith('/probe/') || p.startsWith('/subtitle/') || p.startsWith('/range/')) {\n    return;\n  }\n  if (req.mode === 'navigate') {\n    event.respondWith(\n      fetch(req).catch(() => caches.match('/offline.html'))\n    );\n    return;\n  }\n  if (p === '/pwa-icon-192.png' || p === '/pwa-icon-512.png' || p === '/manifest.json') {\n    event.respondWith(\n      caches.match(req).then((cached) => cached || fetch(req).then((resp) => {\n        if (resp && resp.ok) {\n          const clone = resp.clone();\n          caches.open(CACHE_NAME).then((c) => c.put(req, clone)).catch(() => {});\n        }\n        return resp;\n      }))\n    );\n  }\n});\n"
 
 
 @app.get("/manifest.json")
@@ -1733,8 +1733,10 @@ async def api_subtitle_vtt(short_code: str, track_idx: int, request: Request, of
     import shutil
     from app.streamer.security import cdn_headers, verify_stream_token, is_signing_required
 
+    _eff_exp = _token_exp or request.query_params.get("exp") or ""
+    _eff_sig = _token_sig or request.query_params.get("sig") or ""
     if is_signing_required():
-        if not verify_stream_token(short_code, request.query_params.get("exp"), request.query_params.get("sig")):
+        if not verify_stream_token(short_code, _eff_exp, _eff_sig):
             raise HTTPException(status_code=403, detail="Invalid or expired stream token")
 
     if track_idx < 0 or track_idx > 64:
@@ -1955,6 +1957,8 @@ async def api_hls_playlist(
     request: Request,
     fv: int = 0,
     sub: int = -1,
+    _token_exp: str = "",
+    _token_sig: str = "",
 ):
     """Serve RFC 8216 Virtual-VOD HLS playlist (.m3u8) with instant cache check, direct session/bot resolution, and Cloudflare CDN headers."""
     if request.method == "OPTIONS":
@@ -2060,14 +2064,20 @@ async def api_hls_playlist(
 
     set_cached_hls_duration(short_code, dur)
 
-    q_parts = []
-    if fv:
-        q_parts.append("fv=1")
-    if sub >= 0:
-        q_parts.append(f"sub={int(sub)}")
-    if request.query_params.get("sig") and request.query_params.get("exp"):
-        q_parts.append(f"exp={request.query_params.get('exp')}&sig={request.query_params.get('sig')}")
-    playlist = build_hls_playlist(short_code, audio_idx, dur, query_str="&".join(q_parts))
+    _exp_val = _eff_exp
+    _sig_val = _eff_sig
+    _cdn_origin = (os.environ.get("CDN_ORIGIN") or os.environ.get("HLS_CDN_ORIGIN") or "").strip().rstrip("/")
+    playlist = build_hls_playlist(
+        short_code,
+        audio_idx,
+        dur,
+        force_v=int(bool(fv)),
+        burn_sub=int(sub),
+        exp=_exp_val,
+        sig=_sig_val,
+        cdn_origin=_cdn_origin,
+        use_cdn_range=True,
+    )
 
     # Proactively build seg_0.ts right away while browser parses index.m3u8
     if request.method == "GET":
@@ -2171,17 +2181,166 @@ async def api_hls_segment(
     if not seg_bytes:
         raise HTTPException(status_code=503, detail="HLS segment temporarily unavailable")
 
+    return _build_cdn_segment_response(request, seg_bytes, short_code, audio_idx, seg_idx, int(bool(fv)), int(sub))
+
+
+def _build_cdn_segment_response(
+    request: Request,
+    seg_bytes: bytes,
+    short_code: str,
+    audio_idx: int,
+    seg_idx: int,
+    force_v: int = 0,
+    burn_sub: int = -1,
+) -> Response:
+    """Build a Cloudflare-edge-cacheable 200/206/304 MPEG-TS response with strong ETag, Range support, and zero Set-Cookie."""
+    total_len = len(seg_bytes)
+    etag = '"' + hashlib.sha256(f"{short_code}:a{audio_idx}:s{seg_idx}:fv{force_v}:sub{burn_sub}:{total_len}".encode("utf-8")).hexdigest()[:24] + '"'
     headers = {
-        "Cache-Control": "public, max-age=604800, s-maxage=604800, immutable",
-        "CDN-Cache-Control": "public, max-age=604800, immutable",
-        "Cloudflare-CDN-Cache-Control": "public, max-age=604800, immutable",
-        "Content-Length": str(len(seg_bytes)),
+        "Cache-Control": "public, max-age=2592000, s-maxage=2592000, immutable",
+        "CDN-Cache-Control": "public, max-age=2592000, immutable",
+        "Cloudflare-CDN-Cache-Control": "public, max-age=2592000, immutable",
+        "ETag": etag,
+        "Last-Modified": "Wed, 01 Jan 2025 00:00:00 GMT",
+        "Accept-Ranges": "bytes",
         "Access-Control-Allow-Origin": "*",
-        "Access-Control-Expose-Headers": "Content-Length, Content-Type",
+        "Access-Control-Expose-Headers": "Content-Length, Content-Range, Content-Type, ETag, Accept-Ranges",
     }
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+
+    range_hdr = (request.headers.get("range") or "").strip()
+    if range_hdr.startswith("bytes="):
+        spec = range_hdr[6:].split(",", 1)[0].strip()
+        if "-" in spec:
+            start_s, end_s = spec.split("-", 1)
+            try:
+                if start_s == "":
+                    suffix = int(end_s)
+                    start = max(0, total_len - suffix)
+                    end = total_len - 1
+                else:
+                    start = int(start_s)
+                    end = int(end_s) if end_s else total_len - 1
+                if 0 <= start <= end < total_len:
+                    chunk = seg_bytes[start : end + 1]
+                    headers["Content-Range"] = f"bytes {start}-{end}/{total_len}"
+                    headers["Content-Length"] = str(len(chunk))
+                    if request.method == "HEAD":
+                        return Response(content=b"", status_code=206, media_type="video/mp2t", headers=headers)
+                    return Response(content=chunk, status_code=206, media_type="video/mp2t", headers=headers)
+            except ValueError:
+                pass
+
+    headers["Content-Length"] = str(total_len)
     if request.method == "HEAD":
         return Response(content=b"", media_type="video/mp2t", headers=headers)
     return Response(content=seg_bytes, media_type="video/mp2t", headers=headers)
+
+
+@app.api_route("/range/{token}.{ext}", methods=["GET", "HEAD", "OPTIONS"])
+async def api_cdn_range_hls(token: str, ext: str, request: Request):
+    """High-speed CDN-style HLS endpoint (/range/<opaque_token>.<ext>) with zero query strings for 100% Cloudflare Free edge caching."""
+    if request.method == "OPTIONS":
+        return Response(
+            status_code=204,
+            headers={
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+                "Access-Control-Allow-Headers": "Range, Content-Type, Accept, If-None-Match",
+                "Access-Control-Max-Age": "86400",
+            },
+        )
+    ext_l = (ext or "").strip().lower()
+    from app.streamer.hls import (
+        HLS_ALLOWED_CDN_EXTS,
+        decode_hls_range_token,
+        decode_hls_playlist_token,
+        get_or_build_hls_segment,
+        get_cached_hls_duration,
+    )
+    from app.streamer.engine import prewarm_stream_head
+    from app.streamer.security import verify_stream_token, is_signing_required
+
+    if ext_l == "m3u8":
+        pl = decode_hls_playlist_token(token)
+        if not pl:
+            raise HTTPException(status_code=403, detail="Invalid HLS playlist token")
+        if is_signing_required() and not verify_stream_token(pl["short_code"], pl.get("exp"), pl.get("sig")):
+            raise HTTPException(status_code=403, detail="Invalid or expired stream token")
+        return await api_hls_playlist(
+            short_code=pl["short_code"],
+            audio_idx=pl["audio_idx"],
+            request=request,
+            fv=pl["force_v"],
+            sub=pl["burn_sub"],
+            _token_exp=str(pl.get("exp") or ""),
+            _token_sig=str(pl.get("sig") or ""),
+        )
+
+    if ext_l not in HLS_ALLOWED_CDN_EXTS:
+        raise HTTPException(status_code=404, detail="Unsupported CDN segment extension")
+
+    meta = decode_hls_range_token(token)
+    if not meta:
+        raise HTTPException(status_code=403, detail="Invalid CDN segment token")
+
+    runtime = await get_settings()
+    if runtime.get("streaming_enabled") is False:
+        raise HTTPException(status_code=403, detail="Streaming is currently disabled")
+
+    short_code = meta["short_code"]
+    audio_idx = int(meta["audio_idx"])
+    seg_idx = int(meta["seg_idx"])
+    fv = int(bool(meta["force_v"]))
+    sub = int(meta["burn_sub"])
+
+    if is_signing_required():
+        if not verify_stream_token(short_code, meta.get("exp"), meta.get("sig")):
+            raise HTTPException(status_code=403, detail="Invalid or expired stream token")
+    if audio_idx < 0 or audio_idx > 32 or seg_idx < 0 or seg_idx > 50000:
+        raise HTTPException(status_code=400, detail="Invalid HLS segment parameters")
+
+    fdoc = await _get_file_cached(short_code)
+    if not fdoc:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    _pw_clients = session_manager.get_all_clients()
+    if not str(fdoc.get("short_code") or short_code).startswith("ext_") and not fdoc.get("external_url") and (_pw_clients or session_manager.bot_client):
+        asyncio.create_task(
+            prewarm_stream_head(
+                clients=_pw_clients,
+                chat_id=int(fdoc.get("chat_id") or 0),
+                message_id=int(fdoc.get("message_id") or 0),
+                file_size=int(fdoc.get("file_size") or 0),
+                file_id=fdoc.get("file_id"),
+                storage_chat_id=fdoc.get("storage_chat_id"),
+                storage_message_id=fdoc.get("storage_message_id"),
+                bot_client=session_manager.bot_client,
+                short_code=short_code,
+            )
+        )
+
+    tinfo = fdoc.get("tracks_info") if isinstance(fdoc.get("tracks_info"), dict) else {}
+    dur = get_cached_hls_duration(short_code) or float(tinfo.get("duration") or fdoc.get("duration") or 0.0)
+    src_url = f"{_get_local_loopback_origin(request)}/stream/{short_code}"
+
+    seg_bytes = await get_or_build_hls_segment(
+        short_code=short_code,
+        audio_idx=audio_idx,
+        seg_idx=seg_idx,
+        total_duration=dur,
+        src_url=src_url,
+        fdoc=fdoc,
+        force_v=fv,
+        prewarm_next=True,
+        is_background=False,
+        burn_sub=sub,
+    )
+    if not seg_bytes:
+        raise HTTPException(status_code=503, detail="HLS segment temporarily unavailable")
+
+    return _build_cdn_segment_response(request, seg_bytes, short_code, audio_idx, seg_idx, fv, sub)
 
 
 @app.get("/tv", response_class=HTMLResponse)
