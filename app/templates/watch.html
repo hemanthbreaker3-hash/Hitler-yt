@@ -5141,6 +5141,7 @@ function loadScript(src) {
 
   function savePrefs(p) {
     try { localStorage.setItem('cp_prefs_v1', JSON.stringify(p)); } catch (_) {}
+    try { window.dispatchEvent(new CustomEvent('cp_prefs_updated', { detail: p })); } catch (_) {}
   }
 
   function saveHistoryItem(code, title, t, d) {
@@ -10763,6 +10764,76 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     var qualMenu = document.getElementById('mpQualityMenu');
 
     var INITIAL_FILE_DURATION = Number({{ ((file.tracks_info.duration if file and file.tracks_info else 0) or (file.duration if file else 0) or 0)|tojson }}) || 0;
+    var INITIAL_AUDIO_TRACKS = {{ ((file.tracks_info.audio_tracks if file and file.tracks_info else []) or [])|tojson }};
+    var userPickedAudio = false;
+    var currentMappedAudio = [];
+    var currentAudioButtons = [];
+    var activeScForAudio = '';
+
+    function getAppPrefs() {
+      try {
+        var raw = JSON.parse(localStorage.getItem('cp_prefs_v1') || '{}') || {};
+        return {
+          defaultLang: String(raw.defaultLang || 'auto').trim().toLowerCase() || 'auto',
+          skipSec: [5, 10, 15, 30].includes(Number(raw.skipSec)) ? Number(raw.skipSec) : 10,
+          subSize: ['small', 'normal', 'large', 'xl'].includes(raw.subSize) ? raw.subSize : 'normal',
+          subColor: ['white', 'yellow', 'cyan'].includes(raw.subColor) ? raw.subColor : 'white',
+          subBg: ['dark', 'dim', 'none'].includes(raw.subBg) ? raw.subBg : 'dark',
+          autoResume: raw.autoResume !== false,
+          gestures: raw.gestures !== false,
+          doubleTap: raw.doubleTap !== false,
+          holdSpeed: raw.holdSpeed !== false
+        };
+      } catch (_) {
+        return { defaultLang: 'auto', skipSec: 10, subSize: 'normal', subColor: 'white', subBg: 'dark', autoResume: true, gestures: true, doubleTap: true, holdSpeed: true };
+      }
+    }
+
+    function applySubtitleAppearancePrefs() {
+      try {
+        var pr = getAppPrefs();
+        var szMap = { small: '0.88em', normal: '1.05em', large: '1.28em', xl: '1.52em' };
+        var colMap = { white: '#ffffff', yellow: '#fde047', cyan: '#67e8f9' };
+        var bgMap = { dark: 'rgba(0,0,0,0.82)', dim: 'rgba(0,0,0,0.45)', none: 'transparent' };
+        var st = document.getElementById('mpCuePrefsStyle');
+        if (!st) {
+          st = document.createElement('style');
+          st.id = 'mpCuePrefsStyle';
+          document.head.appendChild(st);
+        }
+        st.textContent = 'video#mainCustomVideo::cue{font-size:' + (szMap[pr.subSize] || '1.05em')
+          + ' !important;color:' + (colMap[pr.subColor] || '#ffffff')
+          + ' !important;background-color:' + (bgMap[pr.subBg] || 'rgba(0,0,0,0.82)')
+          + ' !important;text-shadow:0 2px 5px rgba(0,0,0,.95) !important;}';
+      } catch (_) {}
+    }
+
+    function findPreferredAudioIdx(tracks, prefLang) {
+      var want = String(prefLang || '').trim().toLowerCase();
+      if (!want || want === 'auto' || !Array.isArray(tracks) || !tracks.length) return -1;
+      var wantNorm = want.replace(/[^a-z]/g, '');
+      var wantDict = LANG_DICT[wantNorm] || LANG_DICT[want.split(/[-_\s]/)[0]] || null;
+      var wantName = wantDict ? wantDict[0].toLowerCase() : wantNorm;
+      var wantCode = wantDict ? wantDict[1].toLowerCase() : wantNorm;
+      for (var i = 0; i < tracks.length; i++) {
+        var tr = tracks[i];
+        if (!tr) continue;
+        try {
+          if (typeof trackMatchesLangPref === 'function' && trackMatchesLangPref(tr, want)) {
+            return (typeof tr.origIdx === 'number') ? tr.origIdx : i;
+          }
+        } catch (_) {}
+        var cleaned = cleanLanguageOnly(tr, '');
+        if (cleaned && cleaned.name) {
+          var cn = cleaned.name.toLowerCase();
+          var cc = cleaned.code.toLowerCase();
+          if (cn === wantName || cc === wantCode || cn.indexOf(wantName) === 0) {
+            return (typeof tr.origIdx === 'number') ? tr.origIdx : i;
+          }
+        }
+      }
+      return -1;
+    }
     var CDN_ORIGIN = String({{ (cdn_base_url or '')|tojson }} || '').replace(/\/+$/, '');
     var APP_STREAMING_ENABLED = {{ (player_settings.streaming_enabled is not sameas false)|tojson }};
     var APP_BUILT_IN_PLAYER_ENABLED = {{ (player_settings.built_in_player_enabled is not sameas false)|tojson }};
@@ -11339,7 +11410,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       gStartY = cy;
     }
     function onGestureMove(cx, cy, ev) {
-      if (!gActive || wrap.classList.contains('mp-locked')) return;
+      if (!gActive || wrap.classList.contains('mp-locked') || !getAppPrefs().gestures) return;
       var dx = cx - gStartX;
       var dy = cy - gStartY;
       if (!gMode) {
@@ -11396,15 +11467,17 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       var rect = wrap.getBoundingClientRect();
       var isRight = (cx - rect.left) >= rect.width * 0.5;
       var tapSide = isRight ? 'R' : 'L';
-      var isStackTap = (now < dtStackUntil && dtLastSide === tapSide);
-      var isDoubleTap = (now - lastTapTime < 340 && dtLastSide === tapSide && Math.abs(cx - lastTapX) < Math.max(120, rect.width * 0.45));
+      var _pNow = getAppPrefs();
+      var _skip = _pNow.skipSec || 10;
+      var isStackTap = (_pNow.doubleTap && now < dtStackUntil && dtLastSide === tapSide);
+      var isDoubleTap = (_pNow.doubleTap && now - lastTapTime < 340 && dtLastSide === tapSide && Math.abs(cx - lastTapX) < Math.max(120, rect.width * 0.45));
       if (isDoubleTap || isStackTap) {
         clearTimeout(singleTapTimer);
         lastTapTime = 0;
         dtLastSide = tapSide;
         dtStackUntil = now + 680;
-        dtAccSec = isStackTap ? (dtAccSec + (isRight ? 10 : -10)) : (isRight ? 10 : -10);
-        doSeek(getLogicalTime() + (isRight ? 10 : -10));
+        dtAccSec = isStackTap ? (dtAccSec + (isRight ? _skip : -_skip)) : (isRight ? _skip : -_skip);
+        doSeek(getLogicalTime() + (isRight ? _skip : -_skip));
         var lbl = (dtAccSec > 0 ? '+' : '') + dtAccSec + 's';
         showHud(isRight ? '⏩' : '⏪', lbl, null);
         try {
@@ -11611,6 +11684,33 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       }
     });
 
+
+    function onLiveAppPrefsChanged() {
+      applySubtitleAppearancePrefs();
+      try {
+        var pr = getAppPrefs();
+        if (pr.defaultLang && pr.defaultLang !== 'auto' && currentMappedAudio.length && activeScForAudio === getShortCode()) {
+          var prefIdx = findPreferredAudioIdx(currentMappedAudio, pr.defaultLang);
+          if (prefIdx >= 0 && prefIdx !== activeAudioIdx) {
+            userPickedAudio = false;
+            var hit = currentAudioButtons.find(function (x) { return x.item.origIdx === prefIdx; });
+            if (hit) {
+              audioCode.textContent = hit.item.code;
+              currentAudioButtons.forEach(function (x) { x.btn.classList.toggle('active', x.item.origIdx === prefIdx); });
+              if (isHlsMode || (window.Hls && window.Hls.isSupported())) {
+                loadHlsStream(activeScForAudio, prefIdx, getLogicalTime());
+                showHud('🎧', hit.item.name + ' (Default)', null);
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    window.addEventListener('cp_prefs_updated', onLiveAppPrefsChanged);
+    window.addEventListener('storage', function (ev) {
+      if (ev && ev.key === 'cp_prefs_v1') onLiveAppPrefsChanged();
+    });
+
     function showAppSettingsOverlay(title, desc, sc, allowPlayInBrowser) {
       destroyHls();
       try { vid.pause(); vid.removeAttribute('src'); vid.load(); } catch (_) {}
@@ -11773,9 +11873,27 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
         vid.play().catch(function () {});
       }
 
+      var _appPrefs = getAppPrefs();
+      applySubtitleAppearancePrefs();
+      if (!_appPrefs.autoResume && !(typeof resumeOverride === 'number' && isFinite(resumeOverride))) {
+        savedPos = 0;
+      }
+      userPickedAudio = false;
+      activeScForAudio = sc;
+      currentMappedAudio = [];
+      currentAudioButtons = [];
+      var initAudioIdx = 0;
+      if (!overrideSc && _appPrefs.defaultLang !== 'auto' && Array.isArray(INITIAL_AUDIO_TRACKS) && INITIAL_AUDIO_TRACKS.length) {
+        var _pref0 = findPreferredAudioIdx(INITIAL_AUDIO_TRACKS, _appPrefs.defaultLang);
+        if (_pref0 >= 0) {
+          initAudioIdx = _pref0;
+          var _cl0 = cleanLanguageOnly(INITIAL_AUDIO_TRACKS[_pref0], '');
+          if (_cl0 && _cl0.code) audioCode.textContent = _cl0.code;
+        }
+      }
       if (overrideSc || !hlsInst || vid.dataset.hlsSc !== sc) {
         vid.dataset.hlsSc = sc;
-        var startedHls = loadHlsStream(sc, 0, savedPos > 10 ? savedPos : 0, startDirectMp4Fallback);
+        var startedHls = loadHlsStream(sc, initAudioIdx, savedPos > 10 ? savedPos : 0, startDirectMp4Fallback);
         if (startedHls && savedPos > 10) {
           resumeBar.querySelector('#mpResumeTxt').textContent = 'Resumed ' + fmt(savedPos);
           resumeBar.classList.add('show');
@@ -11818,18 +11936,36 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
             return { origIdx: origIdx, name: lang.name, code: lang.code };
           });
 
+          var _curPrefs = getAppPrefs();
+          var _prefAudioOrig = (!userPickedAudio && _curPrefs.defaultLang !== 'auto')
+            ? findPreferredAudioIdx(aTracks, _curPrefs.defaultLang)
+            : -1;
+          var _targetAudioOrig = (_prefAudioOrig >= 0) ? _prefAudioOrig : Math.max(0, activeAudioIdx);
+          currentMappedAudio = mappedAudio;
+          currentAudioButtons = [];
+
           var aList = document.getElementById('mpAudioList');
           if (aList) {
             aList.innerHTML = '';
             if (!mappedAudio.length) {
               aList.innerHTML = '<button class="active">Default</button>';
             } else {
+              var _matchedBtn = null;
+              var _matchedItem = null;
               mappedAudio.forEach(function (item, pos) {
                 var b = document.createElement('button');
                 b.textContent = item.name;
-                if (pos === 0) { b.classList.add('active'); audioCode.textContent = item.code; }
+                currentAudioButtons.push({ item: item, btn: b });
+                var isCur = (item.origIdx === _targetAudioOrig) || (_targetAudioOrig < 0 && pos === 0);
+                if (isCur) {
+                  b.classList.add('active');
+                  audioCode.textContent = item.code;
+                  _matchedBtn = b;
+                  _matchedItem = item;
+                }
                 b.addEventListener('click', function (e) {
                   e.stopPropagation();
+                  userPickedAudio = true;
                   audioCode.textContent = item.code;
                   aList.querySelectorAll('button').forEach(function (x) { x.classList.toggle('active', x === b); });
                   closeMenus(null);
@@ -11874,6 +12010,14 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
                 });
                 aList.appendChild(b);
               });
+              // Auto-switch HLS to App Settings default language (e.g. Telugu) if not already on that track!
+              if (_prefAudioOrig >= 0 && _matchedItem && _prefAudioOrig !== activeAudioIdx && !userPickedAudio) {
+                var _resumeAtPref = getLogicalTime();
+                if (isHlsMode || (window.Hls && window.Hls.isSupported())) {
+                  var _okPref = loadHlsStream(sc, _matchedItem.origIdx, _resumeAtPref, startDirectMp4Fallback);
+                  if (_okPref) showHud('🎧', _matchedItem.name + ' (Default)', null);
+                }
+              }
             }
           }
 
