@@ -53,6 +53,7 @@ import time
 import secrets
 import logging
 import os
+os.environ.setdefault("CBGRAM_RUST_CORE", "1")
 import re
 import sys
 from pathlib import Path
@@ -180,7 +181,12 @@ async def lifespan(app: FastAPI):
         _asyncio.create_task(_retry_secondary_bots())
         if getattr(settings, "BASE_URL", None):
             os.environ["BASE_URL"] = str(settings.BASE_URL).rstrip("/")
-        logger.info("HITLER YT service started (cbgram)")
+        try:
+            import cbcrypto as _cbcrypto
+            _cb_backend = _cbcrypto.backend() if hasattr(_cbcrypto, "backend") else "rust"
+        except Exception:
+            _cb_backend = "fallback"
+        logger.info("HITLER YT service started (cbgram>=3.1.11 + cbcrypto>=0.8.4 Rust core: %s)", _cb_backend)
         yield
     finally:
         try:
@@ -799,24 +805,27 @@ async def watch_page(request: Request, short_code: str):
                             short_code=_hls_sc,
                         )
                     )
-            # Prewarm HLS seg_0 + sequential lookahead for BOTH Telegram and external download-link watch URLs!
+            # Prewarm HLS seg_0 (2s fast-start) + progressive lookahead for BOTH Telegram and external watch URLs!
             from app.streamer.hls import get_or_build_hls_segment, get_cached_hls_duration, set_cached_hls_duration
             _hls_dur = get_cached_hls_duration(_hls_sc) or float(((file_data.get("tracks_info") or {}).get("duration") if isinstance(file_data.get("tracks_info"), dict) else 0) or file_data.get("duration") or 0.0)
             if _hls_dur > 0.5:
                 set_cached_hls_duration(_hls_sc, _hls_dur)
-                asyncio.create_task(
-                    get_or_build_hls_segment(
-                        short_code=_hls_sc,
-                        audio_idx=0,
-                        seg_idx=0,
-                        total_duration=_hls_dur,
-                        src_url=f"{_get_local_loopback_origin(request)}/stream/{_hls_sc}",
-                        fdoc=file_data,
-                        force_v=0,
-                        prewarm_next=True,
-                        is_background=True,
-                    )
+            else:
+                _est_sz = int(file_data.get("file_size") or 0)
+                _hls_dur = max(60.0, min(14400.0, _est_sz / 250000.0)) if _est_sz > 0 else 1800.0
+            asyncio.create_task(
+                get_or_build_hls_segment(
+                    short_code=_hls_sc,
+                    audio_idx=0,
+                    seg_idx=0,
+                    total_duration=_hls_dur,
+                    src_url=f"{_get_local_loopback_origin(request)}/stream/{_hls_sc}",
+                    fdoc=file_data,
+                    force_v=0,
+                    prewarm_next=True,
+                    is_background=False,
                 )
+            )
     except Exception:
         pass
 
@@ -1296,31 +1305,52 @@ async def stream_file(request: Request, short_code: str, extra_name: str = ""):
 
 
 @app.api_route("/api/prewarm/{short_code}", methods=["GET", "POST"])
-async def prewarm_stream_endpoint(short_code: str):
-    """Non-blocking OTT prewarm for first chunks + track metadata."""
+async def prewarm_stream_endpoint(short_code: str, request: Request):
+    """Non-blocking OTT prewarm for first chunks + HLS fast-start seg_0."""
     file_data = await _get_file_cached(short_code)
     if not file_data:
         return JSONResponse({"ok": False}, status_code=404)
-    if file_data.get("external_url") and not (file_data.get("chat_id") or file_data.get("storage_chat_id")):
-        return JSONResponse({"ok": True, "external": True})
+    _is_ext = bool(file_data.get("external_url") and not (file_data.get("chat_id") or file_data.get("storage_chat_id")))
     try:
-        from app.streamer.engine import prewarm_stream_head
+        if not _is_ext:
+            from app.streamer.engine import prewarm_stream_head
+            _pw_clients = session_manager.get_all_clients()
+            if _pw_clients or session_manager.bot_client:
+                asyncio.create_task(
+                    prewarm_stream_head(
+                        clients=_pw_clients,
+                        chat_id=file_data.get("chat_id"),
+                        message_id=file_data.get("message_id"),
+                        file_size=int(file_data.get("file_size") or 0),
+                        file_id=file_data.get("file_id"),
+                        storage_chat_id=file_data.get("storage_chat_id"),
+                        storage_message_id=file_data.get("storage_message_id"),
+                        bot_client=session_manager.bot_client,
+                        short_code=short_code,
+                    )
+                )
+        from app.streamer.hls import get_or_build_hls_segment, get_cached_hls_duration
+        _tinfo = file_data.get("tracks_info") if isinstance(file_data.get("tracks_info"), dict) else {}
+        _dur_pw = get_cached_hls_duration(short_code) or float(_tinfo.get("duration") or file_data.get("duration") or 0.0)
+        if _dur_pw <= 0.5:
+            _fsz = int(file_data.get("file_size") or 0)
+            _dur_pw = max(60.0, min(14400.0, _fsz / 250000.0)) if _fsz > 0 else 1800.0
         asyncio.create_task(
-            prewarm_stream_head(
-                clients=session_manager.clients,
-                chat_id=file_data.get("chat_id"),
-                message_id=file_data.get("message_id"),
-                file_size=int(file_data.get("file_size") or 0),
-                file_id=file_data.get("file_id"),
-                storage_chat_id=file_data.get("storage_chat_id"),
-                storage_message_id=file_data.get("storage_message_id"),
-                bot_client=session_manager.bot_client,
+            get_or_build_hls_segment(
                 short_code=short_code,
+                audio_idx=0,
+                seg_idx=0,
+                total_duration=_dur_pw,
+                src_url=f"{_get_local_loopback_origin(request)}/stream/{short_code}",
+                fdoc=file_data,
+                force_v=0,
+                prewarm_next=True,
+                is_background=True,
             )
         )
     except Exception:
         pass
-    return JSONResponse({"ok": True, "prewarming": True}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"ok": True, "prewarming": True, "external": _is_ext}, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/tracks/{short_code}")
@@ -1985,8 +2015,10 @@ async def api_hls_playlist(
     from app.streamer.probe import probe_tracks_from_url
     from app.streamer.security import verify_stream_token, is_signing_required
 
+    _eff_exp = _token_exp or request.query_params.get("exp") or ""
+    _eff_sig = _token_sig or request.query_params.get("sig") or ""
     if is_signing_required():
-        if not verify_stream_token(short_code, request.query_params.get("exp"), request.query_params.get("sig")):
+        if not verify_stream_token(short_code, _eff_exp, _eff_sig):
             raise HTTPException(status_code=403, detail="Invalid or expired stream token")
     if audio_idx < 0 or audio_idx > 32:
         raise HTTPException(status_code=400, detail="Invalid audio track")
@@ -2079,22 +2111,23 @@ async def api_hls_playlist(
         use_cdn_range=True,
     )
 
-    # Proactively build seg_0.ts right away while browser parses index.m3u8
+    # Proactively build fast-start seg_0 (0-2s) & seg_1 (2-4s) immediately while browser parses index.m3u8
     if request.method == "GET":
-        asyncio.create_task(
-            get_or_build_hls_segment(
-                short_code=short_code,
-                audio_idx=audio_idx,
-                seg_idx=0,
-                total_duration=dur,
-                src_url=src_url,
-                fdoc=fdoc,
-                force_v=int(bool(fv)),
-                prewarm_next=True,
-                is_background=False,
-                burn_sub=int(sub),
+        for _init_s in (0, 1):
+            asyncio.create_task(
+                get_or_build_hls_segment(
+                    short_code=short_code,
+                    audio_idx=audio_idx,
+                    seg_idx=_init_s,
+                    total_duration=dur,
+                    src_url=src_url,
+                    fdoc=fdoc,
+                    force_v=int(bool(fv)),
+                    prewarm_next=(_init_s == 0),
+                    is_background=False,
+                    burn_sub=int(sub),
+                )
             )
-        )
 
     headers = {
         "Cache-Control": "public, max-age=3600, s-maxage=3600",

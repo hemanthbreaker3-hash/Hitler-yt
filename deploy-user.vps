@@ -65,6 +65,8 @@ fi
 source "$SCRIPT_DIR/venv/bin/activate"
 info "Installing Python dependencies..."
 python -m pip install --upgrade pip -q >/dev/null 2>&1 || true
+pip uninstall -y pyrogram kurigram pyrofork tgcrypto >/dev/null 2>&1 || true
+export CBGRAM_RUST_CORE=1
 pip install -r requirements.txt
 
 # 3. Install missing static tools into $HOME/.local/bin without sudo
@@ -306,7 +308,9 @@ elif [ -f "$SCRIPT_DIR/.env" ]; then
 fi
 # shellcheck disable=SC1091
 source "$SCRIPT_DIR/venv/bin/activate"
-exec python -m uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-${BASE_URL_PORT:-8000}}" --backlog 4096 --timeout-keep-alive 120 --loop auto --http auto
+export CBGRAM_RUST_CORE="${CBGRAM_RUST_CORE:-1}"
+export CBGRAM_UVLOOP="${CBGRAM_UVLOOP:-1}"
+exec python -m uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-${BASE_URL_PORT:-8000}}" --backlog 4096 --timeout-keep-alive 120 --loop auto --http auto --proxy-headers --forwarded-allow-ips="*"
 EOF_RUN
 chmod +x "$SCRIPT_DIR/run-user.sh"
 

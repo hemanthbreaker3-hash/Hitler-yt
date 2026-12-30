@@ -193,7 +193,8 @@ keys = (
     'MONGODB_URI','DATABASE_NAME','REDIS_URL','BASE_URL','BACKEND_URL','WEBSITE_URL','PORT',
     'DEBUG','DEFAULT_EXPIRY','SESSIONS','ADMIN_PANEL_TOKEN','TMDB_API_KEY','BRANDING',
     'LOGO_URL','STREAM_CHUNK_SIZE','NGROK_AUTHTOKEN','TUNNEL_PROVIDER','CLOUDFLARE_URL',
-    'NGROK_URL','DUCKDNS_DOMAIN','DUCKDNS_TOKEN','DYNV6_ZONE','DYNV6_HOSTNAME','DYNV6_TOKEN','DNS_PROVIDER'
+    'NGROK_URL','DUCKDNS_DOMAIN','DUCKDNS_TOKEN','DYNV6_ZONE','DYNV6_HOSTNAME','DYNV6_TOKEN','DNS_PROVIDER',
+    'CADDY_DOMAIN','CDN_ORIGIN','HLS_CDN_ORIGIN','HLS_CDN_SEG_EXT','CDN_BASE_URL','CBGRAM_RUST_CORE','CBGRAM_UVLOOP'
 )
 for key in keys:
     if key in os.environ:
@@ -203,6 +204,10 @@ for alias, canonical in aliases.items():
         values[canonical] = values[alias]
 
 values['DNS_PROVIDER'] = norm_dns(values.get('DNS_PROVIDER', 'auto'))
+if not values.get('CBGRAM_RUST_CORE'):
+    values['CBGRAM_RUST_CORE'] = '1'
+if not values.get('CBGRAM_UVLOOP'):
+    values['CBGRAM_UVLOOP'] = '1'
 if not values.get('DATABASE_NAME'):
     values['DATABASE_NAME'] = 'tg_media_bot'
 
@@ -270,18 +275,47 @@ info "Pre-building updated image while live site stays online..."
 _CUR_WEB_ID="$("${COMPOSE[@]}" ps -q web 2>/dev/null | head -n1 || true)"
 _CADDY_CONF="/etc/caddy/conf.d/${PROJECT_SLUG}.caddy"
 _STAGED_NEXT=""
+_LIVE_PORT=""
+_cleanup_staging() {
+  if [ -n "${_STAGED_NEXT:-}" ]; then
+    if [ -n "${_LIVE_PORT:-}" ] && [ -f "${_CADDY_CONF:-}" ]; then
+      run_root sed -i -E "s/127\.0\.0\.1:[0-9]+/127.0.0.1:${_LIVE_PORT}/g" "$_CADDY_CONF" >/dev/null 2>&1 || true
+      run_root systemctl reload caddy >/dev/null 2>&1 || true
+    fi
+    "${DOCKER[@]}" rm -f "$_STAGED_NEXT" >/dev/null 2>&1 || true
+    _STAGED_NEXT=""
+  fi
+}
+trap _cleanup_staging EXIT
 if [ -n "$_CUR_WEB_ID" ] && [ -f "$_CADDY_CONF" ] && command -v caddy >/dev/null 2>&1 && systemctl is-active --quiet caddy 2>/dev/null; then
   _LIVE_PORT="$(grep -Eo '127\.0\.0\.1:[0-9]+' "$_CADDY_CONF" | head -n1 | cut -d: -f2 || echo 8000)"
-  _STAGE_PORT=$((_LIVE_PORT + 1))
+  _STAGE_PORT="$(python3 - "$_LIVE_PORT" <<'PY_PORT'
+import socket, sys
+base = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 8000
+for cand in range(base + 100, base + 200):
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", cand))
+        print(cand)
+        break
+    except OSError:
+        pass
+    finally:
+        s.close()
+PY_PORT
+)"
   _IMG_NAME="$("${DOCKER[@]}" inspect -f '{{.Config.Image}}' "$_CUR_WEB_ID" 2>/dev/null || true)"
-  if [ -n "$_IMG_NAME" ]; then
+  _NET_NAME="$("${DOCKER[@]}" inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$_CUR_WEB_ID" 2>/dev/null | awk '{print $1}' || true)"
+  if [ -n "$_IMG_NAME" ] && [ -n "$_STAGE_PORT" ]; then
     info "Staging zero-downtime instance on 127.0.0.1:${_STAGE_PORT} while users stay online..."
     _STAGED_NEXT="${PROJECT_SLUG}-web-next"
     "${DOCKER[@]}" rm -f "$_STAGED_NEXT" >/dev/null 2>&1 || true
-    if "${DOCKER[@]}" run -d --name "$_STAGED_NEXT" --env-file .env -p "127.0.0.1:${_STAGE_PORT}:${_LIVE_PORT}" "$_IMG_NAME" >/dev/null 2>&1; then
+    _NET_ARGS=()
+    [ -n "$_NET_NAME" ] && _NET_ARGS=(--network "$_NET_NAME")
+    if "${DOCKER[@]}" run -d --name "$_STAGED_NEXT" "${_NET_ARGS[@]}" --env-file .env -p "127.0.0.1:${_STAGE_PORT}:${_LIVE_PORT}" "$_IMG_NAME" >/dev/null 2>&1; then
       for _ in $(seq 1 45); do
         if curl -fsS --max-time 2 "http://127.0.0.1:${_STAGE_PORT}/health" >/dev/null 2>&1; then
-          sed -i -E "s/127\.0\.0\.1:[0-9]+/127.0.0.1:${_STAGE_PORT}/g" "$_CADDY_CONF"
+          run_root sed -i -E "s/127\.0\.0\.1:[0-9]+/127.0.0.1:${_STAGE_PORT}/g" "$_CADDY_CONF"
           run_root systemctl reload caddy >/dev/null 2>&1 || true
           info "Traffic seamlessly shifted to staging port ${_STAGE_PORT}; swapping primary container..."
           break
@@ -319,9 +353,10 @@ info "Waiting up to 180 seconds for http://127.0.0.1:${PORT_VALUE}/health ..."
 for _ in $(seq 1 90); do
   if curl -fsS "http://127.0.0.1:${PORT_VALUE}/health" >/dev/null 2>&1; then
     if [ -n "${_STAGED_NEXT:-}" ] && [ -f "${_CADDY_CONF:-}" ]; then
-      sed -i -E "s/127\.0\.0\.1:[0-9]+/127.0.0.1:${PORT_VALUE}/g" "$_CADDY_CONF"
+      run_root sed -i -E "s/127\.0\.0\.1:[0-9]+/127.0.0.1:${PORT_VALUE}/g" "$_CADDY_CONF"
       run_root systemctl reload caddy >/dev/null 2>&1 || true
       "${DOCKER[@]}" rm -f "$_STAGED_NEXT" >/dev/null 2>&1 || true
+      _STAGED_NEXT=""
       info "Traffic restored to primary port ${PORT_VALUE} with zero downtime."
     fi
     info "Web health check passed on port ${PORT_VALUE} (DNS_PROVIDER=${DNS_MODE})."
@@ -419,9 +454,36 @@ PY_DYN6
       curl -fsS --max-time 10 "https://www.duckdns.org/update?domains=${DUCK_DOM}&token=${DUCK_TOK}&ip=${PUBLIC_IP}" >/dev/null 2>&1 || warn "DuckDNS initial update returned an error"
     fi
 
+    # Optional custom domain from CADDY_DOMAIN or BASE_URL (ignoring localhost/IP/tunnel hosts)
+    CUSTOM_CADDY_HOST="$(python3 - <<'PY_CH'
+import ipaddress, json, pathlib
+from urllib.parse import urlparse
+v = {}
+for line in pathlib.Path('.env').read_text().splitlines():
+    if not line or line.lstrip().startswith('#') or '=' not in line: continue
+    k, raw = line.split('=', 1); raw = raw.strip()
+    try: val = json.loads(raw) if raw.startswith('"') else raw
+    except Exception: val = raw.strip('"')
+    v[k.strip()] = str(val).strip()
+raw_dom = v.get('CADDY_DOMAIN') or ''
+if not raw_dom and v.get('BASE_URL'):
+    u = urlparse(v['BASE_URL'] if '://' in v['BASE_URL'] else 'https://' + v['BASE_URL'])
+    h = (u.hostname or '').lower().strip('.')
+    skip_suffixes = ('.trycloudflare.com', '.vercel.app', '.workers.dev', '.pages.dev', '.duckdns.org', '.localhost')
+    if h and h not in ('localhost',) and not any(h.endswith(s) for s in skip_suffixes):
+        try:
+            ipaddress.ip_address(h)
+        except ValueError:
+            raw_dom = h
+if raw_dom.startswith(('http://', 'https://')):
+    raw_dom = (urlparse(raw_dom).hostname or '').lower().strip('.')
+print(raw_dom.split('/', 1)[0].split(':', 1)[0].strip('.'))
+PY_CH
+)"
+
     # Conflict-free multi-deployment Caddy setup:
     # Each deployment manages ONLY /etc/caddy/conf.d/${PROJECT_SLUG}.caddy
-    if [ "$ACCESS_MODE" = "sudo" ] && { { [ -n "$DUCK_DOM" ] && [ -n "$DUCK_TOK" ]; } || [ -n "$DYNU_HOST" ] || { [ -n "$DYN6_ZONE" ] && [ -n "$DYN6_TOK" ]; }; }; then
+    if [ "$ACCESS_MODE" = "sudo" ] && { { [ -n "$DUCK_DOM" ] && [ -n "$DUCK_TOK" ]; } || [ -n "$DYNU_HOST" ] || { [ -n "$DYN6_ZONE" ] && [ -n "$DYN6_TOK" ]; } || [ -n "$CUSTOM_CADDY_HOST" ]; }; then
       if ! command -v caddy >/dev/null 2>&1; then
         info "Installing Caddy for automatic HTTPS reverse proxy..."
         if command -v apt-get >/dev/null 2>&1; then
@@ -437,14 +499,24 @@ PY_DYN6
       fi
       if command -v caddy >/dev/null 2>&1; then
         run_root mkdir -p /etc/caddy/conf.d
+        # Remove Ubuntu/Debian stock ':80 /usr/share/caddy' welcome block if it was ever copied into legacy-default.caddy
+        if [ -f /etc/caddy/conf.d/legacy-default.caddy ] && grep -q '/usr/share/caddy' /etc/caddy/conf.d/legacy-default.caddy 2>/dev/null; then
+          run_root rm -f /etc/caddy/conf.d/legacy-default.caddy
+        fi
         if [ -f /etc/caddy/Caddyfile ] && ! grep -q 'conf\.d/\*\.caddy' /etc/caddy/Caddyfile 2>/dev/null; then
-          if grep -Eq '\{\s*$' /etc/caddy/Caddyfile 2>/dev/null && [ ! -f /etc/caddy/conf.d/legacy-default.caddy ]; then
+          if grep -Eq '\{\s*$' /etc/caddy/Caddyfile 2>/dev/null && ! grep -q '/usr/share/caddy' /etc/caddy/Caddyfile 2>/dev/null && [ ! -f /etc/caddy/conf.d/legacy-default.caddy ]; then
             run_root cp /etc/caddy/Caddyfile /etc/caddy/conf.d/legacy-default.caddy
           fi
         fi
         if [ ! -f /etc/caddy/Caddyfile ] || ! grep -q 'conf\.d/\*\.caddy' /etc/caddy/Caddyfile 2>/dev/null; then
           printf "import /etc/caddy/conf.d/*.caddy\n" | run_root tee /etc/caddy/Caddyfile >/dev/null
         fi
+        # Warn if nginx or apache2 is holding ports 80/443
+        for _other_srv in nginx apache2 httpd; do
+          if systemctl is-active --quiet "$_other_srv" 2>/dev/null; then
+            warn "Service '${_other_srv}' is currently active and may conflict with Caddy on ports 80/443."
+          fi
+        done
         # High-speed TCP BBR & socket buffer tuning
         if [ -w /proc/sys/net/ipv4/tcp_congestion_control ] || command -v sysctl >/dev/null 2>&1; then
           cat << 'SYSCTL_EOF' | run_root tee /etc/sysctl.d/99-stream-bbr.conf >/dev/null 2>&1 || true
@@ -462,22 +534,42 @@ fs.file-max = 2097152
 SYSCTL_EOF
           run_root sysctl --system >/dev/null 2>&1 || true
         fi
+        # Deduplicate configured hostnames and emit zero-buffer streaming Caddy blocks
+        _CADDY_HOSTS=()
+        _add_caddy_host() {
+          local h="${1:-}"
+          [ -n "$h" ] || return 0
+          local existing
+          for existing in "${_CADDY_HOSTS[@]:-}"; do
+            [ "$existing" = "$h" ] && return 0
+          done
+          _CADDY_HOSTS+=("$h")
+        }
+        [ -n "$DUCK_DOM" ] && [ -n "$DUCK_TOK" ] && _add_caddy_host "${DUCK_DOM}.duckdns.org"
+        [ -n "$DYNU_HOST" ] && _add_caddy_host "${DYNU_HOST}"
+        [ -n "$DYN6_ZONE" ] && [ -n "$DYN6_TOK" ] && _add_caddy_host "${DYN6_ZONE}"
+        [ -n "$CUSTOM_CADDY_HOST" ] && _add_caddy_host "${CUSTOM_CADDY_HOST}"
+
         SITE_CONF=""
-        if [ -n "$DUCK_DOM" ] && [ -n "$DUCK_TOK" ]; then
-          info "Configuring Caddy (/etc/caddy/conf.d/${PROJECT_SLUG}.caddy): ${DUCK_DOM}.duckdns.org -> 127.0.0.1:${PORT_VALUE}"
-          SITE_CONF+="${DUCK_DOM}.duckdns.org {\n    reverse_proxy 127.0.0.1:${PORT_VALUE} {\n        flush_interval -1\n        transport http {\n            keepalive 120s\n            keepalive_idle_conns 256\n            read_buffer 65536\n            write_buffer 65536\n            dial_timeout 5s\n        }\n    }\n}\n\n"
-        fi
-        if [ -n "$DYNU_HOST" ]; then
-          info "Configuring Caddy (/etc/caddy/conf.d/${PROJECT_SLUG}.caddy): ${DYNU_HOST} -> 127.0.0.1:${PORT_VALUE}"
-          SITE_CONF+="${DYNU_HOST} {\n    reverse_proxy 127.0.0.1:${PORT_VALUE} {\n        flush_interval -1\n        transport http {\n            keepalive 120s\n            keepalive_idle_conns 256\n            read_buffer 65536\n            write_buffer 65536\n            dial_timeout 5s\n        }\n    }\n}\n\n"
-        fi
-        if [ -n "$DYN6_ZONE" ] && [ -n "$DYN6_TOK" ]; then
-          info "Configuring Caddy (/etc/caddy/conf.d/${PROJECT_SLUG}.caddy): ${DYN6_ZONE} -> 127.0.0.1:${PORT_VALUE}"
-          SITE_CONF+="${DYN6_ZONE} {\n    reverse_proxy 127.0.0.1:${PORT_VALUE} {\n        flush_interval -1\n        transport http {\n            keepalive 120s\n            keepalive_idle_conns 256\n            read_buffer 65536\n            write_buffer 65536\n            dial_timeout 5s\n        }\n    }\n}\n\n"
-        fi
+        for _ch in "${_CADDY_HOSTS[@]}"; do
+          info "Configuring Caddy (/etc/caddy/conf.d/${PROJECT_SLUG}.caddy): ${_ch} -> 127.0.0.1:${PORT_VALUE}"
+          SITE_CONF+="${_ch} {\n    @compressible {\n        not path /stream/* /dl/* /range/* /remux/* /api/hls/* /api/main-stream/* /api/audio/*\n    }\n    encode @compressible zstd gzip\n    reverse_proxy 127.0.0.1:${PORT_VALUE} {\n        flush_interval -1\n        header_up Host {host}\n        header_up X-Real-IP {remote_host}\n        header_up X-Forwarded-Proto {scheme}\n        transport http {\n            versions 1.1\n            dial_timeout 10s\n            response_header_timeout 120s\n            read_timeout 0\n            write_timeout 0\n            keepalive 120s\n            keepalive_idle_conns 256\n            keepalive_idle_conns_per_host 256\n            read_buffer 262144\n            write_buffer 262144\n        }\n    }\n}\n\n"
+        done
         printf "%b" "$SITE_CONF" | run_root tee "/etc/caddy/conf.d/${PROJECT_SLUG}.caddy" >/dev/null
-        run_root systemctl enable --now caddy >/dev/null 2>&1 || true
-        run_root systemctl reload caddy >/dev/null 2>&1 || run_root systemctl restart caddy >/dev/null 2>&1 || true
+        if run_root caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then
+          run_root systemctl enable --now caddy >/dev/null 2>&1 || true
+          if ! run_root systemctl reload caddy >/dev/null 2>&1; then
+            run_root systemctl restart caddy >/dev/null 2>&1 || warn "Caddy failed to start/reload. Check: sudo journalctl -u caddy -n 40 --no-pager"
+          fi
+          if systemctl is-active --quiet caddy 2>/dev/null; then
+            info "Caddy validated and active for: ${_CADDY_HOSTS[*]}"
+          else
+            warn "Caddy is not active after reload. Check: sudo journalctl -u caddy -n 40 --no-pager"
+          fi
+        else
+          warn "Caddyfile validation failed! Output:"
+          run_root caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile || true
+        fi
 
         if [ -n "$DUCK_DOM" ] && [ -n "$DUCK_TOK" ]; then
           info "Verifying external HTTPS https://${DUCK_DOM}.duckdns.org/health ..."

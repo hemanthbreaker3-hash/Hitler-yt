@@ -238,7 +238,7 @@ async def _render_group_buttons_view(target, db, oid_str: str, g_idx: int, page_
 
 
 def register_editbuttons_handlers(bot, *, db, is_admin_user) -> None:
-    """Attach /edutbuttons (and /editbuttons alias) handlers to Pyrogram bot."""
+    """Attach /edutbuttons (and /editbuttons alias) handlers to cbgram bot."""
 
     @bot.on_message(filters.command(["edutbuttons", "editbuttons"]) & filters.private)
     async def cmd_editbuttons(client, message):

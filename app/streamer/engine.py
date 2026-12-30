@@ -524,6 +524,7 @@ async def _fetch_chunk_resilient(
     chunk_index: int,
     preferred_idx: int,
     expected_full: bool = False,
+    bypass_inflight: bool = False,
 ) -> bytes:
     """
     Fetch 1 MiB chunk `chunk_index`, starting with `pairs[preferred_idx % len(pairs)]`
@@ -540,19 +541,21 @@ async def _fetch_chunk_resilient(
         return cached_data
 
     owner = False
-    async with _hot_chunk_lock:
-        fut = _hot_chunk_inflight.get(cache_k)
-        if fut is None:
-            fut = asyncio.get_running_loop().create_future()
-            _hot_chunk_inflight[cache_k] = fut
-            owner = True
-    if not owner:
-        try:
-            shared = await asyncio.wait_for(asyncio.shield(fut), timeout=per_chunk_timeout + 2.0)
-            if shared and (not expected_full or len(shared) >= TG_CHUNK):
-                return shared
-        except Exception:
-            pass
+    fut = None
+    if not bypass_inflight:
+        async with _hot_chunk_lock:
+            fut = _hot_chunk_inflight.get(cache_k)
+            if fut is None:
+                fut = asyncio.get_running_loop().create_future()
+                _hot_chunk_inflight[cache_k] = fut
+                owner = True
+        if not owner and fut is not None:
+            try:
+                shared = await asyncio.wait_for(asyncio.shield(fut), timeout=per_chunk_timeout + 2.0)
+                if shared and (not expected_full or len(shared) >= TG_CHUNK):
+                    return shared
+            except Exception:
+                pass
 
     for attempt in range(max_attempts):
         client, target = pairs[(preferred_idx + attempt) % num_pairs]
@@ -570,10 +573,15 @@ async def _fetch_chunk_resilient(
                 raise IOError(f"Truncated chunk {chunk_index}: {len(data)}/{TG_CHUNK}")
             _record_client_latency(client, (time.monotonic() - _t0) * 1000.0, failed=False)
             await _put_hot_chunk(cache_k, data)
-            if owner and not fut.done():
+            if owner and fut is not None and not fut.done():
                 fut.set_result(data)
                 async with _hot_chunk_lock:
                     _hot_chunk_inflight.pop(cache_k, None)
+            elif bypass_inflight:
+                async with _hot_chunk_lock:
+                    orig_fut = _hot_chunk_inflight.pop(cache_k, None)
+                    if orig_fut is not None and not orig_fut.done():
+                        orig_fut.set_result(data)
             return data
         except asyncio.CancelledError:
             if owner:
@@ -667,6 +675,7 @@ async def media_streamer(
     pairs: list[tuple[Client, object]] | None = None,
     cache_key: tuple | None = None,
     is_download: bool = False,
+    file_size: int = 0,
 ):
     """
     High-speed Telegram streaming with parallel sliding-window prefetching across helper bots (/addbots).
@@ -710,17 +719,26 @@ async def media_streamer(
                 chunk_tasks[c_idx] = asyncio.create_task(
                     _fetch_chunk_resilient(cur_pairs_now, c_idx, best_idx, expected_full=False)
                 )
-            # Schedule background lookahead AFTER requested seek chunks are in flight
-            prefetch_cnt = 24 if is_download else 12
-            for p_off in range(1, prefetch_cnt + 1):
-                p_idx = last_c + p_off
-                p_best = _pick_fastest_pair_idx(cur_pairs, offset=p_off)
-                p_key = (_target_cache_key(cur_pairs[p_best][1]), p_idx) if cur_pairs else None
-                if p_key and (p_key in _hot_chunk_cache or p_key in _hot_chunk_inflight):
-                    continue
-                asyncio.create_task(
-                    _fetch_chunk_resilient(cur_pairs, p_idx, p_best, expected_full=False)
-                )
+            # Schedule bounded background lookahead AFTER requested seek chunks are in flight
+            # Skip lookahead on tiny (<256 KiB) header/moov/index probes and never prefetch past EOF
+            max_chunk_idx = ((file_size - 1) // TG_CHUNK) if file_size > 0 else None
+            if total >= 256 * 1024 or is_download:
+                prefetch_cnt = 16 if is_download else 6
+                for p_off in range(1, prefetch_cnt + 1):
+                    p_idx = last_c + p_off
+                    if max_chunk_idx is not None and p_idx > max_chunk_idx:
+                        break
+                    p_best = _pick_fastest_pair_idx(cur_pairs, offset=p_off)
+                    p_key = (_target_cache_key(cur_pairs[p_best][1]), p_idx) if cur_pairs else None
+                    if p_key and (p_key in _hot_chunk_cache or p_key in _hot_chunk_inflight):
+                        continue
+                    async def _bg_prefetch_one(_pairs=cur_pairs, _idx=p_idx, _best=p_best):
+                        async with _BG_PREFETCH_SEM:
+                            try:
+                                await _fetch_chunk_resilient(_pairs, _idx, _best, expected_full=False)
+                            except Exception:
+                                pass
+                    asyncio.create_task(_bg_prefetch_one())
             for c_idx in range(first_c, last_c + 1):
                 raw = await chunk_tasks[c_idx]
                 if not raw:
@@ -798,6 +816,7 @@ async def media_streamer(
                             c_idx,
                             hedge_idx,
                             expected_full=(c_idx < last_chunk),
+                            bypass_inflight=True,
                         )
                     )
                     done_set, pending_set = await asyncio.wait(
@@ -951,6 +970,7 @@ async def get_streaming_response(
             pairs=pairs,
             cache_key=_cache_key,
             is_download=is_download,
+            file_size=file_size,
         ),
         status_code=status_code,
         headers=headers,

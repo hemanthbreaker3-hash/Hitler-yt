@@ -27,6 +27,8 @@ from app.utils.button_build import (
     parse_button_lines as _parse_button_lines,
     send_colored_message as _send_bot_api_colored,
     install_bot_api_colored_buttons,
+    serialize_inline_keyboard,
+    tg_bot_api_call,
 )
 
 from app.database.connection import (
@@ -302,7 +304,7 @@ def _is_media_message(msg) -> bool:
 
 
 async def _warm_chat_peer(client, chat_ref):
-    """Ensure chat_ref (private -100... or @username) is in cbgram/Pyrogram's peer cache."""
+    """Ensure chat_ref (private -100... or @username) is in cbgram's peer cache."""
     try:
         return await client.get_chat(chat_ref)
     except Exception as first_exc:
@@ -822,7 +824,54 @@ async def deliver_filestore_file(client, user_id: int, file_data: dict, reply_to
     copied = None
     last_err: Exception | None = None
 
-    for from_chat, mid in candidates:
+    # Official Telegram Bot API fast path (immune to in_memory MTProto peer-cache misses; supports colored buttons atomically)
+    _bot_api_tokens: list[str] = []
+    for _tk in (
+        getattr(client, "_bot_api_token", None),
+        getattr(client, "bot_token", None),
+        getattr(settings, "BOT_TOKEN", None),
+    ):
+        _tks = str(_tk or "").strip()
+        if _tks and ":" in _tks and _tks not in _bot_api_tokens:
+            _bot_api_tokens.append(_tks)
+
+    _inline_kb_json = serialize_inline_keyboard(kb) if kb is not None else None
+
+    async def _deliver_via_bot_api() -> object | None:
+        nonlocal last_err
+        from app.utils.button_build import _BotApiMsgProxy
+        for _tok in _bot_api_tokens:
+            for _fc, _mid in candidates:
+                _payload = {"chat_id": user_id, "from_chat_id": _fc, "message_id": int(_mid)}
+                if _inline_kb_json:
+                    _payload["reply_markup"] = {"inline_keyboard": _inline_kb_json}
+                _d = await tg_bot_api_call(_tok, "copyMessage", _payload, timeout=20.0)
+                if not _d.get("ok") and _inline_kb_json and "style" in str(_d.get("description") or "").lower():
+                    _plain_kb = [[{k: v for k, v in b.items() if k != "style"} for b in r] for r in _inline_kb_json]
+                    _payload["reply_markup"] = {"inline_keyboard": _plain_kb}
+                    _d = await tg_bot_api_call(_tok, "copyMessage", _payload, timeout=20.0)
+                if _d.get("ok"):
+                    _res = _d.get("result") or {}
+                    _new_mid = _res.get("message_id") if isinstance(_res, dict) else None
+                    logger.info("FileStore delivered short_code=%s via Telegram Bot API copyMessage (%s/%s)", short_code, _fc, _mid)
+                    return _BotApiMsgProxy(client, _tok, {"message_id": _new_mid} if _new_mid else {}, user_id)
+                last_err = RuntimeError(str(_d.get("description") or "Bot API copyMessage failed"))
+        # Try Bot API forwardMessage if copyMessage failed (e.g. protected/special media)
+        for _tok in _bot_api_tokens:
+            for _fc, _mid in candidates:
+                _d = await tg_bot_api_call(_tok, "forwardMessage", {"chat_id": user_id, "from_chat_id": _fc, "message_id": int(_mid)}, timeout=20.0)
+                if _d.get("ok"):
+                    _res = _d.get("result") or {}
+                    logger.info("FileStore delivered short_code=%s via Telegram Bot API forwardMessage (%s/%s)", short_code, _fc, _mid)
+                    return _BotApiMsgProxy(client, _tok, _res if isinstance(_res, dict) else {}, user_id)
+        return None
+
+    try:
+        copied = await _deliver_via_bot_api()
+    except Exception as _api_e:
+        last_err = _api_e
+
+    for from_chat, mid in ([] if copied is not None else candidates):
         # 1) copy
         try:
             try:
@@ -3537,6 +3586,28 @@ def register_handlers(bot):
             return await _deliver_miniapp_open_button(
                 client, user_id, payload=payload, reply_target=message, verified_banner=True
             )
+        if payload and payload.lower().startswith(("grp_", "batch_")):
+            gtok = payload.split("_", 1)[1].strip()
+            if gtok and not _is_duplicate_fs_delivery(user_id, "grp_" + gtok):
+                await record_filestore_user(message.from_user, delivered=False)
+                fsub_ok, invite_rows, body = await check_fsub_status(client, user_id, payload_code=f"grp_{gtok}")
+                if not fsub_ok:
+                    _msg_text = body if is_banned_fsub_result(body, invite_rows) else (body + "\n\n> Join all channels, then tap **🔄 Try Again** to get your files.")
+                    return await message.reply(
+                        _msg_text,
+                        reply_markup=_kb(invite_rows) if invite_rows else None,
+                    )
+                cnt, b_err = await _fs_show_bundle_entry(client, user_id, gtok, message)
+                if cnt > 0:
+                    await record_filestore_user(message.from_user, delivered=True)
+                    return
+                if cnt == -1:
+                    return await message.reply("❌ Files not found or bundle expired.")
+                return await message.reply(
+                    f"❌ <b>Could not deliver files:</b> <code>{html.escape(str(b_err or 'Unknown error')[:200])}</code>",
+                    parse_mode=ParseMode.HTML,
+                )
+            return
         if payload:
             code = payload
             if code.lower().startswith("file_"):

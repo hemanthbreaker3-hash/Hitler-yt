@@ -87,43 +87,39 @@ async def save_autoupdate_config(
 
 
 async def _verify_channel_via_bot_api(bot_token: str, chat_ref) -> tuple[bool, dict | None, str]:
-    import httpx
+    from app.utils.button_build import tg_bot_api_call
     if not bot_token:
         return False, None, "Bot token missing."
     try:
-        async with httpx.AsyncClient(timeout=15.0) as hc:
-            r_chat = await hc.get(f"https://api.telegram.org/bot{bot_token}/getChat", params={"chat_id": chat_ref})
-            d_chat = r_chat.json()
-            if not d_chat.get("ok"):
-                return False, None, str(d_chat.get("description") or "Cannot access channel via Bot API.")
-            chat = d_chat["result"]
-            cid = int(chat["id"])
-            r_me = await hc.get(f"https://api.telegram.org/bot{bot_token}/getMe")
-            d_me = r_me.json()
-            if not d_me.get("ok"):
-                return False, None, "Cannot resolve bot user via Bot API."
-            me_id = int(d_me["result"]["id"])
-            r_mem = await hc.get(f"https://api.telegram.org/bot{bot_token}/getChatMember", params={"chat_id": cid, "user_id": me_id})
-            d_mem = r_mem.json()
-            if not d_mem.get("ok"):
-                return False, None, str(d_mem.get("description") or "Bot is not a member of that channel.")
-            mem = d_mem["result"]
-            status = str(mem.get("status") or "").lower()
-            ctype = str(chat.get("type") or "").lower()
-            if ctype == "channel":
-                if status not in ("administrator", "creator"):
-                    return False, None, "Bot must be an Administrator in the channel with Post Messages permission."
-                if mem.get("can_post_messages") is False:
-                    return False, None, "Bot lacks Post Messages permission in that channel."
-            else:
-                if status not in ("member", "administrator", "creator"):
-                    return False, None, "Bot must be a member/admin with permission to send messages."
-            info = {
-                "chat_id": cid,
-                "title": str(chat.get("title") or chat.get("username") or cid),
-                "username": chat.get("username") or None,
-            }
-            return True, info, "OK"
+        d_chat = await tg_bot_api_call(bot_token, "getChat", {"chat_id": chat_ref}, http_method="GET", timeout=15.0)
+        if not d_chat.get("ok"):
+            return False, None, str(d_chat.get("description") or "Cannot access channel via Bot API.")
+        chat = d_chat["result"]
+        cid = int(chat["id"])
+        d_me = await tg_bot_api_call(bot_token, "getMe", http_method="GET", timeout=15.0)
+        if not d_me.get("ok"):
+            return False, None, "Cannot resolve bot user via Bot API."
+        me_id = int(d_me["result"]["id"])
+        d_mem = await tg_bot_api_call(bot_token, "getChatMember", {"chat_id": cid, "user_id": me_id}, http_method="GET", timeout=15.0)
+        if not d_mem.get("ok"):
+            return False, None, str(d_mem.get("description") or "Bot is not a member of that channel.")
+        mem = d_mem["result"]
+        status = str(mem.get("status") or "").lower()
+        ctype = str(chat.get("type") or "").lower()
+        if ctype == "channel":
+            if status not in ("administrator", "creator"):
+                return False, None, "Bot must be an Administrator in the channel with Post Messages permission."
+            if mem.get("can_post_messages") is False:
+                return False, None, "Bot lacks Post Messages permission in that channel."
+        else:
+            if status not in ("member", "administrator", "creator"):
+                return False, None, "Bot must be a member/admin with permission to send messages."
+        info = {
+            "chat_id": cid,
+            "title": str(chat.get("title") or chat.get("username") or cid),
+            "username": chat.get("username") or None,
+        }
+        return True, info, "OK"
     except Exception as exc:
         return False, None, f"{type(exc).__name__}: {exc}"
 

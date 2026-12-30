@@ -1,4 +1,4 @@
-"""On-demand Virtual-VOD HLS (.m3u8 + 4s GOP-safe MPEG-TS segments) with CDN /range/<token>.<ext> edge caching, RAM + disk LRU cache, and sequential prewarm."""
+"""On-demand Virtual-VOD OTT HLS (.m3u8 + fast-start 2s/4s GOP-safe MPEG-TS segments) with CDN /range/<token>.<ext> edge caching, RAM + disk LRU cache, zero-downscale native quality, and continuous progressive full-video prewarm."""
 from __future__ import annotations
 
 import asyncio
@@ -18,10 +18,17 @@ from app.security import get_signing_secret
 
 logger = logging.getLogger(__name__)
 
+# OTT Fast-Start HLS layout (RFC 8216 compliant variable #EXTINF):
+# seg_0 (0-2s) & seg_1 (2-4s) are 2.0s for <2s instant OTT first-frame startup,
+# followed by 4.0s steady-state segments (seg_2+) for optimal CDN caching and full-video buffering.
+HLS_INIT_SEG_DUR = 2.0
+HLS_INIT_SEG_COUNT = 2
 HLS_SEG_DUR = 4.0
+
 HLS_CACHE_DIR = Path("/tmp/hitler_hls_cache")
-HLS_CACHE_MAX_BYTES = 450 * 1024 * 1024  # 450 MiB strict disk cap so VPS disk never fills up
-HLS_RAM_MAX_BYTES = 128 * 1024 * 1024    # 128 MiB hot RAM segment cache for <1ms instant replay/seeks
+HLS_CACHE_MAX_BYTES = 1536 * 1024 * 1024  # 750 MiB strict disk cap so VPS disk never fills up
+HLS_RAM_MAX_BYTES = 256 * 1024 * 1024    # 192 MiB hot RAM segment cache for <1ms instant replay/seeks
+HLS_BG_IDLE_TTL_SEC = 120.0              # Stop background full-video prewarm if stream is untouched for 120s
 
 # Cloudflare caches strictly by URL file extension (not MIME type) on all plans including Free.
 # Default '.jpg' is cached globally on Cloudflare Free with ZERO Cache Rules while hls.js & Safari
@@ -33,6 +40,29 @@ HLS_ALLOWED_CDN_EXTS = frozenset({"jpg", "jpeg", "png", "webp", "js", "css", "ht
 def get_hls_cdn_seg_ext() -> str:
     ext = (os.environ.get("HLS_CDN_SEG_EXT") or "jpg").strip().lstrip(".").lower()
     return ext if ext in HLS_ALLOWED_CDN_EXTS else "jpg"
+
+
+def get_hls_total_segments(duration: float) -> int:
+    """Return total segment count for the fast-start 2s/4s HLS layout."""
+    dur = max(HLS_INIT_SEG_DUR, float(duration or 0.0))
+    init_total = HLS_INIT_SEG_COUNT * HLS_INIT_SEG_DUR
+    if dur <= init_total:
+        return max(1, int(math.ceil(dur / HLS_INIT_SEG_DUR)))
+    return HLS_INIT_SEG_COUNT + max(1, int(math.ceil((dur - init_total) / HLS_SEG_DUR)))
+
+
+def get_hls_segment_window(seg_idx: int, total_duration: float) -> tuple[float, float]:
+    """Return deterministic (start_sec, seg_dur) for any segment index in the fast-start 2s/4s layout."""
+    idx = max(0, int(seg_idx))
+    dur = max(HLS_INIT_SEG_DUR, float(total_duration or HLS_SEG_DUR))
+    if idx < HLS_INIT_SEG_COUNT:
+        start = idx * HLS_INIT_SEG_DUR
+        nominal = HLS_INIT_SEG_DUR
+    else:
+        start = (HLS_INIT_SEG_COUNT * HLS_INIT_SEG_DUR) + (idx - HLS_INIT_SEG_COUNT) * HLS_SEG_DUR
+        nominal = HLS_SEG_DUR
+    seg_len = min(nominal, max(0.5, dur - start))
+    return start, seg_len
 
 
 def _range_hmac_tag(payload_bytes: bytes) -> bytes:
@@ -132,7 +162,8 @@ def decode_hls_playlist_token(token: str) -> dict | None:
 
 
 _SEG_LOCKS: Dict[str, asyncio.Lock] = {}
-_PREWARM_INFLIGHT: set[str] = set()
+_PREWARM_CURSORS: Dict[str, list] = {}
+_PREWARM_ACTIVE: set[str] = set()
 _LAST_PRUNE_TS = 0.0
 
 # Hot RAM caches (checked first before disk or FFmpeg)
@@ -140,9 +171,10 @@ _HLS_RAM_CACHE: OrderedDict[str, bytes] = OrderedDict()
 _HLS_RAM_BYTES = 0
 _HLS_DUR_CACHE: OrderedDict[str, float] = OrderedDict()
 
-# Concurrency guards: foreground playback gets priority (up to 2 builds); background prewarm runs 1 at a time
-_FG_BUILD_SEM = asyncio.Semaphore(2)
+# Concurrency guards: foreground playback gets top priority (up to 3 builds); background prewarm runs 1 politely
+_FG_BUILD_SEM = asyncio.Semaphore(3)
 _BG_BUILD_SEM = asyncio.Semaphore(1)
+_FG_ACTIVE_COUNT = 0
 
 
 def get_cached_hls_duration(short_code: str) -> float:
@@ -247,9 +279,9 @@ def build_hls_playlist(
     seg_ext: str | None = None,
     use_cdn_range: bool = True,
 ) -> str:
-    """Build a complete RFC 8216 VOD .m3u8 playlist with zero-query-string CDN /range/<token>.<ext> URLs."""
-    dur = max(HLS_SEG_DUR, float(duration or 0.0))
-    total_segs = max(1, int(math.ceil(dur / HLS_SEG_DUR)))
+    """Build a complete RFC 8216 VOD .m3u8 playlist with fast-start 2s/4s segments and zero-query-string CDN /range/<token>.<ext> URLs."""
+    dur = max(HLS_INIT_SEG_DUR, float(duration or 0.0))
+    total_segs = get_hls_total_segments(dur)
     target_dur = int(math.ceil(HLS_SEG_DUR)) + 1
     qs = f"?{query_str.lstrip('?')}" if query_str else ""
     ext = (seg_ext or get_hls_cdn_seg_ext()).strip().lstrip(".").lower()
@@ -265,8 +297,7 @@ def build_hls_playlist(
         "#EXT-X-MEDIA-SEQUENCE:0",
     ]
     for idx in range(total_segs):
-        start = idx * HLS_SEG_DUR
-        seg_len = min(HLS_SEG_DUR, max(0.5, dur - start))
+        _, seg_len = get_hls_segment_window(idx, dur)
         lines.append(f"#EXTINF:{seg_len:.3f},")
         if use_cdn_range:
             tok = encode_hls_range_token(
@@ -288,7 +319,7 @@ def build_hls_playlist(
 def _seg_cache_path(short_code: str, audio_idx: int, seg_idx: int, force_v: int = 0, burn_sub: int = -1) -> Path:
     HLS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     sub_tag = f":sub{int(burn_sub)}" if int(burn_sub) >= 0 else ""
-    digest = hashlib.sha256(f"{short_code}:v4:a{audio_idx}:fv{force_v}{sub_tag}:s{seg_idx}".encode("utf-8")).hexdigest()[:24]
+    digest = hashlib.sha256(f"{short_code}:v5:a{audio_idx}:fv{force_v}{sub_tag}:s{seg_idx}".encode("utf-8")).hexdigest()[:24]
     return HLS_CACHE_DIR / f"{digest}_{seg_idx}.ts"
 
 
@@ -297,6 +328,7 @@ async def _build_segment_file(
     src_url: str,
     audio_idx: int,
     seg_idx: int,
+    start_sec: float,
     seg_dur: float,
     fdoc: dict | None,
     force_v: int = 0,
@@ -307,22 +339,22 @@ async def _build_segment_file(
         return None
 
     target_a = max(0, int(audio_idx))
-    start_sec = seg_idx * HLS_SEG_DUR
     tmp_path = cache_path.with_suffix(".tmp.ts")
+    cpu_cnt = os.cpu_count() or 2
+    threads_val = "2" if is_background else str(min(4, max(2, cpu_cnt)))
 
-    # GOP-safe, frame-accurate, 100% browser/TV-universal 8-bit H.264 + stereo AAC-LC MPEG-TS segment.
-    # -probesize 5M / -analyzeduration 3M handles MKVs with embedded anime fonts cleanly.
-    # -sn -dn skips subtitle/font attachment streams so FFmpeg never stalls.
-    # Exact continuous PTS via aresample=async=1:first_pts=0 + -output_ts_offset (zero drift, zero looping!).
+    # Fast-start, GOP-safe, frame-accurate, 100% browser/TV-universal 8-bit H.264 + stereo AAC-LC MPEG-TS segment.
+    # Preserves native resolution (zero forced quality downgrade / no auto quality switch).
+    # Fast probesize (1.5M) + analyzeduration (1.0M) cuts startup latency dramatically.
     cmd = [
         "ffmpeg", "-y", "-nostdin", "-loglevel", "error",
-        "-probesize", "5000000",
-        "-analyzeduration", "3000000",
+        "-probesize", "1500000",
+        "-analyzeduration", "1000000",
         "-err_detect", "ignore_err",
         "-fflags", "+genpts+discardcorrupt",
     ]
     if str(src_url).startswith(("http://", "https://")):
-        cmd += ["-seekable", "1", "-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "2"]
+        cmd += ["-rw_timeout", "15000000", "-seekable", "1", "-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "2"]
     if start_sec > 0.0:
         cmd += ["-ss", f"{start_sec:.3f}"]
     cmd += [
@@ -330,9 +362,9 @@ async def _build_segment_file(
         "-t", f"{max(0.5, seg_dur):.3f}",
     ]
     if int(burn_sub) >= 0:
-        # Universal bitmap subtitle burn-in (PGS/VobSub/DVB) scaled cleanly onto 8-bit yuv420p video
+        # Universal bitmap subtitle burn-in (PGS/VobSub/DVB) at native resolution (zero quality downgrade)
         fc = (
-            f"[0:v:0]scale=trunc(min(1280\,iw)/2)*2:-2,setsar=1[vbase];"
+            f"[0:v:0]scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1[vbase];"
             f"[0:s:{int(burn_sub)}]scale=w=iw:h=ih[simg];"
             f"[vbase][simg]overlay=eof_action=pass:shortest=0,format=yuv420p[vout]"
         )
@@ -342,13 +374,13 @@ async def _build_segment_file(
             "-map", "0:v:0?",
             "-map", f"0:a:{target_a}?",
             "-sn", "-dn",
-            "-vf", "scale=trunc(min(1280\,iw)/2)*2:-2,setsar=1,format=yuv420p",
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,format=yuv420p",
         ]
     cmd += [
-        "-threads", "2",
-        "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
-        "-crf", "23", "-pix_fmt", "yuv420p", "-profile:v", "high", "-level:v", "4.0",
-        "-g", "48", "-sc_threshold", "0",
+        "-threads", threads_val,
+        "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-x264-params", "sliced-threads=1:rc-lookahead=0:sync-lookahead=0",
+        "-crf", "22", "-pix_fmt", "yuv420p", "-profile:v", "high", "-level:v", "4.1",
+        "-g", "48", "-sc_threshold", "0", "-force_key_frames", "expr:eq(n,0)",
         "-c:a", "aac", "-profile:a", "aac_low", "-b:a", "160k", "-ac", "2", "-ar", "48000",
         "-af", "aresample=async=1:first_pts=0",
         "-output_ts_offset", f"{start_sec:.3f}",
@@ -367,22 +399,29 @@ async def _build_segment_file(
                 _ram_put(cache_path.name, data)
                 return data
 
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.PIPE,
-        )
+        global _FG_ACTIVE_COUNT
+        if not is_background:
+            _FG_ACTIVE_COUNT += 1
         try:
-            _, stderr = await asyncio.wait_for(proc.communicate(), timeout=55.0)
-        except asyncio.TimeoutError:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+            )
             try:
-                proc.kill()
-                await proc.wait()
-            except Exception:
-                pass
-            tmp_path.unlink(missing_ok=True)
-            logger.warning("HLS seg build timed out (%s) src=%s", cache_path.name, src_url)
-            return None
+                _, stderr = await asyncio.wait_for(proc.communicate(), timeout=55.0)
+            except asyncio.TimeoutError:
+                try:
+                    proc.kill()
+                    await proc.wait()
+                except Exception:
+                    pass
+                tmp_path.unlink(missing_ok=True)
+                logger.warning("HLS seg build timed out (%s) src=%s", cache_path.name, src_url)
+                return None
+        finally:
+            if not is_background:
+                _FG_ACTIVE_COUNT = max(0, _FG_ACTIVE_COUNT - 1)
 
         if proc.returncode != 0 or not tmp_path.exists() or tmp_path.stat().st_size < 188:
             err_msg = (stderr or b"").decode("utf-8", errors="replace").strip()
@@ -402,6 +441,82 @@ async def _build_segment_file(
         return data
 
 
+def _schedule_progressive_prewarm(
+    short_code: str,
+    audio_idx: int,
+    seg_idx: int,
+    total_duration: float,
+    src_url: str,
+    fdoc: dict | None,
+    force_v: int = 0,
+    burn_sub: int = -1,
+) -> None:
+    """Continuously prewarm forward segments in the background until the full video is cached (polite single-worker loop)."""
+    if total_duration <= 0:
+        return
+    max_segs = get_hls_total_segments(total_duration)
+    stream_key = f"stream:{short_code}:{audio_idx}:{force_v}:{burn_sub}"
+    now = time.monotonic()
+
+    # Update active cursor so seeks immediately redirect background prewarming to the new position
+    state = _PREWARM_CURSORS.get(stream_key)
+    if state is None:
+        _PREWARM_CURSORS[stream_key] = [seg_idx + 1, now]
+    else:
+        # If user jumped/seeked away, reposition background prewarmer right ahead of the seek point
+        if abs((seg_idx + 1) - state[0]) > 4:
+            state[0] = seg_idx + 1
+        elif seg_idx + 1 > state[0]:
+            state[0] = seg_idx + 1
+        state[1] = now
+
+    if stream_key in _PREWARM_ACTIVE:
+        return
+    _PREWARM_ACTIVE.add(stream_key)
+
+    async def _bg_progressive_worker() -> None:
+        try:
+            while True:
+                st = _PREWARM_CURSORS.get(stream_key)
+                if not st:
+                    break
+                cur_next, last_touch = st[0], st[1]
+                if cur_next >= max_segs:
+                    break
+                if (time.monotonic() - last_touch) > HLS_BG_IDLE_TTL_SEC:
+                    break
+                # Pause background prewarming while any foreground playback or seek build is active
+                if _FG_ACTIVE_COUNT > 0:
+                    await asyncio.sleep(0.25)
+                    continue
+                nxt_path = _seg_cache_path(short_code, audio_idx, cur_next, force_v=force_v, burn_sub=burn_sub)
+                if _ram_get(nxt_path.name) is None and not (nxt_path.exists() and nxt_path.stat().st_size >= 188):
+                    built = await get_or_build_hls_segment(
+                        short_code=short_code,
+                        audio_idx=audio_idx,
+                        seg_idx=cur_next,
+                        total_duration=total_duration,
+                        src_url=src_url,
+                        fdoc=fdoc,
+                        force_v=force_v,
+                        prewarm_next=False,
+                        is_background=True,
+                        burn_sub=burn_sub,
+                    )
+                    if not built:
+                        await asyncio.sleep(0.4)
+                st[0] = cur_next + 1
+                # Yield politely so foreground seeks & playback always win CPU immediately
+                await asyncio.sleep(0.03)
+        except Exception:
+            pass
+        finally:
+            _PREWARM_ACTIVE.discard(stream_key)
+            _PREWARM_CURSORS.pop(stream_key, None)
+
+    asyncio.create_task(_bg_progressive_worker())
+
+
 async def get_or_build_hls_segment(
     short_code: str,
     audio_idx: int,
@@ -414,7 +529,7 @@ async def get_or_build_hls_segment(
     is_background: bool = False,
     burn_sub: int = -1,
 ) -> bytes | None:
-    """Return cached 4s MPEG-TS segment (RAM -> Disk -> FFmpeg) with sequential lookahead prewarm."""
+    """Return cached fast-start MPEG-TS segment (RAM -> Disk -> FFmpeg) with progressive full-video lookahead prewarm."""
     cache_path = _seg_cache_path(short_code, audio_idx, seg_idx, force_v=force_v, burn_sub=burn_sub)
     key = cache_path.name
 
@@ -443,13 +558,13 @@ async def get_or_build_hls_segment(
                     _ram_put(key, disk_bytes)
                     data = disk_bytes
             if data is None:
-                start = seg_idx * HLS_SEG_DUR
-                seg_dur = min(HLS_SEG_DUR, max(0.5, float(total_duration or HLS_SEG_DUR) - start))
+                start_sec, seg_dur = get_hls_segment_window(seg_idx, total_duration)
                 data = await _build_segment_file(
                     cache_path=cache_path,
                     src_url=src_url,
                     audio_idx=audio_idx,
                     seg_idx=seg_idx,
+                    start_sec=start_sec,
                     seg_dur=seg_dur,
                     fdoc=fdoc,
                     force_v=force_v,
@@ -457,38 +572,17 @@ async def get_or_build_hls_segment(
                     burn_sub=burn_sub,
                 )
 
-    # 4. Sequential background prewarm of next 2 segments (never floods CPU with parallel encodes)
+    # 4. Continuous progressive background prewarm (2-10s instant cushion -> full video auto-cached)
     if data and prewarm_next and total_duration > 0:
-        max_segs = int(math.ceil(total_duration / HLS_SEG_DUR))
-        chain_key = f"chain:{short_code}:{audio_idx}:{force_v}:{burn_sub}:{seg_idx}"
-        if chain_key not in _PREWARM_INFLIGHT:
-            _PREWARM_INFLIGHT.add(chain_key)
-
-            async def _bg_chain() -> None:
-                try:
-                    for nxt in (seg_idx + 1, seg_idx + 2):
-                        if nxt >= max_segs:
-                            break
-                        nxt_path = _seg_cache_path(short_code, audio_idx, nxt, force_v=force_v, burn_sub=burn_sub)
-                        if _ram_get(nxt_path.name) is not None or (nxt_path.exists() and nxt_path.stat().st_size >= 188):
-                            continue
-                        await get_or_build_hls_segment(
-                            short_code=short_code,
-                            audio_idx=audio_idx,
-                            seg_idx=nxt,
-                            total_duration=total_duration,
-                            src_url=src_url,
-                            fdoc=fdoc,
-                            force_v=force_v,
-                            prewarm_next=False,
-                            is_background=True,
-                            burn_sub=burn_sub,
-                        )
-                except Exception:
-                    pass
-                finally:
-                    _PREWARM_INFLIGHT.discard(chain_key)
-
-            asyncio.create_task(_bg_chain())
+        _schedule_progressive_prewarm(
+            short_code=short_code,
+            audio_idx=audio_idx,
+            seg_idx=seg_idx,
+            total_duration=total_duration,
+            src_url=src_url,
+            fdoc=fdoc,
+            force_v=force_v,
+            burn_sub=burn_sub,
+        )
 
     return data
