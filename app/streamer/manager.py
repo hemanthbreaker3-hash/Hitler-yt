@@ -127,6 +127,7 @@ class SessionManager:
         await self._rebuild_proxy_workers()
 
         self._started = True
+        asyncio.create_task(self._warm_all_client_peers())
         if self.proxies:
             asyncio.create_task(self._startup_prune_and_rotate())
         logger.info(
@@ -135,6 +136,104 @@ class SessionManager:
             len(self.helper_bots),
         )
 
+
+
+    async def _warm_client_peers(self, client: Client, is_user: bool = False, chat_ids: list[int] | None = None) -> None:
+        """Populate in_memory cbgram peer cache on startup so private -100... channels never fail with Peer id invalid."""
+        if not client or not getattr(client, "is_connected", False):
+            return
+        if is_user:
+            try:
+                async for _ in client.get_dialogs(limit=250):
+                    pass
+                logger.info("Warmed user session peer cache via get_dialogs")
+            except Exception as exc:
+                logger.debug("User session get_dialogs warm-up skipped: %s", exc)
+            return
+
+        # Bot clients: resolve public @usernames via Bot API getChat + warm MTProto peer cache for known channels
+        targets = list(chat_ids or [])
+        if settings.CHANNEL_ID and int(settings.CHANNEL_ID) not in targets:
+            targets.insert(0, int(settings.CHANNEL_ID))
+        for cid in targets[:25]:
+            try:
+                await asyncio.wait_for(client.get_chat(cid), timeout=3.0)
+                continue
+            except Exception:
+                pass
+            try:
+                from app.utils.button_build import tg_bot_api_call
+                tok = getattr(client, "_bot_api_token", None) or getattr(client, "bot_token", None) or settings.BOT_TOKEN
+                if tok:
+                    d_chat = await tg_bot_api_call(tok, "getChat", {"chat_id": cid}, http_method="GET", timeout=4.0)
+                    uname = (d_chat.get("result") or {}).get("username") if d_chat.get("ok") else None
+                    if uname:
+                        await asyncio.wait_for(client.get_chat(f"@{str(uname).lstrip('@')}"), timeout=3.0)
+                        continue
+            except Exception:
+                pass
+            if int(cid) < -1000000000000:
+                try:
+                    raw_cid = int(str(int(cid))[4:])
+                    from cbgram.raw.functions.channels import GetChannels
+                    from cbgram.raw.types import InputChannel
+                    res = await asyncio.wait_for(
+                        client.invoke(GetChannels(id=[InputChannel(channel_id=raw_cid, access_hash=0)])),
+                        timeout=3.0,
+                    )
+                    for ch in (getattr(res, "chats", None) or []):
+                        ah = getattr(ch, "access_hash", None)
+                        if ah is not None and hasattr(client, "storage") and hasattr(client.storage, "update_peers"):
+                            await client.storage.update_peers([(int(cid), ah, "channel", None, None)])
+                except Exception:
+                    pass
+
+    async def _warm_all_client_peers(self) -> None:
+        """Background startup peer-cache warm-up across all bots and user sessions."""
+        try:
+            chat_ids: list[int] = []
+            seen: set[int] = set()
+            if settings.CHANNEL_ID:
+                try:
+                    c0 = int(settings.CHANNEL_ID)
+                    seen.add(c0)
+                    chat_ids.append(c0)
+                except (TypeError, ValueError):
+                    pass
+            try:
+                cursor = db.files.find(
+                    {},
+                    {"chat_id": 1, "storage_chat_id": 1},
+                ).sort("_id", -1).limit(80)
+                async for doc in cursor:
+                    for key in ("storage_chat_id", "chat_id"):
+                        val = doc.get(key)
+                        if val is None:
+                            continue
+                        try:
+                            iv = int(val)
+                        except (TypeError, ValueError):
+                            continue
+                        if iv < 0 and iv not in seen:
+                            seen.add(iv)
+                            chat_ids.append(iv)
+                            if len(chat_ids) >= 25:
+                                break
+                    if len(chat_ids) >= 25:
+                        break
+            except Exception:
+                pass
+
+            tasks = []
+            for c in list(self.clients):
+                if c is None or not getattr(c, "is_connected", False):
+                    continue
+                is_u = not bool(getattr(c, "bot_token", None))
+                tasks.append(self._warm_client_peers(c, is_user=is_u, chat_ids=chat_ids))
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+        except Exception as exc:
+            logger.debug("Peer warm-up skipped: %s", exc)
 
     def _next_proxy(self) -> Optional[dict]:
         if not self.proxies:

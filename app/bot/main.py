@@ -1797,8 +1797,9 @@ async def handle_genlink_command(client, message: Message, fallback_username: st
         await files_col.insert_one(doc)
     # Invalidate in-memory FileStore cache so the deep link immediately serves the updated content.
     try:
-        if "_fs_file_cache" in globals() and isinstance(_fs_file_cache, dict):
-            _fs_file_cache.pop(short_code, None)
+        _fsc = globals().get("_fs_file_cache")
+        if isinstance(_fsc, dict):
+            _fsc.pop(short_code, None)
     except Exception:
         pass
 
@@ -2127,8 +2128,9 @@ async def handle_filestore_batch_command(client, message: Message, fallback_user
                 doc["storage_message_id"] = storage_message_id
             await files_col.insert_one(doc)
         try:
-            if "_fs_file_cache" in globals() and isinstance(_fs_file_cache, dict):
-                _fs_file_cache.pop(sc, None)
+            _fsc = globals().get("_fs_file_cache")
+            if isinstance(_fsc, dict):
+                _fsc.pop(sc, None)
         except Exception:
             pass
         codes.append(sc)

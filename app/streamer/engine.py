@@ -33,6 +33,7 @@ MEDIA_TARGET_CACHE_TTL = 1800
 # Maps (target_chat, target_msg, file_id) -> (list[(Client, msg)], expires_at, live_client_count)
 _resolved_media_pools: dict[tuple, tuple[list[tuple[Client, object]], float, int]] = {}
 _chat_usernames_cache: dict[int, str] = {}
+_DIALOG_WARMED_CLIENTS: set[int] = set()
 _resolved_media_lock = asyncio.Lock()
 _resolution_locks: dict[tuple, asyncio.Lock] = {}
 
@@ -42,6 +43,7 @@ _HOT_CHUNK_TTL = 900.0
 _hot_chunk_cache: OrderedDict[tuple, tuple[bytes, float]] = OrderedDict()
 _hot_chunk_lock = asyncio.Lock()
 _hot_chunk_inflight: dict[tuple, asyncio.Future] = {}
+_BG_PREFETCH_SEM = asyncio.Semaphore(8)
 
 
 def _target_cache_key(target) -> str:
@@ -223,6 +225,20 @@ async def _resolve_public_username(clients: list[Client], chat_id: int | None) -
     cached = _chat_usernames_cache.get(int(chat_id))
     if cached:
         return cached
+    # Try official Telegram Bot API getChat first (works even with cold in_memory MTProto peer cache)
+    try:
+        from app.database.connection import settings as _st
+        from app.utils.button_build import tg_bot_api_call
+        if getattr(_st, "BOT_TOKEN", None):
+            d_chat = await tg_bot_api_call(_st.BOT_TOKEN, "getChat", {"chat_id": int(chat_id)}, http_method="GET", timeout=3.5)
+            uname = (d_chat.get("result") or {}).get("username") if d_chat.get("ok") else None
+            if uname:
+                if len(_chat_usernames_cache) > 2000:
+                    _chat_usernames_cache.clear()
+                _chat_usernames_cache[int(chat_id)] = str(uname).lstrip("@")
+                return _chat_usernames_cache[int(chat_id)]
+    except Exception:
+        pass
     for c in clients:
         if not c or not getattr(c, "is_connected", True):
             continue
@@ -232,8 +248,8 @@ async def _resolve_public_username(clients: list[Client], chat_id: int | None) -
             if uname:
                 if len(_chat_usernames_cache) > 2000:
                     _chat_usernames_cache.clear()
-                _chat_usernames_cache[int(chat_id)] = str(uname)
-                return str(uname)
+                _chat_usernames_cache[int(chat_id)] = str(uname).lstrip("@")
+                return _chat_usernames_cache[int(chat_id)]
         except Exception:
             continue
     return None
@@ -270,8 +286,16 @@ async def _resolve_message(client: Client, chat_id: int | None, message_id: int 
         if chat_id and chat_id < 0:
             try:
                 if chat_username:
-                    await client.get_chat(chat_username)
+                    await client.get_chat(f"@{str(chat_username).lstrip('@')}")
                 else:
+                    # For user sessions, a one-shot get_dialogs populates all private channel/group access hashes
+                    if not getattr(client, "bot_token", None) and id(client) not in _DIALOG_WARMED_CLIENTS:
+                        _DIALOG_WARMED_CLIENTS.add(id(client))
+                        try:
+                            async for _ in client.get_dialogs(limit=200):
+                                pass
+                        except Exception:
+                            pass
                     try:
                         await client.get_chat(chat_id)
                     except Exception:
@@ -379,11 +403,11 @@ async def _acquire_media_target(
                 msg = None
                 if storage_chat_id and storage_message_id:
                     msg = await asyncio.wait_for(
-                        _resolve_message(client, storage_chat_id, storage_message_id, chat_username=storage_uname), timeout=2.0
+                        _resolve_message(client, storage_chat_id, storage_message_id, chat_username=storage_uname), timeout=5.0
                     )
                 if msg is None:
                     msg = await asyncio.wait_for(
-                        _resolve_message(client, chat_id, message_id, chat_username=source_uname), timeout=2.0
+                        _resolve_message(client, chat_id, message_id, chat_username=source_uname), timeout=5.0
                     )
                 if msg is not None:
                     return (client, msg)
@@ -593,7 +617,20 @@ async def _fetch_chunk_resilient(
         except Exception as exc:
             _record_client_latency(client, (time.monotonic() - _t0) * 1000.0, failed=True)
             last_exc = exc
-            is_flood = "flood" in type(exc).__name__.lower() or "flood_wait" in str(exc).lower()
+            err_str_low = str(exc).lower()
+            is_flood = "flood" in type(exc).__name__.lower() or "flood_wait" in err_str_low
+            if ("file_reference" in err_str_low or "file reference" in err_str_low) and not isinstance(target, str):
+                _t_cid = getattr(getattr(target, "chat", None), "id", None)
+                _t_mid = getattr(target, "id", None)
+                if _t_cid and _t_mid:
+                    try:
+                        fresh_msg = await asyncio.wait_for(_resolve_message(client, _t_cid, _t_mid), timeout=5.0)
+                        if fresh_msg is not None:
+                            pairs[(preferred_idx + attempt) % num_pairs] = (client, fresh_msg)
+                            logger.info("Refreshed expired FILE_REFERENCE for %s/%s mid-stream", _t_cid, _t_mid)
+                            continue
+                    except Exception:
+                        pass
             if not is_flood and getattr(client, "_assigned_proxy", None) is not None:
                 try:
                     from app.streamer.manager import session_manager as _sm

@@ -172,7 +172,7 @@ _HLS_RAM_BYTES = 0
 _HLS_DUR_CACHE: OrderedDict[str, float] = OrderedDict()
 
 # Concurrency guards: foreground playback gets top priority (up to 3 builds); background prewarm runs 1 politely
-_FG_BUILD_SEM = asyncio.Semaphore(3)
+_FG_BUILD_SEM = asyncio.Semaphore(4)
 _BG_BUILD_SEM = asyncio.Semaphore(1)
 _FG_ACTIVE_COUNT = 0
 
@@ -343,13 +343,28 @@ async def _build_segment_file(
     cpu_cnt = os.cpu_count() or 2
     threads_val = "2" if is_background else str(min(4, max(2, cpu_cnt)))
 
-    # Fast-start, GOP-safe, frame-accurate, 100% browser/TV-universal 8-bit H.264 + stereo AAC-LC MPEG-TS segment.
+    # Inspect probed video metadata for interlaced / 4K-level / TV-universal normalization
+    tinfo = (fdoc or {}).get("tracks_info") or {}
+    vtracks = tinfo.get("video_tracks") or []
+    v0 = (vtracks[0] if vtracks else {}) or {}
+    v_height = int(v0.get("height") or 0)
+    v_width = int(v0.get("width") or 0)
+    v_is_4k = bool(v_height > 1100 or v_width > 2000)
+    v_is_interlaced = bool(v0.get("is_interlaced")) or str(v0.get("field_order") or "").lower() in ("tt", "bb", "tb", "bt")
+    h264_level = "5.1" if v_is_4k else "4.2"
+    vbv_maxrate = "18000k" if v_is_4k else "8500k"
+    vbv_bufsize = "36000k" if v_is_4k else "17000k"
+    deint_prefix = "yadif=mode=0:parity=-1:deint=1," if v_is_interlaced else ""
+
+    # Fast-start, GOP-safe, frame-accurate, 100% browser & Smart-TV-universal 8-bit H.264 + stereo AAC-LC MPEG-TS segment.
     # Preserves native resolution (zero forced quality downgrade / no auto quality switch).
-    # Fast probesize (1.5M) + analyzeduration (1.0M) cuts startup latency dramatically.
+    # Handles ALL video codecs (H.264 8/10-bit, HEVC/HDR, AV1, VP9, MPEG-4, VC-1, WMV, interlaced),
+    # ALL audio codecs (AC3, EAC3, DTS, TrueHD, Opus, FLAC, Vorbis, PCM, 5.1/7.1 surround with crisp dialogue downmix),
+    # and skips embedded cover art via capital-V (0:V:0).
     cmd = [
         "ffmpeg", "-y", "-nostdin", "-loglevel", "error",
-        "-probesize", "1500000",
-        "-analyzeduration", "1000000",
+        "-probesize", "3000000",
+        "-analyzeduration", "1500000",
         "-err_detect", "ignore_err",
         "-fflags", "+genpts+discardcorrupt",
     ]
@@ -362,27 +377,29 @@ async def _build_segment_file(
         "-t", f"{max(0.5, seg_dur):.3f}",
     ]
     if int(burn_sub) >= 0:
-        # Universal bitmap subtitle burn-in (PGS/VobSub/DVB) at native resolution (zero quality downgrade)
+        # Universal bitmap subtitle burn-in (PGS/VobSub/DVB) properly scaled to match native video frame via scale2ref
         fc = (
-            f"[0:v:0]scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1[vbase];"
-            f"[0:s:{int(burn_sub)}]scale=w=iw:h=ih[simg];"
-            f"[vbase][simg]overlay=eof_action=pass:shortest=0,format=yuv420p[vout]"
+            f"[0:V:0]{deint_prefix}scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1[vbase];"
+            f"[0:s:{int(burn_sub)}][vbase]scale2ref[sscaled][vref];"
+            f"[vref][sscaled]overlay=eof_action=pass:shortest=0,format=yuv420p[vout]"
         )
         cmd += ["-filter_complex", fc, "-map", "[vout]", "-map", f"0:a:{target_a}?", "-dn"]
     else:
         cmd += [
-            "-map", "0:v:0?",
+            "-map", "0:V:0?",
             "-map", f"0:a:{target_a}?",
             "-sn", "-dn",
-            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,format=yuv420p",
+            "-vf", f"{deint_prefix}scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,format=yuv420p",
         ]
     cmd += [
         "-threads", threads_val,
         "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-x264-params", "sliced-threads=1:rc-lookahead=0:sync-lookahead=0",
-        "-crf", "22", "-pix_fmt", "yuv420p", "-profile:v", "high", "-level:v", "4.1",
+        "-crf", "23", "-maxrate", vbv_maxrate, "-bufsize", vbv_bufsize,
+        "-pix_fmt", "yuv420p", "-profile:v", "high", "-level:v", h264_level,
+        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
         "-g", "48", "-sc_threshold", "0", "-force_key_frames", "expr:eq(n,0)",
         "-c:a", "aac", "-profile:a", "aac_low", "-b:a", "160k", "-ac", "2", "-ar", "48000",
-        "-af", "aresample=async=1:first_pts=0",
+        "-af", "aformat=sample_fmts=fltp:sample_rates=48000,aresample=async=1:first_pts=0:ocl=stereo:lfe_mix_level=0.5:center_mix_level=0.85",
         "-output_ts_offset", f"{start_sec:.3f}",
         "-muxdelay", "0", "-muxpreload", "0",
         "-max_muxing_queue_size", "2048",

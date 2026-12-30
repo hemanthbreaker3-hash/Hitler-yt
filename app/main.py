@@ -1,3 +1,4 @@
+import hashlib
 from datetime import datetime
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.staticfiles import StaticFiles
@@ -1743,9 +1744,24 @@ def _shift_vtt_timestamps(vtt_text: str, offset_sec: float) -> str:
     return "\n".join(out)
 
 
+_SUB_EXTRACT_LOCKS: dict[str, asyncio.Lock] = {}
+_ASS_OVERRIDE_RE = re.compile(r"\{\\[^}]*\}")
+
+
+def _clean_webvtt_ass_tags(vtt_text: str) -> str:
+    r"""Strip raw ASS/SSA override tags and normalize ASS linebreaks for universal WebVTT rendering."""
+    if not vtt_text:
+        return "WEBVTT\n\n"
+    cleaned = _ASS_OVERRIDE_RE.sub("", vtt_text)
+    cleaned = cleaned.replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ")
+    if "WEBVTT" not in cleaned[:32]:
+        cleaned = "WEBVTT\n\n" + cleaned
+    return cleaned
+
+
 @app.api_route("/api/sub/{short_code}/{track_idx}.vtt", methods=["GET", "HEAD", "OPTIONS"])
 async def api_subtitle_vtt(short_code: str, track_idx: int, request: Request, offset: float = 0.0):
-    """Extract embedded subtitle stream to WebVTT via FFmpeg, cache locally + CDN headers, and support ?offset= sync."""
+    """Extract embedded subtitle stream to clean WebVTT via FFmpeg with single-flight locking, ASS sanitization, and ?offset= sync."""
     if request.method == "OPTIONS":
         return Response(
             status_code=204,
@@ -1763,8 +1779,8 @@ async def api_subtitle_vtt(short_code: str, track_idx: int, request: Request, of
     import shutil
     from app.streamer.security import cdn_headers, verify_stream_token, is_signing_required
 
-    _eff_exp = _token_exp or request.query_params.get("exp") or ""
-    _eff_sig = _token_sig or request.query_params.get("sig") or ""
+    _eff_exp = request.query_params.get("exp") or ""
+    _eff_sig = request.query_params.get("sig") or ""
     if is_signing_required():
         if not verify_stream_token(short_code, _eff_exp, _eff_sig):
             raise HTTPException(status_code=403, detail="Invalid or expired stream token")
@@ -1787,39 +1803,47 @@ async def api_subtitle_vtt(short_code: str, track_idx: int, request: Request, of
     if not shutil.which("ffmpeg"):
         raise HTTPException(status_code=503, detail="ffmpeg not installed on server")
 
-    src_url = f"{_get_local_loopback_origin(request)}/stream/{short_code}"
-    cmd = [
-        "ffmpeg", "-nostdin", "-loglevel", "error",
-        "-probesize", "5000000", "-analyzeduration", "3000000",
-        "-seekable", "1", "-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "2",
-        "-i", src_url,
-        "-map", f"0:s:{track_idx}",
-        "-c:s", "webvtt",
-        "-f", "webvtt",
-        "pipe:1",
-    ]
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=90.0)
-        if proc.returncode != 0 or not stdout:
-            raise HTTPException(status_code=404, detail="Subtitle track unavailable")
-        vtt_text = stdout.decode("utf-8", errors="replace")
-        if "WEBVTT" not in vtt_text[:32]:
-            vtt_text = "WEBVTT\n\n" + vtt_text
+    lock = _SUB_EXTRACT_LOCKS.setdefault(safe_key, asyncio.Lock())
+    async with lock:
+        if os.path.exists(cache_path) and os.path.getsize(cache_path) > 10:
+            with open(cache_path, "r", encoding="utf-8", errors="replace") as f:
+                base_vtt = f.read()
+            out_vtt = _shift_vtt_timestamps(base_vtt, offset_val) if offset_val > 0.05 else base_vtt
+            hdrs = cdn_headers(max_age=86400, s_maxage=86400) if offset_val <= 0.05 else {"Cache-Control": "no-store, no-transform", "Access-Control-Allow-Origin": "*"}
+            return Response(content=out_vtt, media_type="text/vtt; charset=utf-8", headers=hdrs)
+
+        src_url = f"{_get_local_loopback_origin(request)}/stream/{short_code}"
+        cmd = [
+            "ffmpeg", "-nostdin", "-loglevel", "error",
+            "-probesize", "10000000", "-analyzeduration", "5000000",
+            "-seekable", "1", "-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "2",
+            "-i", src_url,
+            "-vn", "-an", "-dn",
+            "-map", f"0:s:{track_idx}",
+            "-c:s", "webvtt",
+            "-f", "webvtt",
+            "pipe:1",
+        ]
         try:
-            with open(cache_path, "w", encoding="utf-8") as f:
-                f.write(vtt_text)
-        except Exception:
-            pass
-        out_vtt = _shift_vtt_timestamps(vtt_text, offset_val) if offset_val > 0.05 else vtt_text
-        hdrs = cdn_headers(max_age=86400, s_maxage=86400) if offset_val <= 0.05 else {"Cache-Control": "no-store, no-transform", "Access-Control-Allow-Origin": "*"}
-        return Response(content=out_vtt, media_type="text/vtt; charset=utf-8", headers=hdrs)
-    except asyncio.TimeoutError:
-        raise HTTPException(status_code=504, detail="Subtitle extraction timed out")
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=90.0)
+            if proc.returncode != 0 or not stdout:
+                raise HTTPException(status_code=404, detail="Subtitle track unavailable or bitmap-only")
+            vtt_text = _clean_webvtt_ass_tags(stdout.decode("utf-8", errors="replace"))
+            try:
+                with open(cache_path, "w", encoding="utf-8") as f:
+                    f.write(vtt_text)
+            except Exception:
+                pass
+            out_vtt = _shift_vtt_timestamps(vtt_text, offset_val) if offset_val > 0.05 else vtt_text
+            hdrs = cdn_headers(max_age=86400, s_maxage=86400) if offset_val <= 0.05 else {"Cache-Control": "no-store, no-transform", "Access-Control-Allow-Origin": "*"}
+            return Response(content=out_vtt, media_type="text/vtt; charset=utf-8", headers=hdrs)
+        except asyncio.TimeoutError:
+            raise HTTPException(status_code=504, detail="Subtitle extraction timed out")
 
 
 @app.get("/api/main-stream/{short_code}")
@@ -1871,7 +1895,11 @@ async def api_main_stream(
         and (any(k in vpix for k in ("10le", "10be", "12le", "444", "422")) or "high 10" in vprof or "4:4:4" in vprof)
     )
     is_bad_hevc_pix = bool(is_hevc and any(k in vpix for k in ("444", "422")))
-    is_legacy_video = bool(re.match(r"^(mpeg1video|mpeg2video|mpeg4|msmpeg4|wmv|flv1|vp6|theora|divx|xvid|vc1|rv40|mjpeg)", vcodec))
+    is_legacy_video = bool(re.match(
+        r"^(mpeg1video|mpeg2video|mpeg4|msmpeg4|wmv|flv1|flashsv|vp6|vp8|vp9|vp09|av1|av01|theora|divx|xvid|vc1|rv10|rv20|rv30|rv40|h263|prores|dnxhd|svq1|svq3|mjpeg)",
+        vcodec,
+    ))
+    is_interlaced_v = bool(v0.get("is_interlaced")) or str(v0.get("field_order") or "").lower() in ("tt", "bb", "tb", "bt")
 
     is_native_container = fname.endswith((".mp4", ".m4v", ".webm")) or (mkv == 1 and fname.endswith(".mkv"))
     is_safe_audio_copy = bool(acodec in ("aac", "mp3") and achannels <= 2)
@@ -1881,6 +1909,7 @@ async def api_main_stream(
         or is_legacy_video
         or is_10bit_or_444_h264
         or is_bad_hevc_pix
+        or is_interlaced_v
         or (hevc == 0 and is_hevc)
     )
 
@@ -1900,36 +1929,43 @@ async def api_main_stream(
     _is_seek = start > 0.5
     cmd = [
         "ffmpeg", "-nostdin", "-loglevel", "error",
-        "-probesize", "262144" if _is_seek else "524288",
-        "-analyzeduration", "300000" if _is_seek else "600000",
+        "-probesize", "1048576" if _is_seek else "2097152",
+        "-analyzeduration", "1000000" if _is_seek else "2000000",
         "-fflags", "+genpts+discardcorrupt+nobuffer+fastseek",
         "-seekable", "1",
         "-reconnect", "1", "-reconnect_streamed", "1",
     ]
     if _is_seek:
         cmd += ["-noaccurate_seek", "-ss", f"{max(0.0, float(start)):.2f}"]
-    cmd += ["-i", src_url, "-map", "0:v:0?"]
+    cmd += ["-i", src_url, "-map", "0:V:0?"]
     if a >= 0:
         cmd += ["-map", f"0:a:{a}?"]
     else:
         cmd += ["-map", "0:a:0?"]
 
     if needs_video_transcode:
+        _deint = "yadif=mode=0:parity=-1:deint=1," if is_interlaced_v else ""
+        _v_h = int(v0.get("height") or 0)
+        _lvl = "5.1" if _v_h > 1100 else "4.2"
         cmd += [
             "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
-            "-crf", "23", "-pix_fmt", "yuv420p", "-profile:v", "high", "-level:v", "4.0",
-            "-vf", "scale='min(1280,iw)':-2",
+            "-crf", "23", "-pix_fmt", "yuv420p", "-profile:v", "high", "-level:v", _lvl,
+            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+            "-vf", f"{_deint}scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,format=yuv420p",
         ]
     else:
         cmd += ["-c:v", "copy"]
         if is_hevc:
             cmd += ["-tag:v", "hvc1"]
 
-    # Zero-CPU audio copy ONLY when already stereo AAC/MP3; otherwise universal stereo AAC-LC
+    # Zero-CPU audio copy ONLY when already stereo AAC/MP3; otherwise universal dialogue-preserving stereo AAC-LC
     if is_safe_audio_copy:
         cmd += ["-c:a", "copy"]
     else:
-        cmd += ["-c:a", "aac", "-profile:a", "aac_low", "-b:a", "160k", "-ac", "2", "-ar", "48000"]
+        cmd += [
+            "-c:a", "aac", "-profile:a", "aac_low", "-b:a", "160k", "-ac", "2", "-ar", "48000",
+            "-af", "aformat=sample_fmts=fltp:sample_rates=48000,aresample=async=1:first_pts=0:ocl=stereo:lfe_mix_level=0.5:center_mix_level=0.85",
+        ]
 
     cmd += [
         "-max_muxing_queue_size", "2048",
@@ -2015,8 +2051,8 @@ async def api_hls_playlist(
     from app.streamer.probe import probe_tracks_from_url
     from app.streamer.security import verify_stream_token, is_signing_required
 
-    _eff_exp = _token_exp or request.query_params.get("exp") or ""
-    _eff_sig = _token_sig or request.query_params.get("sig") or ""
+    _eff_exp = request.query_params.get("exp") or ""
+    _eff_sig = request.query_params.get("sig") or ""
     if is_signing_required():
         if not verify_stream_token(short_code, _eff_exp, _eff_sig):
             raise HTTPException(status_code=403, detail="Invalid or expired stream token")
