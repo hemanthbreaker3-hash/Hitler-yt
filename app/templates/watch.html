@@ -2592,6 +2592,7 @@
           visibility: visible !important;
           pointer-events: auto !important;
         }
+        #playerWrapper.is-buffering .p4u-center-play-btn,
         #playerWrapper.is-playing-now .p4u-center-play-btn {
           opacity: 0 !important;
           visibility: hidden !important;
@@ -2611,11 +2612,11 @@
           position: absolute !important;
           top: auto !important;
           left: auto !important;
-          right: 10px !important;
+          right: 12px !important;
           bottom: 92px !important;
           width: auto !important;
           min-width: 168px !important;
-          max-width: min(290px, calc(100% - 20px)) !important;
+          max-width: min(260px, calc(100% - 24px)) !important;
           max-height: calc(100% - 108px) !important;
           margin: 0 !important;
           padding: 6px !important;
@@ -8498,7 +8499,7 @@ window.__bootMoviPlayer();
       const aTracks = getMoviAudioTracks();
       if (audioBtn) {
         const lbl = activeA ? labelForTrack(activeA, 0, 'audio').replace(/\s*\([^)]*\)$/, '').slice(0, 12) : (aTracks.length ? 'Audio' : 'Audio');
-        const _ac = document.getElementById('v175AudioCode'); const _code3 = String(lbl || 'AUD').replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'AUD'; if (_ac) _ac.textContent = _code3;
+        const _ac = document.getElementById('v175AudioCode'); const _code3 = String(lbl || 'AUD').replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'AUD'; if (_ac && (_code3 !== 'AUD' || !_ac.textContent || _ac.textContent.trim().toUpperCase() === 'AUD')) _ac.textContent = _code3;
         audioBtn.title = 'Audio Track' + (aTracks.length ? ' (' + aTracks.length + ')' : '');
       }
       const activeS = getMoviActiveSubtitleTrack();
@@ -10533,7 +10534,8 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
           if (matchedA >= 0 && matchedA !== vjsAudioIdx) {
             vjsAudioIdx = matchedA;
             if (currentServer === 'server2' && vjsPlayer) {
-              var curPos = Number(vjsPlayer.currentTime() || 0);
+              var liveT = Number(vjsPlayer.currentTime() || 0);
+              var curPos = (liveT > 2) ? liveT : (vjsDesiredResumeAt || 0);
               loadServer2Stream(sc, curPos, vjsAudioIdx);
               return;
             }
@@ -10641,10 +10643,12 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
   }
 
   var vjsHlsWatchdog = null;
+  var vjsDesiredResumeAt = 0;
   function loadServer2Stream(sc, resumeAt, audioIdx) {
     if (!sc) return;
     clearTimeout(vjsHlsWatchdog);
     vjsCurSc = sc;
+    vjsDesiredResumeAt = (isFinite(resumeAt) && resumeAt > 2) ? Number(resumeAt) : 0;
     if (typeof audioIdx === 'number' && audioIdx >= 0) vjsAudioIdx = audioIdx;
     try { fetch('/api/prewarm/' + encodeURIComponent(sc), { method: 'POST', keepalive: true }).catch(function () {}); } catch (_) {}
     var p = ensureVideoJsPlayer();
@@ -10801,9 +10805,11 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
                   }
                 } catch (_) {}
               };
-              mpRes.addEventListener('loadedmetadata', function () { setTimeout(_seekExact, 80); }, { once: true });
-              mpRes.addEventListener('canplay', function () { setTimeout(_seekExact, 120); }, { once: true });
-              mpRes.addEventListener('playing', function () { setTimeout(_seekExact, 260); setTimeout(_seekExact, 700); }, { once: true });
+              mpRes.addEventListener('loadedmetadata', function () { setTimeout(_seekExact, 80); setTimeout(_seekExact, 450); }, { once: true });
+              mpRes.addEventListener('loadeddata', function () { setTimeout(_seekExact, 100); }, { once: true });
+              mpRes.addEventListener('canplay', function () { setTimeout(_seekExact, 120); setTimeout(_seekExact, 600); }, { once: true });
+              mpRes.addEventListener('playing', function () { setTimeout(_seekExact, 260); setTimeout(_seekExact, 900); }, { once: true });
+              setTimeout(function () { if (currentServer === 'server1') { _seekExact(); if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus(); } }, 1600);
             }
           }
         } else if (typeof window.__bootMoviPlayer === 'function') {
