@@ -2474,7 +2474,9 @@
         #v175CustomBar .v175-btn:active { opacity: 0.72; transform: scale(0.94); }
         #v175CustomBar .v175-right #v175FsBtn { display: inline-flex !important; }
         /* Clean, crisp, non-overlapping icons matching screenshot */
-        #v175CustomBar #v175PlayBtn svg { width: 20px !important; height: 20px !important; fill: #fff !important; stroke: none !important; display: block !important; }
+        #v175CustomBar #v175PlayBtn svg { width: 20px !important; height: 20px !important; fill: #fff !important; stroke: none !important; display: block !important; opacity: 1 !important; visibility: visible !important; }
+        #v175CustomBar #v175PlayBtn svg path, #v175CustomBar #v175PlayBtn svg rect { fill: #fff !important; stroke: none !important; opacity: 1 !important; visibility: visible !important; }
+        #v175CustomBar #v175SpeedBtn { font: 700 12px/1 system-ui,-apple-system,sans-serif !important; color: #fff !important; padding: 3px 6px !important; min-width: 28px !important; border-radius: 6px !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; }
         #v175CustomBar #v175MuteBtn svg { width: 20px !important; height: 20px !important; fill: #fff !important; stroke: none !important; display: block !important; }
         #v175CustomBar #v175PipBtn svg { width: 20px !important; height: 20px !important; fill: none !important; stroke: none !important; display: block !important; }
         #v175CustomBar #v175AudioBtn {
@@ -2610,11 +2612,11 @@
           top: auto !important;
           left: auto !important;
           right: 10px !important;
-          bottom: 66px !important;
+          bottom: 92px !important;
           width: auto !important;
           min-width: 168px !important;
           max-width: min(290px, calc(100% - 20px)) !important;
-          max-height: calc(100% - 62px) !important;
+          max-height: calc(100% - 108px) !important;
           margin: 0 !important;
           padding: 6px !important;
           border-radius: 12px !important;
@@ -2670,10 +2672,10 @@
           #playerWrapper:not(:fullscreen):not(:-webkit-full-screen):not(.is-pseudo-fs) .p4u-pop.open,
           #playerWrapper:not(:fullscreen):not(:-webkit-full-screen):not(.is-pseudo-fs) .v175-pop.open {
             right: 8px !important;
-            bottom: 46px !important;
+            bottom: 76px !important;
             min-width: 150px !important;
             max-width: min(240px, calc(100% - 16px)) !important;
-            max-height: calc(100% - 54px) !important;
+            max-height: calc(100% - 90px) !important;
             padding: 5px !important;
           }
           #playerWrapper .p4u-pop button,
@@ -2734,6 +2736,7 @@
             <button type="button" class="v175-btn" id="v175SubBtn" title="Subtitles" aria-label="Subtitles">
               <svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M19 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm-8 7H9.5v-.5h-2v3h2V13H11v1a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v1zm7 0h-1.5v-.5h-2v3h2V13H18v1a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v1z"/></svg>
             </button>
+            <button type="button" class="v175-btn v175-speed-btn" id="v175SpeedBtn" title="Playback Speed" aria-label="Playback Speed">1×</button>
             <button type="button" class="v175-btn" id="v175QualityBtn" title="Switch Quality" aria-label="Quality">
               <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 11 12 6 7 11"/><polyline points="17 17 12 12 7 17"/></svg>
               <span id="v175QualLbl">Auto · {{ _cur_btn_name or 'HD' }}</span>
@@ -2748,7 +2751,6 @@
           <button type="button" id="v175Fwd10Btn"></button>
           <input type="range" id="v175VolRange" min="0" max="1" step="0.05" value="1">
           <button type="button" id="v175FsBtnMobile"></button>
-          <button type="button" id="v175SpeedBtn"></button>
           <button type="button" id="v182BoostBtn"></button>
           <button type="button" id="v175AspectBtn"></button>
         </div>
@@ -2773,7 +2775,7 @@
 
     {% if _wg and (_wg|length > 1 or (_wg[0].buttons is defined and _wg[0].buttons|length > 1)) %}
     <div class="watch-side-card side-eps" id="sideEpsCard" style="margin-top:14px">
-      <div class="side-eps-head"><h3>Episodes / Playlist</h3><button type="button" class="side-eps-expand-btn" id="sideEpsExpandBtn">⤢ Expand</button></div>
+      <div class="side-eps-head"><h3>Episodes / Playlist</h3><button type="button" class="side-eps-expand-btn" id="sideEpsExpandBtn"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:4px"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>Expand</button></div>
       <div class="side-season-bar" id="sideSeasonBar"></div>
       <div class="side-ep-tools">
         <select id="seasonFilter" aria-label="Select season"><option value="all">All Seasons</option></select>
@@ -2791,7 +2793,7 @@
         <span>{{ file.access_count }} views</span>
         {% if title_page and title_page.release_date %}<span>{{ title_page.release_date[:4] }}</span>{% endif %}
         {% if title_page and title_page.rating %}<span>★ {{ title_page.rating }}</span>{% endif %}
-        {% if _cur_group_name %}<span>{{ _cur_group_name }}</span>{% endif %}
+        {% if _cur_group_name and (not title_page or _cur_group_name|lower != title_page.title|lower) %}<span>{{ _cur_group_name }}</span>{% endif %}
         {% if title_page and title_page.languages %}<span>🌐 Languages: {{ title_page.languages|join(', ') }}</span>{% endif %}
         {% if title_page and title_page.genres %}<span>🎭 {{ title_page.genres[:2]|join(', ') }}</span>{% endif %}
       </div>
@@ -2820,7 +2822,7 @@
           <button type="button" class="btn" id="sdlCancelBtn" hidden style="border-color:rgba(239,68,68,.55);color:#fca5a5">✕ Cancel</button>
           <a class="btn btn-green" id="sdlSaveNowBtn" href="#" download hidden>💾 Save File</a>
           <button type="button" class="btn" id="sdlConfirmBtn" hidden>✓ Done Saving (Cleanup)</button>
-          <button type="button" class="btn" id="sdlRetryBtn" hidden>↻ Retry</button>
+          <button type="button" class="btn" id="sdlRetryBtn" hidden><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:6px;flex-shrink:0"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>Retry</button>
         </div>
       </div>
     </div>
@@ -3714,7 +3716,7 @@ function renderSwitchMenu() {
   });
   const reloadBtn = document.createElement('button');
   reloadBtn.type = 'button';
-  reloadBtn.textContent = '↻ Reload HITLER YT Player';
+  reloadBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:6px;flex-shrink:0"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>Reload HITLER YT Player';
   reloadBtn.onclick = (e) => {
     e.stopPropagation();
     swPop.classList.remove('open');
@@ -4267,7 +4269,7 @@ document.addEventListener('click', (e) => {
   if (expandBtn && card) {
     expandBtn.onclick = () => {
       const exp = card.classList.toggle('is-expanded');
-      expandBtn.textContent = exp ? '⤡ Collapse' : '⤢ Expand';
+      expandBtn.innerHTML = exp ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:4px"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>Collapse' : '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:4px"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>Expand';
     };
   }
   search?.addEventListener('input', render);
@@ -8029,11 +8031,13 @@ window.__bootMoviPlayer();
     const paused = isPaused();
     if (playIcon) {
       playIcon.innerHTML = paused
-        ? '<path d="M8 5v14l11-7z"/>'
-        : '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>';
+        ? '<path fill="#ffffff" d="M8 5v14l11-7z"/>'
+        : '<rect fill="#ffffff" x="6" y="4" width="4" height="16" rx="1"/><rect fill="#ffffff" x="14" y="4" width="4" height="16" rx="1"/>';
     }
     if (playBtn) playBtn.setAttribute('aria-label', paused ? 'Play' : 'Pause');
+    if (typeof window.__syncCenterPlayState === 'function') window.__syncCenterPlayState();
   }
+  window.__syncPlayState = syncPlayState;
 
   function syncVolumeState() {
     const mpEl = getMp();
@@ -8078,7 +8082,7 @@ window.__bootMoviPlayer();
   }
 
   function seekToSec(target) {
-    const mpEl = document.getElementById('moviPlayer');
+    const mpEl = getMp();
     if (!mpEl || !isFinite(target)) return;
     target = Math.max(0, lastDuration ? Math.min(lastDuration, target) : target);
     try {
@@ -8639,7 +8643,9 @@ window.__bootMoviPlayer();
     } else if (mpEl.pause) {
       mpEl.pause();
     }
+    syncPlayState();
     setTimeout(syncPlayState, 60);
+    setTimeout(syncPlayState, 220);
   });
   back10Btn?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -10580,6 +10586,10 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       vjsPlayer.on(evName, function () {
         if (currentServer !== 'server2') return;
         emitAdapterEvent(evName);
+        if (evName === 'play' || evName === 'playing' || evName === 'pause' || evName === 'ended') {
+          if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
+          if (typeof window.__syncCenterPlayState === 'function') window.__syncCenterPlayState();
+        }
       });
     });
 
@@ -10635,10 +10645,16 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       }
       if (vjsSubIdx >= 0) applyServer2Subtitle(sc, vjsSubIdx);
       p.play().catch(function () {});
-      if (typeof window.__syncCenterPlayState === 'function') window.__syncCenterPlayState();
+      if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
+    });
+    p.one('canplay', function () {
+      if (currentServer === 'server2' && p.paused()) {
+        p.play().catch(function () {});
+      }
+      if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
     });
     p.play().catch(function () {});
-    // 7.5s Server 2 HLS stall watchdog: if HLS segments fail to start (e.g. slow external download link), switch cleanly to direct range MP4 inside Server 2!
+    // 5.5s Server 2 HLS stall watchdog: if HLS segments fail to start (e.g. slow external download link), switch cleanly to direct range MP4 inside Server 2!
     vjsHlsWatchdog = setTimeout(function () {
       if (currentServer !== 'server2' || progressed || sc !== vjsCurSc) return;
       try {
@@ -10650,12 +10666,12 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
             if (targetSeek > 2) { try { p.currentTime(targetSeek); } catch (_) {} }
             if (vjsSubIdx >= 0) applyServer2Subtitle(sc, vjsSubIdx);
             p.play().catch(function () {});
-            if (typeof window.__syncCenterPlayState === 'function') window.__syncCenterPlayState();
+            if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
           });
           p.play().catch(function () {});
         }
       } catch (_) {}
-    }, 7500);
+    }, 5500);
     loadServer2Tracks(sc);
   }
 
@@ -10685,6 +10701,13 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     }
     updateServerButtonsUI();
 
+    // Auto-close any open player popup menus on server switch
+    try {
+      document.querySelectorAll('#playerWrapper .p4u-pop.open, #playerWrapper .v175-pop.open').forEach(function (pop) {
+        pop.classList.remove('open');
+      });
+    } catch (_) {}
+
     var resumeAt = 0;
     try {
       if (!isBoot) {
@@ -10703,13 +10726,31 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       try {
         var mp1 = document.getElementById('moviPlayer');
         if (mp1) {
+          // Preserve Server 1's currently selected audio track index when switching to Server 2
+          var s1Tracks = (mp1.player && typeof mp1.player.getAudioTracks === 'function')
+            ? mp1.player.getAudioTracks()
+            : (Array.isArray(mp1.audioTracks) ? mp1.audioTracks : []);
+          if (Array.isArray(s1Tracks) && s1Tracks.length) {
+            var actIdx = s1Tracks.findIndex(function (t) { return !!(t && (t.selected || t.active || t.enabled)); });
+            if (actIdx >= 0) savedAudioIdx = actIdx;
+          } else {
+            var codeEl = document.getElementById('v175AudioCode');
+            var codeTxt = (codeEl && codeEl.textContent || '').trim().toLowerCase();
+            if (codeTxt && vjsAudioTracks.length) {
+              var mIdx = vjsAudioTracks.findIndex(function (t) {
+                var lbl = ((t.label || '') + ' ' + (t.language || '')).toLowerCase();
+                return lbl.indexOf(codeTxt) !== -1;
+              });
+              if (mIdx >= 0) savedAudioIdx = mIdx;
+            }
+          }
           if (typeof mp1.pause === 'function') mp1.pause();
           mp1.removeAttribute('src');
         }
       } catch (_) {}
       loadServer2Stream(getShortCodeSafe(), resumeAt, savedAudioIdx >= 0 ? savedAudioIdx : 0);
       if (typeof syncPlayUI === 'function') syncPlayUI();
-      if (typeof window.__syncCenterPlayState === 'function') window.__syncCenterPlayState();
+      if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
       if (!isBoot && typeof showToast === 'function') showToast('Switched to Server 2');
     } else {
       destroyServer2Player();
@@ -10717,27 +10758,35 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
         var targetUrl = (typeof STREAM_URL === 'string' && STREAM_URL) ? STREAM_URL : getServer2DirectUrl(getShortCodeSafe());
         if (typeof loadStreamOnActive === 'function' && targetUrl) {
           loadStreamOnActive(targetUrl, resumeAt > 2 ? resumeAt : null, 'Switched to Server 1');
-          // Robust resume guard: re-apply exact timestamp after Movi Player demuxer starts playing so it never resets to 0:00
+          // Multi-stage exact timestamp resume guard so Movi Player never reverts to its prior position or 0:00
           if (resumeAt > 2) {
             var mpRes = document.getElementById('moviPlayer');
             if (mpRes) {
-              var _applyExactResume = function () {
-                setTimeout(function () {
-                  try {
-                    if (currentServer === 'server1' && Math.abs(Number(mpRes.currentTime || 0) - resumeAt) > 2.5) {
+              var _seekExact = function () {
+                try {
+                  if (currentServer !== 'server1') return;
+                  var curT = Number(mpRes.currentTime || 0);
+                  if (Math.abs(curT - resumeAt) > 2.5) {
+                    if (typeof mpRes.seek === 'function') {
+                      Promise.resolve(mpRes.seek(resumeAt)).catch(function () { try { mpRes.currentTime = resumeAt; } catch (_) {} });
+                    } else if (mpRes.player && typeof mpRes.player.seek === 'function') {
+                      Promise.resolve(mpRes.player.seek(resumeAt)).catch(function () { try { mpRes.currentTime = resumeAt; } catch (_) {} });
+                    } else {
                       mpRes.currentTime = resumeAt;
                     }
-                  } catch (_) {}
-                }, 260);
+                  }
+                } catch (_) {}
               };
-              mpRes.addEventListener('playing', _applyExactResume, { once: true });
+              mpRes.addEventListener('loadedmetadata', function () { setTimeout(_seekExact, 80); }, { once: true });
+              mpRes.addEventListener('canplay', function () { setTimeout(_seekExact, 120); }, { once: true });
+              mpRes.addEventListener('playing', function () { setTimeout(_seekExact, 260); setTimeout(_seekExact, 700); }, { once: true });
             }
           }
         } else if (typeof window.__bootMoviPlayer === 'function') {
           window.__bootMoviPlayer();
         }
       }
-      if (typeof window.__syncCenterPlayState === 'function') window.__syncCenterPlayState();
+      if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
       if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
     }
   }
