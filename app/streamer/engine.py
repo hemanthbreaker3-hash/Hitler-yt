@@ -1175,8 +1175,8 @@ async def audio_aac_streamer(
         raise HTTPException(status_code=400, detail="Invalid audio track")
     cmd = [
         "ffmpeg", "-hide_banner", "-loglevel", "error",
-        "-fflags", "+genpts+discardcorrupt", "-probesize", "1M", "-analyzeduration", "1500000",
-        "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "2",
+        "-fflags", "+genpts+discardcorrupt", "-probesize", "5M", "-analyzeduration", "3000000",
+        "-seekable", "1", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "2",
     ]
     if start_time and start_time > 0.2:
         cmd += ["-ss", f"{float(start_time):.2f}"]

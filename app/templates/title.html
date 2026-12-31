@@ -319,6 +319,8 @@
         const u = new URL(rawHref, window.location.origin);
         const h = (u.hostname || '').toLowerCase();
         if (h === 't.me' || h === 'telegram.me' || h.endsWith('.t.me')) return rawHref;
+        const isInternalMedia = /^\/(?:dl|stream|watch|remux|audio-aac)\//i.test(u.pathname || '');
+        if (!isInternalMedia) return rawHref;
         const cf = new URL(cleanBase);
         if (u.protocol === 'http:' || u.protocol === 'https:') {
           u.protocol = cf.protocol;

@@ -667,6 +667,7 @@ async def watch_page(request: Request, short_code: str):
                     await files_col.update_one({"short_code": ext_code}, {"$set": _upd})
                 except Exception:
                     pass
+        _FILE_META_CACHE[ext_code] = (file_data, time.monotonic())
         short_code = ext_code
     elif short_code.startswith("mix_"):
         mix_doc = await db.mixbatches.find_one({"_id": short_code})
@@ -1482,9 +1483,7 @@ async def audio_aac_file(request: Request, short_code: str, audio: int = 0, ss: 
                 "Access-Control-Allow-Origin": "*",
             },
         )
-    _srv = request.scope.get("server") or ()
-    _port = int(_srv[1]) if (len(_srv) >= 2 and _srv[1]) else int(os.environ.get("PORT", "8000") or 8000)
-    local_url = f"http://127.0.0.1:{_port}/stream/{short_code}"
+    local_url = f"{_get_local_loopback_origin(request)}/stream/{short_code}"
     return await get_audio_aac_response(
         local_stream_url=local_url,
         audio_track=audio,
@@ -1800,8 +1799,9 @@ async def api_subtitle_vtt(short_code: str, track_idx: int, request: Request, of
     cmd = [
         "ffmpeg", "-nostdin", "-loglevel", "error",
         "-probesize", "5000000", "-analyzeduration", "3000000",
-        "-seekable", "1", "-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "2",
+        "-seekable", "1", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "2",
         "-i", src_url,
+        "-vn", "-an", "-dn",
         "-map", f"0:s:{track_idx}",
         "-c:s", "webvtt",
         "-f", "webvtt",
