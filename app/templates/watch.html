@@ -2888,12 +2888,18 @@ let mp = document.getElementById('moviPlayer');
 const loadingEl = document.getElementById('playerLoading');
 let currentAudioTrackIdx = 0;
 
+window.__isHlsStreamUrl = function(u) {
+  var s = String(u || (typeof STREAM_URL === 'string' ? STREAM_URL : '') || '').trim();
+  return /\.m3u8(\?|$)/i.test(s) || /\/api\/hls\//i.test(s);
+};
 window.__isNativeSingleMode = function() {
   try {
     var qsP = (new URLSearchParams(location.search).get('player') || '').toLowerCase();
+    if (qsP === 'shaka' || qsP === 'hls') return true;
     if (qsP === 'movi' || qsP === 'branding') return false;
-    return true;
-  } catch (_) { return true; }
+    // Strict Movi Player for playback, audio & subtitle switching; Shaka+HLS combined for HLS (.m3u8) streams
+    return window.__isHlsStreamUrl();
+  } catch (_) { return false; }
 };
 window.__getActivePlayerEl = function() { return document.getElementById('moviPlayer'); };
 function activeEl() {
@@ -3198,10 +3204,11 @@ function goToGroupButton(gi, bi) {
 
   const label = [g.name, btn.name].filter(Boolean).join(' · ') || 'Source';
   if (typeof window.__saveRecentWatched === 'function') window.__saveRecentWatched();
-  if (typeof window.__startMainCustomPlayer === 'function') {
+  if (typeof window.__isNativeSingleMode === 'function' && window.__isNativeSingleMode() && typeof window.__startMainCustomPlayer === 'function') {
     window.__startMainCustomPlayer(SHORT_CODE, pendingResume);
     return;
   }
+  try { fetch('/api/prewarm/' + encodeURIComponent(SHORT_CODE), { method: 'POST', keepalive: true }).catch(() => {}); } catch (_) {}
   loadStreamOnActive(STREAM_URL, resumePos, 'Switched to ' + label);
 }
 
@@ -3332,31 +3339,63 @@ function bindPlayerEvents(el) {
     } catch (_) {}
   })();
   let _v203AutoRetries = 0;
-  el.addEventListener('playing', () => { _v203AutoRetries = 0; });
-  el.addEventListener('error', () => {
+  let _moviStallNudge = null;
+  let _moviStallReconnect = null;
+  let _moviStallReconnects = 0;
+  const _clearMoviStallBoost = () => {
+    clearTimeout(_moviStallNudge);
+    clearTimeout(_moviStallReconnect);
+  };
+  const _reconnectMoviInPlace = (labelMsg) => {
     if (el !== activeEl()) return;
-    clearStallWatch();
-    hideLoading();
-    if (_v203AutoRetries < 2) {
-      _v203AutoRetries += 1;
-      const delayMs = _v203AutoRetries * 1500;
-      showToast('Reconnecting stream (' + _v203AutoRetries + '/2)...');
-      setTimeout(() => {
-        if (el !== activeEl()) return;
+    try {
+      const savedPos = Number(el.currentTime || 0);
+      const curSrc = String(el.getAttribute('src') || el.src || STREAM_URL || '').trim();
+      if (!curSrc) return;
+      const clean = curSrc.replace(/([?&])_r=\d+/g, '').replace(/[?&]$/, '');
+      const sep = clean.includes('?') ? '&' : '?';
+      loadStreamOnActive(clean + sep + '_r=' + Date.now(), savedPos > 1 ? savedPos : null, labelMsg || 'Reconnecting stream…');
+    } catch (_) {}
+  };
+  el.addEventListener('playing', () => { _v203AutoRetries = 0; _moviStallReconnects = 0; _clearMoviStallBoost(); });
+  el.addEventListener('pause', _clearMoviStallBoost);
+  ['waiting', 'stalled'].forEach((evN) => {
+    el.addEventListener(evN, () => {
+      if (el !== activeEl() || el.paused || el.ended) return;
+      _clearMoviStallBoost();
+      _moviStallNudge = setTimeout(() => {
+        if (el !== activeEl() || el.paused || el.ended) return;
         try {
-          const curSrc = String(el.getAttribute('src') || el.src || '').trim();
-          if (!curSrc) return;
-          const clean = curSrc.replace(/([?&])_r=\d+/g, '').replace(/[?&]$/, '');
-          const sep = clean.includes('?') ? '&' : '?';
-          el.src = clean + sep + '_r=' + Date.now();
-          if (typeof el.load === 'function') el.load();
+          const tNow = Number(el.currentTime || 0);
+          if (tNow > 0.2) el.currentTime = tNow + 0.05;
           const p = typeof el.play === 'function' ? el.play() : null;
           if (p && p.catch) p.catch(() => {});
         } catch (_) {}
-      }, delayMs);
-      return;
-    }
-    if (typeof window.__autoEscalateToShaka === 'function' && window.__autoEscalateToShaka(Number(el.currentTime) || 0, 'movi_error')) {
+      }, 4500);
+      _moviStallReconnect = setTimeout(() => {
+        if (el !== activeEl() || el.paused || el.ended) return;
+        if (_moviStallReconnects < 3) {
+          _moviStallReconnects += 1;
+          _reconnectMoviInPlace('Boosting Movi buffer…');
+        }
+      }, 9500);
+    });
+  });
+  window.addEventListener('online', () => {
+    if (el !== activeEl() || (typeof window.__isNativeSingleMode === 'function' && window.__isNativeSingleMode())) return;
+    if (!el.paused) _reconnectMoviInPlace('Back Online — Resuming…');
+  });
+  el.addEventListener('error', () => {
+    if (el !== activeEl()) return;
+    clearStallWatch();
+    _clearMoviStallBoost();
+    hideLoading();
+    // Strict Movi Player mode: reconnect cleanly in-place (preserving exact time, audio & subtitles), zero fallbacks!
+    if (_v203AutoRetries < 4) {
+      _v203AutoRetries += 1;
+      const delayMs = Math.min(6000, _v203AutoRetries * 1200);
+      showToast('Reconnecting stream (' + _v203AutoRetries + '/4)...');
+      setTimeout(() => _reconnectMoviInPlace(null), delayMs);
       return;
     }
     showToast('Stream error — tap Retry to reload HITLER YT Player');
@@ -7029,6 +7068,12 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
 
     /* MOVI_V157 / V206_GUARD */
     if (typeof window.__isNativeSingleMode === 'function' && window.__isNativeSingleMode()) return;
+    try {
+      mp.setAttribute('preload', 'auto');
+      if (typeof SHORT_CODE === 'string' && SHORT_CODE) {
+        fetch('/api/prewarm/' + encodeURIComponent(SHORT_CODE), { method: 'POST', keepalive: true }).catch(() => {});
+      }
+    } catch (_) {}
     if (mp.src !== initialSrc) {
       mp.src = initialSrc;
     } else if (typeof mp.load === 'function' && !mp.readyState) {
@@ -10662,7 +10707,8 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     return 'shaka';
   }
   var qsEngine = new URLSearchParams(location.search).get('player');
-  var currentEngine = normalizeEngineName(qsEngine || 'shaka');
+  var _isHlsBoot = (typeof window.__isHlsStreamUrl === 'function') && window.__isHlsStreamUrl();
+  var currentEngine = normalizeEngineName(qsEngine || (_isHlsBoot ? 'shaka' : 'movi'));
   var hybridEscalations = 0;
 
   // Strict language-only normalizer: strips codecs, channels, release tags, uploader names, brackets, etc.
@@ -11461,7 +11507,31 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     // Global Keyboard & Smart TV Remote Control (Android TV, Fire TV, Samsung Tizen, LG WebOS, Desktop)
     wrap.tabIndex = 0;
     document.addEventListener('keydown', function (e) {
-      if (!stage.classList.contains('engine-main')) return;
+      if (!stage.classList.contains('engine-main')) {
+        // Smart TV remote & keyboard support while Movi Player is active
+        var tagM = (document.activeElement && document.activeElement.tagName) ? document.activeElement.tagName.toUpperCase() : '';
+        if (tagM === 'INPUT' || tagM === 'TEXTAREA' || tagM === 'SELECT') return;
+        var mpElK = document.getElementById('moviPlayer');
+        if (!mpElK) return;
+        var km = e.key || '';
+        var kcm = e.keyCode || e.which || 0;
+        var skipM = (getAppPrefs().skipSec || 10);
+        if (km === 'ArrowLeft' || km === 'MediaRewind' || kcm === 412 || kcm === 227) {
+          e.preventDefault();
+          try { mpElK.currentTime = Math.max(0, Number(mpElK.currentTime || 0) - skipM); } catch (_) {}
+        } else if (km === 'ArrowRight' || km === 'MediaFastForward' || kcm === 417 || kcm === 228) {
+          e.preventDefault();
+          try { mpElK.currentTime = Number(mpElK.currentTime || 0) + skipM; } catch (_) {}
+        } else if (km === ' ' || km === 'k' || km === 'K' || km === 'MediaPlayPause' || kcm === 179) {
+          if (tagM === 'BUTTON' || tagM === 'A') return;
+          e.preventDefault();
+          try { if (mpElK.paused) mpElK.play(); else mpElK.pause(); } catch (_) {}
+        } else if (km === 'm' || km === 'M') {
+          e.preventDefault();
+          try { mpElK.muted = !mpElK.muted; } catch (_) {}
+        }
+        return;
+      }
       var tag = (document.activeElement && document.activeElement.tagName) ? document.activeElement.tagName.toUpperCase() : '';
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       var k = e.key || '';
@@ -12524,7 +12594,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
         window.__startMainCustomPlayer(getShortCode(), resumeAt > 2 ? resumeAt : undefined);
       }
     } else {
-      // Movi Player active boost: pause Shaka/HLS.js cleanly, hand full playback/audio/subtitles to Movi Player at exact timestamp
+      // Strict Movi Player mode: Shaka & HLS.js stay 100% idle; Movi Player owns playback, audio switching & subtitle switching!
       try {
         var mv = document.getElementById('mainCustomVideo');
         if (mv) { mv.pause(); mv.removeAttribute('src'); mv.load(); }
@@ -12534,7 +12604,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
         if (!isBoot) {
           var targetUrl = (typeof STREAM_URL === 'string' && STREAM_URL) ? STREAM_URL : ('/stream/' + getShortCode() + '/video.mp4');
           if (typeof loadStreamOnActive === 'function' && targetUrl) {
-            loadStreamOnActive(targetUrl, resumeAt > 2 ? resumeAt : null, 'Auto-boosted stream');
+            loadStreamOnActive(targetUrl, resumeAt > 2 ? resumeAt : null, null);
           } else if (typeof window.__bootMoviPlayer === 'function') {
             window.__bootMoviPlayer();
           }
