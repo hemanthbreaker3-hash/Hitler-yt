@@ -11228,6 +11228,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
           }
           if (fellBack) return;
           fellBack = true;
+          try { if (typeof showHud === 'function') showHud('↻', 'Switching stream mode…', null); } catch (_) {}
           destroyHls();
           if (typeof onFallback === 'function') onFallback();
         });
