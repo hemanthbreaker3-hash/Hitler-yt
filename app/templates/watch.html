@@ -2613,11 +2613,11 @@
           top: auto !important;
           left: auto !important;
           right: 12px !important;
-          bottom: 92px !important;
+          bottom: 84px !important;
           width: auto !important;
           min-width: 168px !important;
           max-width: min(260px, calc(100% - 24px)) !important;
-          max-height: calc(100% - 108px) !important;
+          max-height: calc(100% - 96px) !important;
           margin: 0 !important;
           padding: 6px !important;
           border-radius: 12px !important;
@@ -2649,10 +2649,10 @@
         #playerWrapper .p4u-pop button,
         #playerWrapper .p4u-pop a,
         #playerWrapper .v175-pop-item {
-          padding: 7px 10px !important;
+          padding: 5px 10px !important;
           font-size: 12.5px !important;
           border-radius: 8px !important;
-          min-height: 32px !important;
+          min-height: 27px !important;
           display: flex !important;
           align-items: center !important;
           line-height: 1.2 !important;
@@ -3369,7 +3369,7 @@ function bindPlayerEvents(el) {
         if (sr && !sr.getElementById('v203-err-fix')) {
           const st = document.createElement('style');
           st.id = 'v203-err-fix';
-          st.textContent = ".movi-controls-container,.movi-controls-bar,.movi-controls-overlay,.movi-center-play,.movi-center-controls,.movi-overlay-controls,.movi-top-bar,.movi-title-bar,.movi-error-overlay,.movi-error-screen,.movi-context-menu,.movi-toast,.movi-badge,.movi-watermark,.movi-spinner,.movi-loading-spinner,.movi-buffer-spinner{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;}canvas,video,.movi-canvas,.movi-video,.movi-video-container,.movi-canvas-container{display:block!important;opacity:1!important;visibility:visible!important;}";
+          st.textContent = ".movi-controls-container,.movi-controls-bar,.movi-controls-overlay,.movi-center-play,.movi-center-controls,.movi-overlay-controls,.movi-top-bar,.movi-title-bar,.movi-error-overlay,.movi-error-screen,.movi-context-menu,.movi-toast,.movi-badge,.movi-watermark,.movi-spinner,.movi-loading-spinner,.movi-buffer-spinner{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;}";
           sr.appendChild(st);
         }
       } catch (_) {}
@@ -3398,6 +3398,7 @@ function bindPlayerEvents(el) {
     } catch (_) {}
   };
   el.addEventListener('playing', () => { _v203AutoRetries = 0; _moviStallReconnects = 0; _clearMoviStallBoost(); });
+  el.addEventListener('timeupdate', () => { if (!el.paused && Number(el.currentTime || 0) > 0.2) _clearMoviStallBoost(); });
   el.addEventListener('pause', _clearMoviStallBoost);
   ['waiting', 'stalled'].forEach((evN) => {
     el.addEventListener(evN, () => {
@@ -3418,7 +3419,7 @@ function bindPlayerEvents(el) {
           _moviStallReconnects += 1;
           _reconnectMoviInPlace('Reconnecting stream…');
         }
-      }, 9500);
+      }, 22000);
     });
   });
   window.addEventListener('online', () => {
@@ -7962,7 +7963,7 @@ window.__bootMoviPlayer();
         }
       `;
     } else {
-      st.textContent = ".movi-controls-container,.movi-controls-bar,.movi-controls-overlay,.movi-center-play,.movi-center-controls,.movi-overlay-controls,.movi-top-bar,.movi-title-bar,.movi-error-overlay,.movi-error-screen,.movi-context-menu,.movi-toast,.movi-badge,.movi-watermark,.movi-spinner,.movi-loading-spinner,.movi-buffer-spinner{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;}canvas,video,.movi-canvas,.movi-video,.movi-video-container,.movi-canvas-container{display:block!important;opacity:1!important;visibility:visible!important;}";
+      st.textContent = ".movi-controls-container,.movi-controls-bar,.movi-controls-overlay,.movi-center-play,.movi-center-controls,.movi-overlay-controls,.movi-top-bar,.movi-title-bar,.movi-error-overlay,.movi-error-screen,.movi-context-menu,.movi-toast,.movi-badge,.movi-watermark,.movi-spinner,.movi-loading-spinner,.movi-buffer-spinner{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;}";
     }
   }
 
