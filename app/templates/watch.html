@@ -2241,6 +2241,14 @@
       <div id="vjsServer2Wrap" aria-hidden="true">
         <video id="vjsServer2Video" class="video-js" playsinline webkit-playsinline x5-playsinline preload="auto"></video>
       </div>
+      <div id="vdsServer3Wrap" aria-hidden="true">
+        <media-player id="vdsServer3Player" playsinline preload="auto" load="eager" view-type="video" stream-type="on-demand" key-disabled>
+          <media-provider></media-provider>
+        </media-player>
+      </div>
+      <div id="plyrServer4Wrap" aria-hidden="true">
+        <video id="plyrServer4Video" playsinline webkit-playsinline x5-playsinline preload="auto"></video>
+      </div>
       <div class="v205-buf-pill" id="v205BufPill" role="status" aria-label="Loading"><span class="v205-buf-dot"></span></div>
 <!-- v171: Custom spinner removed; Movi Player handles playback natively -->
 
@@ -2938,18 +2946,26 @@ window.__isWasmSupported = function() {
 };
 window.__getActiveServer = function() {
   try {
-    if (!window.__isWasmSupported()) return 'server2';
     var qsS = (new URLSearchParams(location.search).get('server') || '').toLowerCase();
+    if (qsS === '4' || qsS === 'server4') return 'server4';
+    if (qsS === '3' || qsS === 'server3') return 'server3';
     if (qsS === '2' || qsS === 'server2') return 'server2';
-    if (qsS === '1' || qsS === 'server1') return 'server1';
+    if (qsS === '1' || qsS === 'server1') return window.__isWasmSupported() ? 'server1' : 'server2';
     var saved = (localStorage.getItem('p4u_watch_server') || 'server1').toLowerCase();
-    return (saved === 'server2') ? 'server2' : 'server1';
+    if (saved === 'server2' || saved === 'server3' || saved === 'server4') return saved;
+    return window.__isWasmSupported() ? 'server1' : 'server2';
   } catch (_) { return 'server1'; }
 };
 window.__isNativeSingleMode = function() {
-  return window.__getActiveServer() === 'server2';
+  return window.__getActiveServer() !== 'server1';
 };
-window.__getActivePlayerEl = function() { return (typeof window.__isNativeSingleMode === 'function' && window.__isNativeSingleMode() && window.__vjsMediaAdapter) ? window.__vjsMediaAdapter : document.getElementById('moviPlayer'); };
+window.__getActivePlayerEl = function() {
+  var srv = (typeof window.__getActiveServer === 'function') ? window.__getActiveServer() : 'server1';
+  if (srv === 'server2' && window.__vjsMediaAdapter) return window.__vjsMediaAdapter;
+  if (srv === 'server3' && window.__vdsMediaAdapter) return window.__vdsMediaAdapter;
+  if (srv === 'server4' && window.__plyrMediaAdapter) return window.__plyrMediaAdapter;
+  return document.getElementById('moviPlayer');
+};
 function activeEl() {
   return window.__getActivePlayerEl();
 }
@@ -3317,11 +3333,14 @@ function loadStreamOnActive(url, resumeAt, toastMsg) {
   captureVideoFrameSnapshot();
   const el = activeEl();
   if (!el) return;
+  const myEpoch = Number(window.__serverSwitchEpoch || 0);
+  const mySrv = (typeof window.__getActiveServer === 'function') ? window.__getActiveServer() : 'server1';
+  const isStaleLoad = () => (Number(window.__serverSwitchEpoch || 0) !== myEpoch) || ((typeof window.__getActiveServer === 'function') && window.__getActiveServer() !== mySrv);
   const targetSeek = (typeof resumeAt === 'number' && isFinite(resumeAt) && resumeAt > 0.2) ? resumeAt : 0;
   let seekApplied = targetSeek <= 0;
   showLoading();
   const applySeek = () => {
-    if (seekApplied || targetSeek <= 0) return;
+    if (isStaleLoad() || seekApplied || targetSeek <= 0) return;
     try {
       const m = getMediaEl();
       const cur = Number((m && m.currentTime) || el.currentTime || 0);
@@ -3333,6 +3352,7 @@ function loadStreamOnActive(url, resumeAt, toastMsg) {
     } catch (_) {}
   };
   const onReady = () => {
+    if (isStaleLoad()) return;
     applySeek();
     forceUnmuteActive();
     setPlaybackSpeed(el._desiredRate || window.__currentSpeed || 1);
@@ -3530,7 +3550,7 @@ const centerPlayBtn = document.getElementById('centerPlayBtn');
 /* MOVI_PLAY_BTN_V158 */
 function togglePlay() {
   if (typeof window.__closeOtherPops === 'function') window.__closeOtherPops();
-  const mv = (mp && mp._video) || mp;
+  const mv = activeEl();
   if (!mv) return;
   const isPlaying = !!(wrapper.classList.contains('is-playing') || (mv.paused === false && !mv.ended));
   if (!isPlaying) {
@@ -3556,8 +3576,8 @@ function togglePlay() {
 centerPlayBtn?.addEventListener('click', (e) => { e.stopPropagation(); togglePlay(); });
 
 function syncPlayUI() {
-  const m = getMediaEl();
-  const playing = !!((m && !m.paused && !m.ended) || (mp && mp.paused === false && !mp.ended));
+  const a = activeEl();
+  const playing = !!(a && a.paused === false && !a.ended);
   wrapper.classList.toggle('is-playing', playing);
   const ppBtn = document.getElementById('pcPlayPauseBtn');
   if (ppBtn) ppBtn.innerHTML = playing ? '⏸ <span class="lbl-txt">Pause</span>' : '▶ <span class="lbl-txt">Play</span>';
@@ -3750,16 +3770,19 @@ function renderSwitchMenu() {
     loadStreamOnActive(STREAM_URL, null, 'Reloading HITLER YT Player…');
   };
   swList.appendChild(reloadBtn);
-  const isS2Now = (typeof window.__isNativeSingleMode === 'function' && window.__isNativeSingleMode());
-  const srvBtn = document.createElement('button');
-  srvBtn.type = 'button';
-  srvBtn.textContent = isS2Now ? '⚡ Switch to Server 1' : '⚡ Switch to Server 2';
-  srvBtn.onclick = (e) => {
-    e.stopPropagation();
-    swPop.classList.remove('open');
-    if (typeof window.__switchWatchServer === 'function') window.__switchWatchServer(isS2Now ? 'server1' : 'server2');
-  };
-  swList.appendChild(srvBtn);
+  const curSrvNow = (typeof window.__getActiveServer === 'function') ? window.__getActiveServer() : 'server1';
+  [['server1', 'Server 1'], ['server2', 'Server 2'], ['server3', 'Server 3'], ['server4', 'Server 4']].forEach(([sid, slbl]) => {
+    if (sid === curSrvNow) return;
+    const srvBtn = document.createElement('button');
+    srvBtn.type = 'button';
+    srvBtn.textContent = '⚡ Switch to ' + slbl;
+    srvBtn.onclick = (e) => {
+      e.stopPropagation();
+      swPop.classList.remove('open');
+      if (typeof window.__switchWatchServer === 'function') window.__switchWatchServer(sid);
+    };
+    swList.appendChild(srvBtn);
+  });
 }
 
 function toggleSwitchPop(e) {
@@ -7112,7 +7135,9 @@ function loadScript(src) {
 window.__bootMoviPlayer = async function bootMoviPlayer() {
   showLoading();
   try {
+    const bootEpoch = Number(window.__serverSwitchEpoch || 0);
     await customElements.whenDefined('movi-player');
+    if (Number(window.__serverSwitchEpoch || 0) !== bootEpoch || (typeof window.__isNativeSingleMode === 'function' && window.__isNativeSingleMode())) return;
     mp.muted = false;
     mp.removeAttribute('muted');
     mp.volume = 1;
@@ -7149,7 +7174,7 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
     try {
       var _savedSrvBoot = localStorage.getItem('p4u_watch_server');
       var _hasWasmBoot = (typeof WebAssembly === 'object' && typeof WebAssembly.instantiate === 'function');
-      if (_savedSrvBoot === 'server2' || !_hasWasmBoot) return;
+      if (_savedSrvBoot === 'server2' || _savedSrvBoot === 'server3' || _savedSrvBoot === 'server4' || !_hasWasmBoot) return;
     } catch (_) {}
     try {
       mp.setAttribute('preload', 'auto');
@@ -8102,6 +8127,14 @@ window.__bootMoviPlayer();
     } catch (_) {}
     syncPlayState();
   }
+  window.__resetV175ProgressState = function () {
+    lastDuration = 0;
+    isSeeking = false;
+    if (seekFill) seekFill.style.width = '0%';
+    if (seekThumb) seekThumb.style.left = '0%';
+    if (seekBuf) seekBuf.style.width = '0%';
+    if (timeEl) timeEl.textContent = '0:00';
+  };
 
   function seekToSec(target) {
     const mpEl = getMp();
@@ -8465,6 +8498,7 @@ window.__bootMoviPlayer();
     return [];
   }
   function applyPreferredAudioOnMovi(force) {
+    if (typeof window.__getActiveServer === 'function' && window.__getActiveServer() !== 'server1') return;
     if (_userPickedAudio && !force) return;
     const mpEl = getMp();
     const src = (mpEl && mpEl.src) || '';
@@ -10261,28 +10295,32 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
 
 
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/video.js@8.21.0/dist/video-js.min.css">
+<link rel="stylesheet" href="https://cdn.vidstack.io/player/theme.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/plyr@3.8.5/dist/plyr.css">
 <style id="serverSwitchCss">
-  /* Server 1 / Server 2 Switcher Pill (hides underlying player names) */
+  /* Server 1 / Server 2 / Server 3 / Server 4 Switcher Pill (hides underlying player names) */
   .p4u-server-switch {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    flex-wrap: wrap;
+    gap: 3px;
     padding: 3px;
     border-radius: 999px;
     background: rgba(15, 17, 23, 0.92);
     border: 1px solid rgba(255, 255, 255, 0.14);
     margin-right: 8px;
     vertical-align: middle;
+    max-width: 100%;
   }
   .p4u-server-switch button {
     appearance: none;
     border: 0;
     background: transparent;
     color: rgba(255, 255, 255, 0.78);
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 700;
     letter-spacing: 0.02em;
-    padding: 5px 12px;
+    padding: 5px 10px;
     border-radius: 999px;
     cursor: pointer;
     transition: background 0.18s ease, color 0.18s ease;
@@ -10307,8 +10345,10 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     filter: brightness(1.08);
   }
 
-  /* Headless Server 2 Stage — shares the EXACT same z-index: 10 layer, controls, popups, and gestures as Server 1! */
-  #vjsServer2Wrap {
+  /* Headless Stages for Server 2 (Video.js), Server 3 (Vidstack), Server 4 (Plyr) — exact z-index: 10 layer */
+  #vjsServer2Wrap,
+  #vdsServer3Wrap,
+  #plyrServer4Wrap {
     position: absolute !important;
     inset: 0 !important;
     width: 100% !important;
@@ -10319,17 +10359,23 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     overflow: hidden;
     pointer-events: auto;
   }
-  #playerWrapper.server-2-active #vjsServer2Wrap {
-    display: block !important;
-  }
+  #playerWrapper.server-2-active #vjsServer2Wrap { display: block !important; }
+  #playerWrapper.server-3-active #vdsServer3Wrap { display: block !important; }
+  #playerWrapper.server-4-active #plyrServer4Wrap { display: block !important; }
+
   html, body { overflow-x: clip !important; max-width: 100% !important; }
   #playerWrapper { overflow: hidden !important; }
-  #playerWrapper.server-2-active movi-player#moviPlayer {
+
+  #playerWrapper.server-2-active movi-player#moviPlayer,
+  #playerWrapper.server-3-active movi-player#moviPlayer,
+  #playerWrapper.server-4-active movi-player#moviPlayer {
     opacity: 0 !important;
     visibility: hidden !important;
     pointer-events: none !important;
     z-index: 1 !important;
   }
+
+  /* Server 2: Video.js headless styling */
   #vjsServer2Wrap .video-js,
   #vjsServer2Wrap .video-js video {
     width: 100% !important;
@@ -10337,7 +10383,6 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     background: #000;
     object-fit: contain;
   }
-  /* Strictly hide Video.js default UI so Server 2 uses 100% of the exact same unified controls & gestures */
   #vjsServer2Wrap .vjs-control-bar,
   #vjsServer2Wrap .vjs-big-play-button,
   #vjsServer2Wrap .vjs-loading-spinner,
@@ -10345,8 +10390,55 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
   #vjsServer2Wrap .vjs-modal-dialog {
     display: none !important;
   }
-  /* Keep Video.js emulated WebVTT subtitle cues crisp and above bottom bar */
   #vjsServer2Wrap .vjs-text-track-display {
+    bottom: 58px !important;
+    pointer-events: none !important;
+    z-index: 18 !important;
+  }
+
+  /* Server 3: Vidstack headless styling */
+  #vdsServer3Wrap media-player,
+  #vdsServer3Wrap media-provider,
+  #vdsServer3Wrap video {
+    width: 100% !important;
+    height: 100% !important;
+    max-width: 100% !important;
+    max-height: 100% !important;
+    background: #000 !important;
+    object-fit: contain;
+    display: block !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  #vdsServer3Wrap media-video-layout,
+  #vdsServer3Wrap .vds-controls,
+  #vdsServer3Wrap .vds-buffering-indicator,
+  #vdsServer3Wrap .vds-blocker {
+    display: none !important;
+  }
+  #vdsServer3Wrap media-captions {
+    bottom: 58px !important;
+    pointer-events: none !important;
+    z-index: 18 !important;
+  }
+
+  /* Server 4: Plyr headless styling */
+  #plyrServer4Wrap .plyr,
+  #plyrServer4Wrap .plyr__video-wrapper,
+  #plyrServer4Wrap video {
+    width: 100% !important;
+    height: 100% !important;
+    background: #000 !important;
+    object-fit: contain;
+  }
+  #plyrServer4Wrap .plyr__controls,
+  #plyrServer4Wrap .plyr__control--overlaid,
+  #plyrServer4Wrap .plyr__poster {
+    display: none !important;
+  }
+  #plyrServer4Wrap .plyr__captions {
     bottom: 58px !important;
     pointer-events: none !important;
     z-index: 18 !important;
@@ -10354,18 +10446,15 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
 </style>
 <script src="https://cdn.jsdelivr.net/npm/video.js@8.21.0/dist/video.min.js"></script>
 <script>if(!window.videojs){document.write('<script src="https://unpkg.com/video.js@8.21.0/dist/video.min.js"><\/script>');}</script>
+<script type="module" src="https://cdn.jsdelivr.net/npm/vidstack@^1.0.0/cdn/with-layouts/vidstack.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/plyr@3.8.5/dist/plyr.min.js"></script>
+<script>if(!window.Plyr){document.write('<script src="https://cdn.plyr.io/3.8.5/plyr.js"><\/script>');}</script>
 <script id="serverSwitchManagerScript">
 (function initServerSwitchManager() {
   var SERVER_KEY = 'p4u_watch_server';
   var wasmSupported = (typeof window.__isWasmSupported === 'function') ? window.__isWasmSupported() : true;
   var currentServer = (typeof window.__getActiveServer === 'function') ? window.__getActiveServer() : (wasmSupported ? 'server1' : 'server2');
-  var vjsPlayer = null;
-  var vjsAudioIdx = 0;
-  var vjsSubIdx = -1;
-  var vjsCurSc = '';
-  var vjsAudioTracks = [];
-  var vjsSubTracks = [];
-  var vjsListeners = {};
+  window.__serverSwitchEpoch = Number(window.__serverSwitchEpoch || 0);
 
   function getShortCodeSafe() {
     return (typeof SHORT_CODE === 'string' && SHORT_CODE) ? SHORT_CODE : '';
@@ -10376,22 +10465,111 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     }
     return (typeof PLAY_ORIGIN === 'string' && PLAY_ORIGIN) ? PLAY_ORIGIN : '';
   }
-  function getServer2DirectUrl(sc) {
+  function getDirectStreamUrl(sc) {
     if (typeof STREAM_URL === 'string' && STREAM_URL) return STREAM_URL;
     return getPlayBase() + '/stream/' + encodeURIComponent(sc);
   }
-  function getServer2SourceObj(urlOrSc) {
+  function getDirectMimeType(urlOrSc) {
     var u = /^https?:\/\//i.test(String(urlOrSc || '')) || String(urlOrSc || '').charAt(0) === '/'
       ? String(urlOrSc)
-      : getServer2DirectUrl(urlOrSc);
+      : getDirectStreamUrl(urlOrSc);
     var fn = (typeof FILE_NAME === 'string' ? FILE_NAME : u).toLowerCase();
-    if (/\.webm(\?|$)/i.test(fn)) return { src: u, type: 'video/webm' };
-    if (/\.(mp4|m4v|mov)(\?|$)/i.test(fn)) return { src: u, type: 'video/mp4' };
-    if (/\.ogg|\.ogv(\?|$)/i.test(fn)) return { src: u, type: 'video/ogg' };
-    // For .mkv or generic /stream/ URLs, let Video.js HTML5 tech use video/mp4 or native browser container sniffing cleanly
-    return { src: u, type: 'video/mp4' };
+    if (/\.webm(\?|$)/i.test(fn)) return 'video/webm';
+    if (/\.(mp4|m4v|mov)(\?|$)/i.test(fn)) return 'video/mp4';
+    if (/\.ogg|\.ogv(\?|$)/i.test(fn)) return 'video/ogg';
+    return 'video/mp4';
   }
-  function getTechVideoEl() {
+  function getDirectSourceObj(urlOrSc) {
+    var u = /^https?:\/\//i.test(String(urlOrSc || '')) || String(urlOrSc || '').charAt(0) === '/'
+      ? String(urlOrSc)
+      : getDirectStreamUrl(urlOrSc);
+    return { src: u, type: getDirectMimeType(u) };
+  }
+  function makeListenerHub(adapterRef) {
+    var map = {};
+    return {
+      add: function (evName, fn, opts) {
+        if (!evName || typeof fn !== 'function') return;
+        if (!map[evName]) map[evName] = [];
+        map[evName].push({ fn: fn, once: !!(opts && (opts === true || opts.once)) });
+      },
+      remove: function (evName, fn) {
+        if (!map[evName]) return;
+        map[evName] = map[evName].filter(function (x) { return x.fn !== fn; });
+      },
+      emit: function (evName, detail) {
+        var list = map[evName];
+        if (!list || !list.length) return;
+        var ev = { type: evName, detail: detail };
+        list.slice().forEach(function (entry) {
+          try { entry.fn.call(adapterRef, ev); } catch (_) {}
+          if (entry.once) map[evName] = (map[evName] || []).filter(function (x) { return x.fn !== entry.fn; });
+        });
+      }
+    };
+  }
+  function bindMutedFallbackUI(unmuteFn, isPausedFn) {
+    if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
+    if (typeof window.__syncCenterPlayState === 'function') window.__syncCenterPlayState();
+    if (isPausedFn && isPausedFn()) return;
+    var upill = document.getElementById('p4uUnmutePill');
+    var stg = document.getElementById('playerWrapper');
+    var doUnmute = function () {
+      try { unmuteFn(); } catch (_) {}
+      if (upill) upill.classList.remove('open');
+    };
+    if (upill) {
+      upill.classList.add('open');
+      upill.onclick = function (ev) { ev.stopPropagation(); doUnmute(); };
+    }
+    if (stg) stg.addEventListener('pointerdown', doUnmute, { once: true, capture: true });
+    if (typeof showToast === 'function') showToast('Playing muted — tap for 100% sound');
+  }
+  function fetchTrackListFor(sc, onData) {
+    if (!sc) return;
+    fetch('/api/tracks/' + encodeURIComponent(sc))
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (info) { if (info) onData(info); })
+      .catch(function () {});
+  }
+  function mapTracksFromInfo(info, activeAudioIdx) {
+    var aTracks = (info.audio_tracks || []).map(function (tr, idx) {
+      return {
+        id: idx,
+        index: idx,
+        language: tr.language || tr.lang || '',
+        label: tr.title || tr.language || ('Audio ' + (idx + 1)),
+        selected: idx === activeAudioIdx
+      };
+    });
+    var sTracks = [];
+    (info.subtitle_tracks || []).forEach(function (tr, idx) {
+      var codec = String((tr && (tr.codec_name || tr.codec)) || '').toLowerCase();
+      if (/^(hdmv_pgs_subtitle|pgssub|dvd_subtitle|vobsub|dvb_subtitle|xsub)$/i.test(codec)) return;
+      sTracks.push({
+        id: idx,
+        index: idx,
+        language: tr.language || tr.lang || '',
+        label: tr.title || tr.language || ('Subtitle ' + (idx + 1))
+      });
+    });
+    return { audio: aTracks, subs: sTracks };
+  }
+
+  /* =========================================================================
+     SERVER 2: STRICTLY NATIVE VIDEO.JS (DIRECT /stream/<short_code>, ZERO HLS)
+     ========================================================================= */
+  var vjsPlayer = null;
+  var vjsAudioIdx = 0;
+  var vjsSubIdx = -1;
+  var vjsCurSc = '';
+  var vjsAudioTracks = [];
+  var vjsSubTracks = [];
+  var vjsPendingSeek = -1;
+  var vjsDesiredResumeAt = 0;
+  var vjsRetryCount = 0;
+
+  function getVjsTechVideoEl() {
     try {
       if (vjsPlayer && typeof vjsPlayer.tech === 'function') {
         var t = vjsPlayer.tech(true);
@@ -10401,25 +10579,6 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     var w = document.getElementById('vjsServer2Wrap');
     return (w && w.querySelector('video')) || document.getElementById('vjsServer2Video');
   }
-
-  function emitAdapterEvent(evName, detail) {
-    var list = vjsListeners[evName];
-    if (!list || !list.length) return;
-    var ev = { type: evName, detail: detail };
-    list.slice().forEach(function (entry) {
-      try { entry.fn.call(adapter, ev); } catch (_) {}
-      if (entry.once) adapter.removeEventListener(evName, entry.fn);
-    });
-  }
-
-  var styleProxy = {
-    get objectFit() { var v = getTechVideoEl(); return v ? v.style.objectFit : 'contain'; },
-    set objectFit(val) { var v = getTechVideoEl(); if (v) v.style.objectFit = val; },
-    get filter() { var w = document.getElementById('vjsServer2Wrap'); return w ? w.style.filter : ''; },
-    set filter(val) { var w = document.getElementById('vjsServer2Wrap'); if (w) w.style.filter = val; }
-  };
-
-  var vjsPendingSeek = -1;
   function getServer2DurationSafe() {
     var d = vjsPlayer ? Number(vjsPlayer.duration()) : 0;
     if (isFinite(d) && d > 0) return d;
@@ -10435,20 +10594,18 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
         var cur = Number(vjsPlayer.currentTime() || 0);
         if (Math.abs(cur - target) > 2.0) {
           vjsPlayer.currentTime(target);
-          var tv = getTechVideoEl();
+          var tv = getVjsTechVideoEl();
           if (tv && Math.abs(Number(tv.currentTime || 0) - target) > 2.0) {
             try { tv.currentTime = target; } catch (_) {}
           }
         }
         var after = Number(vjsPlayer.currentTime() || 0);
-        if (Math.abs(after - target) <= 3.0 && vjsPlayer.readyState() >= 2) {
-          vjsPendingSeek = -1;
-        }
+        if (Math.abs(after - target) <= 3.0 && vjsPlayer.readyState() >= 2) vjsPendingSeek = -1;
       }
     } catch (_) {}
   }
   function seekServer2Exact(val) {
-    if (!vjsPlayer || !isFinite(Number(val))) return;
+    if (!vjsPlayer || currentServer !== 'server2' || !isFinite(Number(val))) return;
     var dur = getServer2DurationSafe();
     var target = Math.max(0, dur > 0 ? Math.min(dur - 0.25, Number(val)) : Number(val));
     vjsPendingSeek = target;
@@ -10456,56 +10613,44 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     try {
       if (vjsPlayer.readyState() >= 1) {
         vjsPlayer.currentTime(target);
-        var tv = getTechVideoEl();
+        var tv = getVjsTechVideoEl();
         if (tv && Math.abs(Number(tv.currentTime || 0) - target) > 2.0) {
           try { tv.currentTime = target; } catch (_) {}
         }
       }
     } catch (_) {}
-    emitAdapterEvent('seeking');
+    vjsHub.emit('seeking');
     setTimeout(applyVjsPendingSeek, 120);
     setTimeout(applyVjsPendingSeek, 450);
   }
-
-  var adapter = {
+  var vjsStyleProxy = {
+    get objectFit() { var v = getVjsTechVideoEl(); return v ? v.style.objectFit : 'contain'; },
+    set objectFit(val) { var v = getVjsTechVideoEl(); if (v) v.style.objectFit = val; },
+    get filter() { var w = document.getElementById('vjsServer2Wrap'); return w ? w.style.filter : ''; },
+    set filter(val) { var w = document.getElementById('vjsServer2Wrap'); if (w) w.style.filter = val; }
+  };
+  var vjsAdapter = {
     id: 'vjsServer2Adapter',
     tagName: 'VIDEO',
-    style: styleProxy,
+    style: vjsStyleProxy,
     get paused() { return vjsPlayer ? !!vjsPlayer.paused() : true; },
     get ended() { return vjsPlayer ? !!vjsPlayer.ended() : false; },
     get currentTime() {
       if (vjsPendingSeek >= 0 && vjsPlayer && vjsPlayer.readyState() < 2) return vjsPendingSeek;
       return vjsPlayer ? (Number(vjsPlayer.currentTime()) || 0) : 0;
     },
-    set currentTime(val) {
-      seekServer2Exact(val);
-    },
-    seek: function (val) {
-      seekServer2Exact(val);
-      return Promise.resolve();
-    },
-    get duration() {
-      var d = vjsPlayer ? Number(vjsPlayer.duration()) : 0;
-      return (isFinite(d) && d > 0) ? d : 0;
-    },
+    set currentTime(val) { seekServer2Exact(val); },
+    seek: function (val) { seekServer2Exact(val); return Promise.resolve(); },
+    get duration() { var d = vjsPlayer ? Number(vjsPlayer.duration()) : 0; return (isFinite(d) && d > 0) ? d : 0; },
     get volume() { return vjsPlayer ? Number(vjsPlayer.volume()) : 1; },
-    set volume(val) {
-      if (!vjsPlayer) return;
-      try { vjsPlayer.volume(Math.max(0, Math.min(1, Number(val)))); } catch (_) {}
-    },
+    set volume(val) { if (vjsPlayer) try { vjsPlayer.volume(Math.max(0, Math.min(1, Number(val)))); } catch (_) {} },
     get muted() { return vjsPlayer ? !!vjsPlayer.muted() : false; },
-    set muted(val) {
-      if (!vjsPlayer) return;
-      try { vjsPlayer.muted(!!val); } catch (_) {}
-    },
+    set muted(val) { if (vjsPlayer) try { vjsPlayer.muted(!!val); } catch (_) {} },
     get playbackRate() { return vjsPlayer ? (Number(vjsPlayer.playbackRate()) || 1) : 1; },
-    set playbackRate(val) {
-      if (!vjsPlayer) return;
-      try { vjsPlayer.playbackRate(Number(val) || 1); } catch (_) {}
-    },
+    set playbackRate(val) { if (vjsPlayer) try { vjsPlayer.playbackRate(Number(val) || 1); } catch (_) {} },
     get buffered() {
       if (vjsPlayer && typeof vjsPlayer.buffered === 'function') return vjsPlayer.buffered();
-      var v = getTechVideoEl();
+      var v = getVjsTechVideoEl();
       return v ? v.buffered : { length: 0, start: function () { return 0; }, end: function () { return 0; } };
     },
     get readyState() { return vjsPlayer ? Number(vjsPlayer.readyState() || 0) : 0; },
@@ -10515,52 +10660,37 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     set src(val) {
       if (!vjsPlayer) return;
       if (!val) { try { vjsPlayer.src(''); } catch (_) {} return; }
-      vjsPlayer.src(getServer2SourceObj(val));
+      vjsPlayer.src(getDirectSourceObj(val));
     },
-    getAttribute: function (k) { return k === 'src' ? adapter.src : null; },
+    getAttribute: function (k) { return k === 'src' ? vjsAdapter.src : null; },
     setAttribute: function () {},
-    removeAttribute: function (k) { if (k === 'src') adapter.src = ''; },
+    removeAttribute: function (k) { if (k === 'src') vjsAdapter.src = ''; },
     play: function () {
       if (!vjsPlayer) return Promise.resolve();
       var p = vjsPlayer.play();
       return (p && typeof p.then === 'function') ? p : Promise.resolve();
     },
-    pause: function () {
-      if (vjsPlayer) { try { vjsPlayer.pause(); } catch (_) {} }
-    },
-    load: function () {
-      if (vjsPlayer) { try { vjsPlayer.load(); } catch (_) {} }
-    },
+    pause: function () { if (vjsPlayer) try { vjsPlayer.pause(); } catch (_) {} },
+    load: function () { if (vjsPlayer) try { vjsPlayer.load(); } catch (_) {} },
     requestPictureInPicture: function () {
-      var v = getTechVideoEl();
+      var v = getVjsTechVideoEl();
       if (v && typeof v.requestPictureInPicture === 'function') return v.requestPictureInPicture();
       return Promise.reject(new Error('PiP unsupported'));
     },
-    addEventListener: function (evName, fn, opts) {
-      if (!evName || typeof fn !== 'function') return;
-      if (!vjsListeners[evName]) vjsListeners[evName] = [];
-      vjsListeners[evName].push({ fn: fn, once: !!(opts && (opts === true || opts.once)) });
-    },
-    removeEventListener: function (evName, fn) {
-      var list = vjsListeners[evName];
-      if (!list) return;
-      vjsListeners[evName] = list.filter(function (x) { return x.fn !== fn; });
-    }
+    addEventListener: function (ev, fn, opts) { vjsHub.add(ev, fn, opts); },
+    removeEventListener: function (ev, fn) { vjsHub.remove(ev, fn); }
   };
-  window.__vjsMediaAdapter = adapter;
+  var vjsHub = makeListenerHub(vjsAdapter);
+  window.__vjsMediaAdapter = vjsAdapter;
 
   function applyServer2Subtitle(sc, subIdx) {
     vjsSubIdx = (subIdx == null || subIdx < 0) ? -1 : Number(subIdx);
     if (!vjsPlayer) return;
     try {
       var remote = vjsPlayer.remoteTextTracks();
-      for (var i = remote.length - 1; i >= 0; i--) {
-        vjsPlayer.removeRemoteTextTrack(remote[i]);
-      }
+      for (var i = remote.length - 1; i >= 0; i--) vjsPlayer.removeRemoteTextTrack(remote[i]);
       var all = vjsPlayer.textTracks();
-      for (var j = 0; j < all.length; j++) {
-        all[j].mode = 'disabled';
-      }
+      for (var j = 0; j < all.length; j++) all[j].mode = 'disabled';
       if (vjsSubIdx < 0) {
         if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
         return;
@@ -10577,12 +10707,9 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
     } catch (_) {}
   }
-
-  window.__vjsTrackBridge = {
+  var server2TrackBridge = {
     getAudioTracks: function () { return vjsAudioTracks.slice(); },
-    getActiveAudioTrack: function () {
-      return vjsAudioTracks.find(function (t) { return Number(t.id) === vjsAudioIdx; }) || vjsAudioTracks[0] || null;
-    },
+    getActiveAudioTrack: function () { return vjsAudioTracks.find(function (t) { return Number(t.id) === vjsAudioIdx; }) || vjsAudioTracks[0] || null; },
     selectAudioTrack: function (trackId) {
       var nextIdx = Number(trackId);
       if (!isFinite(nextIdx) || nextIdx < 0) return;
@@ -10590,9 +10717,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       try {
         var nativeAT = vjsPlayer && typeof vjsPlayer.audioTracks === 'function' ? vjsPlayer.audioTracks() : null;
         if (nativeAT && nativeAT.length > 0) {
-          for (var i = 0; i < nativeAT.length; i++) {
-            nativeAT[i].enabled = (i === nextIdx);
-          }
+          for (var i = 0; i < nativeAT.length; i++) nativeAT[i].enabled = (i === nextIdx);
         }
       } catch (_) {}
       vjsAudioTracks.forEach(function (t, i) { t.selected = (i === nextIdx); });
@@ -10608,60 +10733,6 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       applyServer2Subtitle(vjsCurSc || getShortCodeSafe(), idx);
     }
   };
-
-  var vjsPendingAudioCode = '';
-  function loadServer2Tracks(sc) {
-    vjsAudioTracks = [];
-    vjsSubTracks = [];
-    if (!sc) return;
-    fetch('/api/tracks/' + encodeURIComponent(sc))
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (info) {
-        if (!info || sc !== vjsCurSc) return;
-        var aTracks = info.audio_tracks || [];
-        if (vjsPendingAudioCode && aTracks.length) {
-          var want = vjsPendingAudioCode.toLowerCase();
-          vjsPendingAudioCode = '';
-          var matchedA = aTracks.findIndex(function (tr) {
-            var lbl = ((tr.title || '') + ' ' + (tr.language || '') + ' ' + (tr.lang || '')).toLowerCase();
-            return lbl.indexOf(want) !== -1;
-          });
-          if (matchedA >= 0 && matchedA !== vjsAudioIdx) {
-            vjsAudioIdx = matchedA;
-            try {
-              var natT = vjsPlayer && typeof vjsPlayer.audioTracks === 'function' ? vjsPlayer.audioTracks() : null;
-              if (natT && natT.length > matchedA) {
-                for (var ai = 0; ai < natT.length; ai++) natT[ai].enabled = (ai === matchedA);
-              }
-            } catch (_) {}
-          }
-        }
-        vjsAudioTracks = aTracks.map(function (tr, idx) {
-          return {
-            id: idx,
-            index: idx,
-            language: tr.language || tr.lang || '',
-            label: tr.title || tr.language || ('Audio ' + (idx + 1)),
-            selected: idx === vjsAudioIdx
-          };
-        });
-        var sTracks = info.subtitle_tracks || [];
-        vjsSubTracks = [];
-        sTracks.forEach(function (tr, idx) {
-          var codec = String((tr && (tr.codec_name || tr.codec)) || '').toLowerCase();
-          if (/^(hdmv_pgs_subtitle|pgssub|dvd_subtitle|vobsub|dvb_subtitle|xsub)$/i.test(codec)) return;
-          vjsSubTracks.push({
-            id: idx,
-            index: idx,
-            language: tr.language || tr.lang || '',
-            label: tr.title || tr.language || ('Subtitle ' + (idx + 1))
-          });
-        });
-        if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
-      })
-      .catch(function () {});
-  }
-
   function ensureVideoJsPlayer() {
     if (vjsPlayer || !window.videojs) return vjsPlayer;
     var vidEl = document.getElementById('vjsServer2Video');
@@ -10678,19 +10749,14 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       preload: 'auto',
       fill: true,
       userActions: { click: false, doubleClick: false, hotkeys: false },
-      html5: {
-        nativeTextTracks: false,
-        nativeAudioTracks: true,
-        nativeVideoTracks: true
-      }
+      html5: { nativeTextTracks: false, nativeAudioTracks: true, nativeVideoTracks: true }
     });
-
     ['play', 'playing', 'pause', 'ended', 'waiting', 'stalled', 'canplay', 'canplaythrough',
      'loadedmetadata', 'loadeddata', 'timeupdate', 'progress', 'seeking', 'seeked',
      'volumechange', 'ratechange', 'durationchange'].forEach(function (evName) {
       vjsPlayer.on(evName, function () {
         if (currentServer !== 'server2') return;
-        emitAdapterEvent(evName);
+        vjsHub.emit(evName);
         if (evName === 'play' || evName === 'playing' || evName === 'pause' || evName === 'ended') {
           if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
           if (typeof window.__syncCenterPlayState === 'function') window.__syncCenterPlayState();
@@ -10708,7 +10774,6 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
         }
       });
     });
-
     vjsPlayer.on('playing', function () { vjsRetryCount = 0; });
     vjsPlayer.on('error', function () {
       if (currentServer !== 'server2') return;
@@ -10718,27 +10783,21 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
           vjsRetryCount += 1;
           vjsPlayer.error(null);
           vjsPendingSeek = tErr > 2 ? tErr : -1;
-          var base = getServer2DirectUrl(vjsCurSc).replace(/([?&])_r=\d+/g, '').replace(/[?&]$/, '');
-          var sep = base.indexOf('?') !== -1 ? '&' : '?';
-          var retryUrl = base + sep + '_r=' + Date.now();
+          var base = getDirectStreamUrl(vjsCurSc).replace(/([?&])_r=\d+/g, '').replace(/[?&]$/, '');
+          var retryUrl = base + (base.indexOf('?') !== -1 ? '&' : '?') + '_r=' + Date.now();
           setTimeout(function () {
             if (currentServer !== 'server2') return;
-            vjsPlayer.src(getServer2SourceObj(retryUrl));
-            vjsPlayer.one('loadedmetadata', function () {
-              applyVjsPendingSeek();
-              vjsPlayer.play().catch(function () {});
-            });
+            vjsPlayer.src(getDirectSourceObj(retryUrl));
+            vjsPlayer.one('loadedmetadata', function () { applyVjsPendingSeek(); vjsPlayer.play().catch(function () {}); });
           }, 900);
           return;
         }
       } catch (_) {}
-      emitAdapterEvent('error');
+      vjsHub.emit('error');
     });
-
-    if (typeof bindPlayerEvents === 'function') bindPlayerEvents(adapter);
+    if (typeof bindPlayerEvents === 'function') bindPlayerEvents(vjsAdapter);
     return vjsPlayer;
   }
-
   function destroyServer2Player() {
     vjsPendingSeek = -1;
     vjsDesiredResumeAt = 0;
@@ -10748,25 +10807,24 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       try { if (typeof vjsPlayer.reset === 'function') vjsPlayer.reset(); else vjsPlayer.src(''); } catch (_) { try { vjsPlayer.src(''); } catch (_2) {} }
     }
   }
-
-  var vjsDesiredResumeAt = 0;
-  var vjsRetryCount = 0;
-  function loadServer2Stream(sc, resumeAt, audioIdx) {
+  function loadServer2Stream(sc, resumeAt) {
     if (!sc) return;
+    var myEpoch = window.__serverSwitchEpoch;
     vjsCurSc = sc;
     vjsRetryCount = 0;
+    vjsAudioIdx = 0;
+    vjsSubIdx = -1;
+    vjsAudioTracks = [];
+    vjsSubTracks = [];
     vjsDesiredResumeAt = (isFinite(resumeAt) && resumeAt > 2) ? Number(resumeAt) : 0;
-    if (typeof audioIdx === 'number' && audioIdx >= 0) vjsAudioIdx = audioIdx;
     try { fetch('/api/prewarm/' + encodeURIComponent(sc), { method: 'POST', keepalive: true }).catch(function () {}); } catch (_) {}
     var p = ensureVideoJsPlayer();
     if (!p) return;
-
-    var targetSeek = (isFinite(resumeAt) && resumeAt > 2) ? Number(resumeAt) : 0;
-    vjsPendingSeek = targetSeek > 2 ? targetSeek : -1;
+    vjsPendingSeek = vjsDesiredResumeAt > 2 ? vjsDesiredResumeAt : -1;
     p.error(null);
-    p.src(getServer2SourceObj(sc));
+    p.src(getDirectSourceObj(sc));
     function safeVjsPlay() {
-      if (!p || currentServer !== 'server2') return;
+      if (!p || currentServer !== 'server2' || window.__serverSwitchEpoch !== myEpoch) return;
       var pr = p.play();
       if (pr && typeof pr.catch === 'function') {
         pr.catch(function () {
@@ -10775,21 +10833,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
             var pr2 = p.play();
             if (pr2 && typeof pr2.then === 'function') {
               pr2.then(function () {
-                if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
-                if (typeof window.__syncCenterPlayState === 'function') window.__syncCenterPlayState();
-                if (p.paused()) return;
-                var upill = document.getElementById('p4uUnmutePill');
-                var stg = document.getElementById('playerWrapper');
-                var doUnmute = function () {
-                  try { p.muted(false); p.volume(1); } catch (_) {}
-                  if (upill) upill.classList.remove('open');
-                };
-                if (upill) {
-                  upill.classList.add('open');
-                  upill.onclick = function (ev) { ev.stopPropagation(); doUnmute(); };
-                }
-                if (stg) stg.addEventListener('pointerdown', doUnmute, { once: true, capture: true });
-                if (typeof showToast === 'function') showToast('Playing muted — tap for 100% sound');
+                bindMutedFallbackUI(function () { p.muted(false); p.volume(1); }, function () { return p.paused(); });
               }).catch(function () {});
             }
           } catch (_) {}
@@ -10798,55 +10842,725 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     }
     p.one('loadedmetadata', function () {
       applyVjsPendingSeek();
-      if (vjsSubIdx >= 0) applyServer2Subtitle(sc, vjsSubIdx);
       safeVjsPlay();
       if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
     });
     p.one('canplay', function () {
       applyVjsPendingSeek();
-      if (currentServer === 'server2' && p.paused()) {
-        safeVjsPlay();
-      }
+      if (currentServer === 'server2' && p.paused()) safeVjsPlay();
       if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
     });
     safeVjsPlay();
-    loadServer2Tracks(sc);
+    fetchTrackListFor(sc, function (info) {
+      if (sc !== vjsCurSc) return;
+      var m = mapTracksFromInfo(info, vjsAudioIdx);
+      vjsAudioTracks = m.audio;
+      vjsSubTracks = m.subs;
+      if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
+    });
   }
 
+  /* =========================================================================
+     SERVER 3: STRICTLY NATIVE VIDSTACK (<media-player>, DIRECT /stream/)
+     ========================================================================= */
+  var vdsEl = null;
+  var vdsBound = false;
+  var vdsAudioIdx = 0;
+  var vdsSubIdx = -1;
+  var vdsCurSc = '';
+  var vdsAudioTracks = [];
+  var vdsSubTracks = [];
+  var vdsPendingSeek = -1;
+
+  function getVdsEl() {
+    if (!vdsEl) vdsEl = document.getElementById('vdsServer3Player');
+    return vdsEl;
+  }
+  function getVdsInnerVideo() {
+    var el = getVdsEl();
+    if (!el) return null;
+    try { if (el.provider && el.provider.video) return el.provider.video; } catch (_) {}
+    return el.querySelector('video');
+  }
+  function getServer3DurationSafe() {
+    var el = getVdsEl();
+    var v = getVdsInnerVideo();
+    var d = Number((el && el.duration) || (v && v.duration) || 0);
+    if (isFinite(d) && d > 0) return d;
+    var kd = Number(window.__v206KnownDuration || 0);
+    return (isFinite(kd) && kd > 0) ? kd : 0;
+  }
+  function applyVdsPendingSeek() {
+    var el = getVdsEl();
+    if (!el || currentServer !== 'server3' || vdsPendingSeek < 0) return;
+    var v = getVdsInnerVideo();
+    var rs = v ? Number(v.readyState || 0) : (el.duration > 0 ? 1 : 0);
+    var dur = getServer3DurationSafe();
+    var target = Math.max(0, dur > 0 ? Math.min(dur - 0.25, vdsPendingSeek) : vdsPendingSeek);
+    try {
+      if (rs >= 1) {
+        var cur = Number(el.currentTime || (v && v.currentTime) || 0);
+        if (Math.abs(cur - target) > 2.0) {
+          el.currentTime = target;
+          if (v && Math.abs(Number(v.currentTime || 0) - target) > 2.0) {
+            try { v.currentTime = target; } catch (_) {}
+          }
+        }
+        var after = Number(el.currentTime || (v && v.currentTime) || 0);
+        if (Math.abs(after - target) <= 3.0 && rs >= 2) vdsPendingSeek = -1;
+      }
+    } catch (_) {}
+  }
+  function seekServer3Exact(val) {
+    var el = getVdsEl();
+    if (!el || currentServer !== 'server3' || !isFinite(Number(val))) return;
+    var dur = getServer3DurationSafe();
+    var target = Math.max(0, dur > 0 ? Math.min(dur - 0.25, Number(val)) : Number(val));
+    vdsPendingSeek = target;
+    try {
+      el.currentTime = target;
+      var v = getVdsInnerVideo();
+      if (v && v.readyState >= 1 && Math.abs(Number(v.currentTime || 0) - target) > 2.0) {
+        try { v.currentTime = target; } catch (_) {}
+      }
+    } catch (_) {}
+    vdsHub.emit('seeking');
+    setTimeout(applyVdsPendingSeek, 120);
+    setTimeout(applyVdsPendingSeek, 450);
+  }
+  var vdsStyleProxy = {
+    get objectFit() { var v = getVdsInnerVideo(); return v ? v.style.objectFit : 'contain'; },
+    set objectFit(val) { var v = getVdsInnerVideo(); if (v) v.style.objectFit = val; },
+    get filter() { var w = document.getElementById('vdsServer3Wrap'); return w ? w.style.filter : ''; },
+    set filter(val) { var w = document.getElementById('vdsServer3Wrap'); if (w) w.style.filter = val; }
+  };
+  var vdsAdapter = {
+    id: 'vdsServer3Adapter',
+    tagName: 'VIDEO',
+    style: vdsStyleProxy,
+    get paused() {
+      var el = getVdsEl(); var v = getVdsInnerVideo();
+      if (el && typeof el.paused === 'boolean') return el.paused;
+      return v ? !!v.paused : true;
+    },
+    get ended() {
+      var el = getVdsEl(); var v = getVdsInnerVideo();
+      return !!(el && el.ended) || !!(v && v.ended);
+    },
+    get currentTime() {
+      var el = getVdsEl(); var v = getVdsInnerVideo();
+      if (vdsPendingSeek >= 0 && (!v || v.readyState < 2)) return vdsPendingSeek;
+      return Number((el && el.currentTime) || (v && v.currentTime) || 0);
+    },
+    set currentTime(val) { seekServer3Exact(val); },
+    seek: function (val) { seekServer3Exact(val); return Promise.resolve(); },
+    get duration() {
+      var el = getVdsEl(); var v = getVdsInnerVideo();
+      var d = Number((el && el.duration) || (v && v.duration) || 0);
+      return (isFinite(d) && d > 0) ? d : 0;
+    },
+    get volume() {
+      var el = getVdsEl(); var v = getVdsInnerVideo();
+      return (el && typeof el.volume === 'number') ? el.volume : (v ? Number(v.volume) : 1);
+    },
+    set volume(val) {
+      var el = getVdsEl(); var v = getVdsInnerVideo();
+      var n = Math.max(0, Math.min(1, Number(val)));
+      try { if (el) el.volume = n; } catch (_) {}
+      try { if (v) v.volume = n; } catch (_) {}
+    },
+    get muted() {
+      var el = getVdsEl(); var v = getVdsInnerVideo();
+      return (el && typeof el.muted === 'boolean') ? el.muted : !!(v && v.muted);
+    },
+    set muted(val) {
+      var el = getVdsEl(); var v = getVdsInnerVideo();
+      try { if (el) el.muted = !!val; } catch (_) {}
+      try { if (v) v.muted = !!val; } catch (_) {}
+    },
+    get playbackRate() {
+      var el = getVdsEl(); var v = getVdsInnerVideo();
+      return Number((el && el.playbackRate) || (v && v.playbackRate) || 1);
+    },
+    set playbackRate(val) {
+      var el = getVdsEl(); var v = getVdsInnerVideo();
+      var r = Number(val) || 1;
+      try { if (el) el.playbackRate = r; } catch (_) {}
+      try { if (v) v.playbackRate = r; } catch (_) {}
+    },
+    get buffered() {
+      var v = getVdsInnerVideo();
+      return v ? v.buffered : { length: 0, start: function () { return 0; }, end: function () { return 0; } };
+    },
+    get readyState() { var v = getVdsInnerVideo(); return v ? Number(v.readyState || 0) : 0; },
+    get videoWidth() { var v = getVdsInnerVideo(); return v ? Number(v.videoWidth || 0) : 0; },
+    get videoHeight() { var v = getVdsInnerVideo(); return v ? Number(v.videoHeight || 0) : 0; },
+    get src() {
+      var el = getVdsEl(); var v = getVdsInnerVideo();
+      return (v && (v.currentSrc || v.src)) || (el && typeof el.src === 'string' ? el.src : '') || '';
+    },
+    set src(val) {
+      var el = getVdsEl();
+      if (!el) return;
+      if (!val) { try { el.src = ''; el.removeAttribute('src'); } catch (_) {} return; }
+      el.src = getDirectSourceObj(val);
+    },
+    getAttribute: function (k) { return k === 'src' ? vdsAdapter.src : null; },
+    setAttribute: function () {},
+    removeAttribute: function (k) { if (k === 'src') vdsAdapter.src = ''; },
+    play: function () {
+      var el = getVdsEl(); var v = getVdsInnerVideo();
+      try {
+        var p = (el && typeof el.play === 'function') ? el.play() : (v && typeof v.play === 'function' ? v.play() : null);
+        return (p && typeof p.then === 'function') ? p : Promise.resolve();
+      } catch (_) { return Promise.resolve(); }
+    },
+    pause: function () {
+      var el = getVdsEl(); var v = getVdsInnerVideo();
+      try { if (el && typeof el.pause === 'function') el.pause(); } catch (_) {}
+      try { if (v && typeof v.pause === 'function') v.pause(); } catch (_) {}
+    },
+    load: function () {
+      var v = getVdsInnerVideo();
+      if (v && typeof v.load === 'function') try { v.load(); } catch (_) {}
+    },
+    requestPictureInPicture: function () {
+      var v = getVdsInnerVideo();
+      if (v && typeof v.requestPictureInPicture === 'function') return v.requestPictureInPicture();
+      return Promise.reject(new Error('PiP unsupported'));
+    },
+    addEventListener: function (ev, fn, opts) { vdsHub.add(ev, fn, opts); },
+    removeEventListener: function (ev, fn) { vdsHub.remove(ev, fn); }
+  };
+  var vdsHub = makeListenerHub(vdsAdapter);
+  window.__vdsMediaAdapter = vdsAdapter;
+
+  function applyServer3Subtitle(sc, subIdx) {
+    vdsSubIdx = (subIdx == null || subIdx < 0) ? -1 : Number(subIdx);
+    var el = getVdsEl();
+    var v = getVdsInnerVideo();
+    try {
+      if (el && el.textTracks && typeof el.textTracks.clear === 'function') {
+        el.textTracks.clear();
+      }
+      if (v) {
+        v.querySelectorAll('track[data-vds-sub]').forEach(function (t) { t.remove(); });
+        for (var i = 0; i < v.textTracks.length; i++) v.textTracks[i].mode = 'disabled';
+      }
+      if (vdsSubIdx >= 0) {
+        var matched = vdsSubTracks.find(function (t) { return Number(t.id) === vdsSubIdx; });
+        var subUrl = getPlayBase() + '/api/sub/' + encodeURIComponent(sc) + '/' + vdsSubIdx + '.vtt';
+        if (el && el.textTracks && typeof el.textTracks.add === 'function') {
+          el.textTracks.add({
+            src: subUrl,
+            kind: 'subtitles',
+            label: (matched && matched.label) || ('Subtitle ' + (vdsSubIdx + 1)),
+            language: (matched && matched.language) || 'en',
+            default: true
+          });
+        } else if (v) {
+          var tr = document.createElement('track');
+          tr.setAttribute('data-vds-sub', '1');
+          tr.kind = 'subtitles';
+          tr.label = (matched && matched.label) || ('Subtitle ' + (vdsSubIdx + 1));
+          tr.srclang = (matched && matched.language) || 'en';
+          tr.src = subUrl;
+          tr.default = true;
+          v.appendChild(tr);
+          if (tr.track) tr.track.mode = 'showing';
+        }
+      }
+      if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
+    } catch (_) {}
+  }
+  var server3TrackBridge = {
+    getAudioTracks: function () { return vdsAudioTracks.slice(); },
+    getActiveAudioTrack: function () { return vdsAudioTracks.find(function (t) { return Number(t.id) === vdsAudioIdx; }) || vdsAudioTracks[0] || null; },
+    selectAudioTrack: function (trackId) {
+      var nextIdx = Number(trackId);
+      if (!isFinite(nextIdx) || nextIdx < 0) return;
+      vdsAudioIdx = nextIdx;
+      try {
+        var el = getVdsEl();
+        if (el && el.audioTracks && el.audioTracks.length > 0) {
+          for (var i = 0; i < el.audioTracks.length; i++) el.audioTracks[i].selected = (i === nextIdx);
+        }
+        var v = getVdsInnerVideo();
+        if (v && v.audioTracks && v.audioTracks.length > 0) {
+          for (var j = 0; j < v.audioTracks.length; j++) v.audioTracks[j].enabled = (j === nextIdx);
+        }
+      } catch (_) {}
+      vdsAudioTracks.forEach(function (t, i) { t.selected = (i === nextIdx); });
+      if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
+    },
+    getSubtitleTracks: function () { return vdsSubTracks.slice(); },
+    getActiveSubtitleTrack: function () {
+      if (vdsSubIdx < 0) return null;
+      return vdsSubTracks.find(function (t) { return Number(t.id) === vdsSubIdx; }) || null;
+    },
+    selectSubtitleTrack: function (trackIdOrNull) {
+      var idx = (trackIdOrNull == null || trackIdOrNull === '' || Number(trackIdOrNull) < 0) ? -1 : Number(trackIdOrNull);
+      applyServer3Subtitle(vdsCurSc || getShortCodeSafe(), idx);
+    }
+  };
+  function ensureVidstackPlayer() {
+    var el = getVdsEl();
+    if (!el) return null;
+    if (!vdsBound) {
+      vdsBound = true;
+      var evPairs = [
+        ['play', 'play'], ['playing', 'playing'], ['pause', 'pause'], ['ended', 'ended'],
+        ['waiting', 'waiting'], ['stalled', 'stalled'], ['can-play', 'canplay'],
+        ['can-play-through', 'canplaythrough'], ['loaded-metadata', 'loadedmetadata'],
+        ['loaded-data', 'loadeddata'], ['time-update', 'timeupdate'], ['progress', 'progress'],
+        ['seeking', 'seeking'], ['seeked', 'seeked'], ['volume-change', 'volumechange'],
+        ['rate-change', 'ratechange'], ['duration-change', 'durationchange'], ['error', 'error']
+      ];
+      evPairs.forEach(function (pair) {
+        el.addEventListener(pair[0], function () {
+          if (currentServer !== 'server3') return;
+          var std = pair[1];
+          vdsHub.emit(std);
+          if (std === 'play' || std === 'playing' || std === 'pause' || std === 'ended') {
+            if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
+            if (typeof window.__syncCenterPlayState === 'function') window.__syncCenterPlayState();
+          }
+          if (std === 'loadedmetadata' || std === 'loadeddata' || std === 'canplay' || std === 'durationchange' || std === 'playing') {
+            applyVdsPendingSeek();
+          }
+          if (std === 'seeked' && vdsPendingSeek >= 0) {
+            if (Math.abs(Number(el.currentTime || 0) - vdsPendingSeek) <= 3.0) vdsPendingSeek = -1;
+            else applyVdsPendingSeek();
+          }
+          if (typeof window.__setPlayerBuffering === 'function') {
+            if (std === 'waiting' || std === 'stalled' || std === 'seeking') window.__setPlayerBuffering(true);
+            else if (std === 'playing' || std === 'canplay' || std === 'seeked' || std === 'loadeddata' || std === 'pause' || std === 'ended') window.__setPlayerBuffering(false);
+          }
+        });
+      });
+      if (typeof bindPlayerEvents === 'function') bindPlayerEvents(vdsAdapter);
+    }
+    return el;
+  }
+  function destroyServer3Player() {
+    vdsPendingSeek = -1;
+    var el = getVdsEl();
+    if (!el) return;
+    try { if (typeof el.pause === 'function') el.pause(); } catch (_) {}
+    try { el.src = ''; el.removeAttribute('src'); } catch (_) {}
+    var v = getVdsInnerVideo();
+    if (v) {
+      try { v.pause(); } catch (_) {}
+      try { v.removeAttribute('src'); v.load(); } catch (_) {}
+    }
+  }
+  function loadServer3Stream(sc, resumeAt) {
+    if (!sc) return;
+    var myEpoch = window.__serverSwitchEpoch;
+    vdsCurSc = sc;
+    vdsAudioIdx = 0;
+    vdsSubIdx = -1;
+    vdsAudioTracks = [];
+    vdsSubTracks = [];
+    vdsPendingSeek = (isFinite(resumeAt) && resumeAt > 2) ? Number(resumeAt) : -1;
+    try { fetch('/api/prewarm/' + encodeURIComponent(sc), { method: 'POST', keepalive: true }).catch(function () {}); } catch (_) {}
+    var el = ensureVidstackPlayer();
+    if (!el) return;
+    var doLoad = function () {
+      if (currentServer !== 'server3' || window.__serverSwitchEpoch !== myEpoch) return;
+      try { el.src = getDirectSourceObj(sc); } catch (_) { el.setAttribute('src', getDirectStreamUrl(sc)); }
+      var safeVdsPlay = function () {
+        if (currentServer !== 'server3' || window.__serverSwitchEpoch !== myEpoch) return;
+        try {
+          var pr = el.play && el.play();
+          if (pr && typeof pr.catch === 'function') {
+            pr.catch(function () {
+              try {
+                el.muted = true;
+                var pr2 = el.play && el.play();
+                if (pr2 && typeof pr2.then === 'function') {
+                  pr2.then(function () {
+                    bindMutedFallbackUI(function () { el.muted = false; el.volume = 1; }, function () { return !!el.paused; });
+                  }).catch(function () {});
+                }
+              } catch (_) {}
+            });
+          }
+        } catch (_) {}
+      };
+      el.addEventListener('provider-change', function () {
+        if (currentServer === 'server3' && window.__serverSwitchEpoch === myEpoch) setTimeout(safeVdsPlay, 60);
+      }, { once: true });
+      el.addEventListener('can-play', function () {
+        if (currentServer !== 'server3' || window.__serverSwitchEpoch !== myEpoch) return;
+        applyVdsPendingSeek();
+        if (el.paused) safeVdsPlay();
+      }, { once: true });
+      setTimeout(safeVdsPlay, 160);
+    };
+    if (window.customElements && typeof window.customElements.whenDefined === 'function' && !window.customElements.get('media-player')) {
+      window.customElements.whenDefined('media-player').then(doLoad).catch(doLoad);
+    } else {
+      doLoad();
+    }
+    fetchTrackListFor(sc, function (info) {
+      if (sc !== vdsCurSc) return;
+      var m = mapTracksFromInfo(info, vdsAudioIdx);
+      vdsAudioTracks = m.audio;
+      vdsSubTracks = m.subs;
+      if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
+    });
+  }
+
+  /* =========================================================================
+     SERVER 4: STRICTLY NATIVE PLYR (v3.8.5, DIRECT /stream/<short_code>)
+     ========================================================================= */
+  var plyrPlayer = null;
+  var plyrAudioIdx = 0;
+  var plyrSubIdx = -1;
+  var plyrCurSc = '';
+  var plyrAudioTracks = [];
+  var plyrSubTracks = [];
+  var plyrPendingSeek = -1;
+
+  function getPlyrMediaEl() {
+    if (plyrPlayer && plyrPlayer.media) return plyrPlayer.media;
+    return document.getElementById('plyrServer4Video');
+  }
+  function getServer4DurationSafe() {
+    var m = getPlyrMediaEl();
+    var d = Number((plyrPlayer && plyrPlayer.duration) || (m && m.duration) || 0);
+    if (isFinite(d) && d > 0) return d;
+    var kd = Number(window.__v206KnownDuration || 0);
+    return (isFinite(kd) && kd > 0) ? kd : 0;
+  }
+  function applyPlyrPendingSeek() {
+    if (!plyrPlayer || currentServer !== 'server4' || plyrPendingSeek < 0) return;
+    var m = getPlyrMediaEl();
+    var dur = getServer4DurationSafe();
+    var target = Math.max(0, dur > 0 ? Math.min(dur - 0.25, plyrPendingSeek) : plyrPendingSeek);
+    try {
+      if (m && m.readyState >= 1) {
+        var cur = Number(plyrPlayer.currentTime || m.currentTime || 0);
+        if (Math.abs(cur - target) > 2.0) {
+          plyrPlayer.currentTime = target;
+          if (Math.abs(Number(m.currentTime || 0) - target) > 2.0) {
+            try { m.currentTime = target; } catch (_) {}
+          }
+        }
+        var after = Number(plyrPlayer.currentTime || m.currentTime || 0);
+        if (Math.abs(after - target) <= 3.0 && m.readyState >= 2) plyrPendingSeek = -1;
+      }
+    } catch (_) {}
+  }
+  function seekServer4Exact(val) {
+    if (!plyrPlayer || currentServer !== 'server4' || !isFinite(Number(val))) return;
+    var dur = getServer4DurationSafe();
+    var target = Math.max(0, dur > 0 ? Math.min(dur - 0.25, Number(val)) : Number(val));
+    plyrPendingSeek = target;
+    try {
+      plyrPlayer.currentTime = target;
+      var m = getPlyrMediaEl();
+      if (m && m.readyState >= 1 && Math.abs(Number(m.currentTime || 0) - target) > 2.0) {
+        try { m.currentTime = target; } catch (_) {}
+      }
+    } catch (_) {}
+    plyrHub.emit('seeking');
+    setTimeout(applyPlyrPendingSeek, 120);
+    setTimeout(applyPlyrPendingSeek, 450);
+  }
+  var plyrStyleProxy = {
+    get objectFit() { var m = getPlyrMediaEl(); return m ? m.style.objectFit : 'contain'; },
+    set objectFit(val) { var m = getPlyrMediaEl(); if (m) m.style.objectFit = val; },
+    get filter() { var w = document.getElementById('plyrServer4Wrap'); return w ? w.style.filter : ''; },
+    set filter(val) { var w = document.getElementById('plyrServer4Wrap'); if (w) w.style.filter = val; }
+  };
+  var plyrAdapter = {
+    id: 'plyrServer4Adapter',
+    tagName: 'VIDEO',
+    style: plyrStyleProxy,
+    get paused() { return plyrPlayer ? !!plyrPlayer.paused : true; },
+    get ended() { return plyrPlayer ? !!plyrPlayer.ended : false; },
+    get currentTime() {
+      var m = getPlyrMediaEl();
+      if (plyrPendingSeek >= 0 && (!m || m.readyState < 2)) return plyrPendingSeek;
+      return Number((plyrPlayer && plyrPlayer.currentTime) || (m && m.currentTime) || 0);
+    },
+    set currentTime(val) { seekServer4Exact(val); },
+    seek: function (val) { seekServer4Exact(val); return Promise.resolve(); },
+    get duration() {
+      var m = getPlyrMediaEl();
+      var d = Number((plyrPlayer && plyrPlayer.duration) || (m && m.duration) || 0);
+      return (isFinite(d) && d > 0) ? d : 0;
+    },
+    get volume() { return plyrPlayer ? Number(plyrPlayer.volume) : 1; },
+    set volume(val) { if (plyrPlayer) try { plyrPlayer.volume = Math.max(0, Math.min(1, Number(val))); } catch (_) {} },
+    get muted() { return plyrPlayer ? !!plyrPlayer.muted : false; },
+    set muted(val) { if (plyrPlayer) try { plyrPlayer.muted = !!val; } catch (_) {} },
+    get playbackRate() { return plyrPlayer ? (Number(plyrPlayer.speed) || 1) : 1; },
+    set playbackRate(val) { if (plyrPlayer) try { plyrPlayer.speed = Number(val) || 1; } catch (_) {} },
+    get buffered() {
+      var m = getPlyrMediaEl();
+      return m ? m.buffered : { length: 0, start: function () { return 0; }, end: function () { return 0; } };
+    },
+    get readyState() { var m = getPlyrMediaEl(); return m ? Number(m.readyState || 0) : 0; },
+    get videoWidth() { var m = getPlyrMediaEl(); return m ? Number(m.videoWidth || 0) : 0; },
+    get videoHeight() { var m = getPlyrMediaEl(); return m ? Number(m.videoHeight || 0) : 0; },
+    get src() { var m = getPlyrMediaEl(); return m ? (m.currentSrc || m.src || '') : ''; },
+    set src(val) {
+      if (!plyrPlayer) return;
+      if (!val) { destroyServer4Player(); return; }
+      var sObj = getDirectSourceObj(val);
+      plyrPlayer.source = { type: 'video', sources: [sObj] };
+    },
+    getAttribute: function (k) { return k === 'src' ? plyrAdapter.src : null; },
+    setAttribute: function () {},
+    removeAttribute: function (k) { if (k === 'src') destroyServer4Player(); },
+    play: function () {
+      if (!plyrPlayer) return Promise.resolve();
+      var p = plyrPlayer.play();
+      return (p && typeof p.then === 'function') ? p : Promise.resolve();
+    },
+    pause: function () { if (plyrPlayer) try { plyrPlayer.pause(); } catch (_) {} },
+    load: function () { var m = getPlyrMediaEl(); if (m) try { m.load(); } catch (_) {} },
+    requestPictureInPicture: function () {
+      var m = getPlyrMediaEl();
+      if (m && typeof m.requestPictureInPicture === 'function') return m.requestPictureInPicture();
+      return Promise.reject(new Error('PiP unsupported'));
+    },
+    addEventListener: function (ev, fn, opts) { plyrHub.add(ev, fn, opts); },
+    removeEventListener: function (ev, fn) { plyrHub.remove(ev, fn); }
+  };
+  var plyrHub = makeListenerHub(plyrAdapter);
+  window.__plyrMediaAdapter = plyrAdapter;
+
+  function applyServer4Subtitle(sc, subIdx) {
+    plyrSubIdx = (subIdx == null || subIdx < 0) ? -1 : Number(subIdx);
+    var m = getPlyrMediaEl();
+    if (!m) return;
+    try {
+      m.querySelectorAll('track[data-plyr-sub]').forEach(function (t) { t.remove(); });
+      for (var i = 0; i < m.textTracks.length; i++) m.textTracks[i].mode = 'disabled';
+      if (plyrSubIdx < 0) {
+        if (plyrPlayer) try { plyrPlayer.toggleCaptions(false); } catch (_) {}
+        if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
+        return;
+      }
+      var matched = plyrSubTracks.find(function (t) { return Number(t.id) === plyrSubIdx; });
+      var tr = document.createElement('track');
+      tr.setAttribute('data-plyr-sub', '1');
+      tr.kind = 'subtitles';
+      tr.label = (matched && matched.label) || ('Subtitle ' + (plyrSubIdx + 1));
+      tr.srclang = (matched && matched.language) || 'en';
+      tr.src = getPlayBase() + '/api/sub/' + encodeURIComponent(sc) + '/' + plyrSubIdx + '.vtt';
+      tr.default = true;
+      m.appendChild(tr);
+      if (tr.track) tr.track.mode = 'showing';
+      if (plyrPlayer) try { plyrPlayer.toggleCaptions(true); } catch (_) {}
+      if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
+    } catch (_) {}
+  }
+  var server4TrackBridge = {
+    getAudioTracks: function () { return plyrAudioTracks.slice(); },
+    getActiveAudioTrack: function () { return plyrAudioTracks.find(function (t) { return Number(t.id) === plyrAudioIdx; }) || plyrAudioTracks[0] || null; },
+    selectAudioTrack: function (trackId) {
+      var nextIdx = Number(trackId);
+      if (!isFinite(nextIdx) || nextIdx < 0) return;
+      plyrAudioIdx = nextIdx;
+      try {
+        var m = getPlyrMediaEl();
+        if (m && m.audioTracks && m.audioTracks.length > 0) {
+          for (var i = 0; i < m.audioTracks.length; i++) m.audioTracks[i].enabled = (i === nextIdx);
+        }
+      } catch (_) {}
+      plyrAudioTracks.forEach(function (t, i) { t.selected = (i === nextIdx); });
+      if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
+    },
+    getSubtitleTracks: function () { return plyrSubTracks.slice(); },
+    getActiveSubtitleTrack: function () {
+      if (plyrSubIdx < 0) return null;
+      return plyrSubTracks.find(function (t) { return Number(t.id) === plyrSubIdx; }) || null;
+    },
+    selectSubtitleTrack: function (trackIdOrNull) {
+      var idx = (trackIdOrNull == null || trackIdOrNull === '' || Number(trackIdOrNull) < 0) ? -1 : Number(trackIdOrNull);
+      applyServer4Subtitle(plyrCurSc || getShortCodeSafe(), idx);
+    }
+  };
+  function ensurePlyrPlayer() {
+    if (plyrPlayer || !window.Plyr) return plyrPlayer;
+    var vidEl = document.getElementById('plyrServer4Video');
+    if (!vidEl) return null;
+    plyrPlayer = new window.Plyr(vidEl, {
+      controls: [],
+      clickToPlay: false,
+      keyboard: { focused: false, global: false },
+      tooltips: { controls: false, seek: false },
+      fullscreen: { enabled: false },
+      captions: { active: false, update: true },
+      loadSprite: false,
+      autoplay: false,
+      resetOnEnd: false
+    });
+    ['play', 'playing', 'pause', 'ended', 'waiting', 'stalled', 'canplay', 'canplaythrough',
+     'loadedmetadata', 'loadeddata', 'timeupdate', 'progress', 'seeking', 'seeked',
+     'volumechange', 'ratechange', 'error'].forEach(function (evName) {
+      plyrPlayer.on(evName, function () {
+        if (currentServer !== 'server4') return;
+        plyrHub.emit(evName);
+        if (evName === 'play' || evName === 'playing' || evName === 'pause' || evName === 'ended') {
+          if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
+          if (typeof window.__syncCenterPlayState === 'function') window.__syncCenterPlayState();
+        }
+        if (evName === 'loadedmetadata' || evName === 'loadeddata' || evName === 'canplay' || evName === 'playing') {
+          applyPlyrPendingSeek();
+        }
+        if (evName === 'seeked' && plyrPendingSeek >= 0) {
+          if (Math.abs(Number(plyrPlayer.currentTime || 0) - plyrPendingSeek) <= 3.0) plyrPendingSeek = -1;
+          else applyPlyrPendingSeek();
+        }
+        if (typeof window.__setPlayerBuffering === 'function') {
+          if (evName === 'waiting' || evName === 'stalled' || evName === 'seeking') window.__setPlayerBuffering(true);
+          else if (evName === 'playing' || evName === 'canplay' || evName === 'seeked' || evName === 'loadeddata' || evName === 'pause' || evName === 'ended') window.__setPlayerBuffering(false);
+        }
+      });
+    });
+    try {
+      var pm = getPlyrMediaEl();
+      if (pm) pm.addEventListener('durationchange', function () { if (currentServer === 'server4') plyrHub.emit('durationchange'); });
+    } catch (_) {}
+    if (typeof bindPlayerEvents === 'function') bindPlayerEvents(plyrAdapter);
+    return plyrPlayer;
+  }
+  function destroyServer4Player() {
+    plyrPendingSeek = -1;
+    if (plyrPlayer) {
+      try { plyrPlayer.pause(); } catch (_) {}
+    }
+    var m = getPlyrMediaEl();
+    if (m) {
+      try { m.pause(); } catch (_) {}
+      try { m.removeAttribute('src'); m.load(); } catch (_) {}
+    }
+  }
+  function loadServer4Stream(sc, resumeAt) {
+    if (!sc) return;
+    var myEpoch = window.__serverSwitchEpoch;
+    plyrCurSc = sc;
+    plyrAudioIdx = 0;
+    plyrSubIdx = -1;
+    plyrAudioTracks = [];
+    plyrSubTracks = [];
+    plyrPendingSeek = (isFinite(resumeAt) && resumeAt > 2) ? Number(resumeAt) : -1;
+    try { fetch('/api/prewarm/' + encodeURIComponent(sc), { method: 'POST', keepalive: true }).catch(function () {}); } catch (_) {}
+    var p = ensurePlyrPlayer();
+    if (!p) return;
+    p.source = { type: 'video', sources: [getDirectSourceObj(sc)] };
+    var safePlyrPlay = function () {
+      if (!p || currentServer !== 'server4' || window.__serverSwitchEpoch !== myEpoch) return;
+      var pr = p.play();
+      if (pr && typeof pr.catch === 'function') {
+        pr.catch(function () {
+          try {
+            p.muted = true;
+            var pr2 = p.play();
+            if (pr2 && typeof pr2.then === 'function') {
+              pr2.then(function () {
+                bindMutedFallbackUI(function () { p.muted = false; p.volume = 1; }, function () { return !!p.paused; });
+              }).catch(function () {});
+            }
+          } catch (_) {}
+        });
+      }
+    };
+    p.once('loadedmetadata', function () {
+      applyPlyrPendingSeek();
+      safePlyrPlay();
+      if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
+    });
+    p.once('canplay', function () {
+      applyPlyrPendingSeek();
+      if (currentServer === 'server4' && p.paused) safePlyrPlay();
+      if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
+    });
+    setTimeout(safePlyrPlay, 120);
+    fetchTrackListFor(sc, function (info) {
+      if (sc !== plyrCurSc) return;
+      var m = mapTracksFromInfo(info, plyrAudioIdx);
+      plyrAudioTracks = m.audio;
+      plyrSubTracks = m.subs;
+      if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
+    });
+  }
+
+  /* =========================================================================
+     UNIFIED TRACK BRIDGE (routes strictly to active non-Server-1 player)
+     ========================================================================= */
+  function getActiveExternalBridge() {
+    if (currentServer === 'server2') return server2TrackBridge;
+    if (currentServer === 'server3') return server3TrackBridge;
+    if (currentServer === 'server4') return server4TrackBridge;
+    return null;
+  }
+  window.__vjsTrackBridge = {
+    getAudioTracks: function () { var b = getActiveExternalBridge(); return b ? b.getAudioTracks() : []; },
+    getActiveAudioTrack: function () { var b = getActiveExternalBridge(); return b ? b.getActiveAudioTrack() : null; },
+    selectAudioTrack: function (id) { var b = getActiveExternalBridge(); if (b) b.selectAudioTrack(id); },
+    getSubtitleTracks: function () { var b = getActiveExternalBridge(); return b ? b.getSubtitleTracks() : []; },
+    getActiveSubtitleTrack: function () { var b = getActiveExternalBridge(); return b ? b.getActiveSubtitleTrack() : null; },
+    selectSubtitleTrack: function (id) { var b = getActiveExternalBridge(); if (b) b.selectSubtitleTrack(id); }
+  };
+
+  /* =========================================================================
+     STRICT 4-SERVER INDEPENDENT SWITCHER (ZERO MIXING / ZERO INTERRUPTION)
+     ========================================================================= */
+  function stopServer1Completely() {
+    try {
+      var mp1 = document.getElementById('moviPlayer');
+      if (mp1) {
+        if (typeof mp1.pause === 'function') mp1.pause();
+        if (mp1.player && typeof mp1.player.pause === 'function') mp1.player.pause();
+        try { mp1.src = ''; } catch (_) {}
+        mp1.removeAttribute('src');
+      }
+    } catch (_) {}
+  }
   function updateServerButtonsUI() {
     document.querySelectorAll('.p4u-server-switch button[data-server]').forEach(function (b) {
       b.classList.toggle('is-active', b.getAttribute('data-server') === currentServer);
     });
   }
-
   function switchServer(targetServer, isBoot) {
-    var next = (targetServer === 'server2') ? 'server2' : 'server1';
+    var allowed = { server1: true, server2: true, server3: true, server4: true };
+    var next = allowed[targetServer] ? targetServer : 'server1';
     if (next === 'server1' && !wasmSupported) {
       next = 'server2';
-      if (!isBoot && typeof showToast === 'function') {
-        showToast('Server 2 is required on this device');
-      }
+      if (!isBoot && typeof showToast === 'function') showToast('Server 2 is required on this device');
     }
-    var prev = currentServer;
+    window.__serverSwitchEpoch = Number(window.__serverSwitchEpoch || 0) + 1;
     currentServer = next;
     try { localStorage.setItem(SERVER_KEY, currentServer); } catch (_) {}
+    if (typeof window.__resetV175ProgressState === 'function') window.__resetV175ProgressState();
 
     var stage = document.getElementById('playerWrapper');
     if (stage) {
       stage.classList.toggle('server-2-active', currentServer === 'server2');
+      stage.classList.toggle('server-3-active', currentServer === 'server3');
+      stage.classList.toggle('server-4-active', currentServer === 'server4');
       stage.classList.add('v175-mode-custom');
       stage.classList.remove('v175-mode-movi');
     }
     updateServerButtonsUI();
 
-    // Auto-close any open player popup menus on server switch
+    // Auto-close any open player popup menus & hide muted pill on server switch
     try {
       document.querySelectorAll('#playerWrapper .p4u-pop.open, #playerWrapper .v175-pop.open').forEach(function (pop) {
         pop.classList.remove('open');
       });
+      var upill = document.getElementById('p4uUnmutePill');
+      if (upill) upill.classList.remove('open');
     } catch (_) {}
 
-    // Reset seek bar visuals cleanly so neither server inherits the other's timestamp or progress
+    // Reset seek bar visuals cleanly so no server inherits another server's progress
     try {
       var sf = document.getElementById('v175SeekFill');
       var st = document.getElementById('v175SeekThumb');
@@ -10856,35 +11570,36 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       if (sb) sb.style.width = '0%';
     } catch (_) {}
 
+    // Strictly tear down ALL 3 non-selected servers first
+    if (currentServer !== 'server1') stopServer1Completely();
+    if (currentServer !== 'server2') destroyServer2Player();
+    if (currentServer !== 'server3') destroyServer3Player();
+    if (currentServer !== 'server4') destroyServer4Player();
+
     if (currentServer === 'server2') {
-      // Completely stop Server 1 so it never plays, buffers, or interrupts Server 2
-      try {
-        var mp1 = document.getElementById('moviPlayer');
-        if (mp1) {
-          if (typeof mp1.pause === 'function') mp1.pause();
-          if (mp1.player && typeof mp1.player.pause === 'function') mp1.player.pause();
-          try { mp1.src = ''; } catch (_) {}
-          mp1.removeAttribute('src');
-        }
-      } catch (_) {}
-      // Start Server 2 strictly on its own (independent stream, independent tracks, independent timeline)
-      loadServer2Stream(getShortCodeSafe(), 0, 0);
+      loadServer2Stream(getShortCodeSafe(), 0);
       if (typeof syncPlayUI === 'function') syncPlayUI();
       if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
       if (!isBoot && typeof showToast === 'function') showToast('Switched to Server 2');
+    } else if (currentServer === 'server3') {
+      loadServer3Stream(getShortCodeSafe(), 0);
+      if (typeof syncPlayUI === 'function') syncPlayUI();
+      if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
+      if (!isBoot && typeof showToast === 'function') showToast('Switched to Server 3');
+    } else if (currentServer === 'server4') {
+      loadServer4Stream(getShortCodeSafe(), 0);
+      if (typeof syncPlayUI === 'function') syncPlayUI();
+      if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
+      if (!isBoot && typeof showToast === 'function') showToast('Switched to Server 4');
     } else {
-      // Completely stop & reset Server 2 so it never plays, buffers, or interrupts Server 1
-      destroyServer2Player();
       if (!isBoot) {
-        var targetUrl = (typeof STREAM_URL === 'string' && STREAM_URL) ? STREAM_URL : getServer2DirectUrl(getShortCodeSafe());
+        var targetUrl = (typeof STREAM_URL === 'string' && STREAM_URL) ? STREAM_URL : getDirectStreamUrl(getShortCodeSafe());
         if (typeof loadStreamOnActive === 'function' && targetUrl) {
-          // Start Server 1 strictly on its own (zero carryover from Server 2)
           loadStreamOnActive(targetUrl, null, 'Switched to Server 1');
         } else if (typeof window.__bootMoviPlayer === 'function') {
           window.__bootMoviPlayer();
         }
       }
-      // Ensure native Movi Player canvas resizes cleanly after becoming visible
       requestAnimationFrame(function () {
         try {
           var mpVis = document.getElementById('moviPlayer');
@@ -10907,7 +11622,9 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     sw.setAttribute('aria-label', 'Server');
     sw.innerHTML = ''
       + '<button type="button" data-server="server1" title="Server 1">Server 1</button>'
-      + '<button type="button" data-server="server2" title="Server 2">Server 2</button>';
+      + '<button type="button" data-server="server2" title="Server 2">Server 2</button>'
+      + '<button type="button" data-server="server3" title="Server 3">Server 3</button>'
+      + '<button type="button" data-server="server4" title="Server 4">Server 4</button>';
     host.insertBefore(sw, host.firstChild);
     sw.querySelectorAll('button').forEach(function (b) {
       b.addEventListener('click', function (e) {
@@ -10920,9 +11637,14 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
 
   window.addEventListener('online', function () {
     if (currentServer === 'server2' && vjsPlayer && !vjsPlayer.paused()) {
-      var pos = Number(vjsPlayer.currentTime() || 0);
-      loadServer2Stream(vjsCurSc || getShortCodeSafe(), pos, vjsAudioIdx);
+      loadServer2Stream(vjsCurSc || getShortCodeSafe(), Number(vjsPlayer.currentTime() || 0));
       if (typeof showToast === 'function') showToast('Back Online — Resuming Server 2');
+    } else if (currentServer === 'server3' && vdsEl && !vdsEl.paused) {
+      loadServer3Stream(vdsCurSc || getShortCodeSafe(), Number(vdsEl.currentTime || 0));
+      if (typeof showToast === 'function') showToast('Back Online — Resuming Server 3');
+    } else if (currentServer === 'server4' && plyrPlayer && !plyrPlayer.paused) {
+      loadServer4Stream(plyrCurSc || getShortCodeSafe(), Number(plyrPlayer.currentTime || 0));
+      if (typeof showToast === 'function') showToast('Back Online — Resuming Server 4');
     }
   });
 
@@ -10959,9 +11681,11 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
 
   window.__switchWatchServer = function (srv) { switchServer(srv, false); };
   window.__loadServer2Episode = function (sc, resumeAt) {
-    vjsAudioIdx = 0;
-    vjsSubIdx = -1;
-    loadServer2Stream(sc || getShortCodeSafe(), resumeAt || 0, 0);
+    var code = sc || getShortCodeSafe();
+    var pos = resumeAt || 0;
+    if (currentServer === 'server3') loadServer3Stream(code, pos);
+    else if (currentServer === 'server4') loadServer4Stream(code, pos);
+    else loadServer2Stream(code, pos);
   };
 
   function boot() {
