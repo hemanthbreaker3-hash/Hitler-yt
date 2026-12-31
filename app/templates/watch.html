@@ -2851,7 +2851,7 @@ const EXT_FILE_PART = '/' + encodeURIComponent(FILE_NAME || 'video.mkv');
 let EXTERNAL_STREAM_URL = (IS_SAME_VPS_HOST ? PROXY_STREAM_URL : DIRECT_STREAM_URL) + EXT_FILE_PART;
 let BACKEND_STREAM_URL = PROXY_STREAM_URL;
 let RESUME_KEY = 'ddstream:pos:' + SHORT_CODE;
-  try { const _mpRk = document.getElementById('moviPlayer'); if (_mpRk) _mpRk.setAttribute('resumekey', SHORT_CODE); } catch (_) {}
+  /* resumekey disabled so Server 1/2 exact timestamp sync is authoritative */
 let pendingResume = 0;
 try {
   const _p1 = parseFloat(localStorage.getItem(RESUME_KEY)) || 0;
@@ -3369,7 +3369,7 @@ function bindPlayerEvents(el) {
         if (sr && !sr.getElementById('v203-err-fix')) {
           const st = document.createElement('style');
           st.id = 'v203-err-fix';
-          st.textContent = ".movi-controls-container,.movi-controls-bar,.movi-controls-overlay,.movi-center-play,.movi-center-controls,.movi-overlay-controls,.movi-top-bar,.movi-title-bar,.movi-error-overlay,.movi-error-screen,[class*='error-overlay'],[class*='error-screen'],[class*='movi-error'],.movi-loading,.movi-spinner,.movi-buffer,.movi-buffering,[class*='loading'],[class*='spinner'],[class*='buffer'],.movi-toast,[class*='toast'],.movi-context-menu,[class*='context-menu'],.movi-badge,.movi-watermark{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;}";
+          st.textContent = ".movi-controls-container,.movi-controls-bar,.movi-controls-overlay,.movi-center-play,.movi-center-controls,.movi-overlay-controls,.movi-top-bar,.movi-title-bar,.movi-error-overlay,.movi-error-screen,.movi-context-menu,.movi-toast,.movi-badge,.movi-watermark,.movi-spinner,.movi-loading-spinner,.movi-buffer-spinner{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;}canvas,video,.movi-canvas,.movi-video,.movi-video-container,.movi-canvas-container{display:block!important;opacity:1!important;visibility:visible!important;}";
           sr.appendChild(st);
         }
       } catch (_) {}
@@ -7957,7 +7957,7 @@ window.__bootMoviPlayer();
         }
       `;
     } else {
-      st.textContent = ".movi-controls-container,.movi-controls-bar,.movi-controls-overlay,.movi-center-play,.movi-center-controls,.movi-overlay-controls,.movi-top-bar,.movi-title-bar,.movi-error-overlay,.movi-error-screen,[class*='error-overlay'],[class*='error-screen'],[class*='movi-error'],.movi-loading,.movi-spinner,.movi-buffer,.movi-buffering,[class*='loading'],[class*='spinner'],[class*='buffer'],.movi-toast,[class*='toast'],.movi-context-menu,[class*='context-menu'],.movi-badge,.movi-watermark{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;}";
+      st.textContent = ".movi-controls-container,.movi-controls-bar,.movi-controls-overlay,.movi-center-play,.movi-center-controls,.movi-overlay-controls,.movi-top-bar,.movi-title-bar,.movi-error-overlay,.movi-error-screen,.movi-context-menu,.movi-toast,.movi-badge,.movi-watermark,.movi-spinner,.movi-loading-spinner,.movi-buffer-spinner{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;}canvas,video,.movi-canvas,.movi-video,.movi-video-container,.movi-canvas-container{display:block!important;opacity:1!important;visibility:visible!important;}";
     }
   }
 
@@ -10613,19 +10613,38 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       });
     });
 
+    function isBrowserNativeMp4File() {
+      var fn = (typeof FILE_NAME === 'string' ? FILE_NAME : '').toLowerCase();
+      return /\.(mp4|m4v|webm|mov)(\?|$)/i.test(fn);
+    }
+    var vjsHlsRetryCount = 0;
     vjsPlayer.on('error', function () {
       if (currentServer !== 'server2') return;
       try {
         var cur = vjsPlayer.currentSrc() || '';
+        var tErr = Math.max(Number(vjsPlayer.currentTime() || 0), vjsDesiredResumeAt || 0);
         if (cur.indexOf('/api/hls/') !== -1) {
-          var tErr = Number(vjsPlayer.currentTime() || 0);
           vjsPlayer.error(null);
-          vjsPlayer.src({ src: getServer2DirectUrl(vjsCurSc), type: 'video/mp4' });
-          vjsPlayer.one('loadedmetadata', function () {
-            if (tErr > 2) { try { vjsPlayer.currentTime(tErr); } catch (_) {} }
-            vjsPlayer.play().catch(function () {});
-          });
-          return;
+          if (isBrowserNativeMp4File()) {
+            vjsPlayer.src({ src: getServer2DirectUrl(vjsCurSc), type: 'video/mp4' });
+            vjsPlayer.one('loadedmetadata', function () {
+              if (tErr > 2) { try { vjsPlayer.currentTime(tErr); } catch (_) {} }
+              vjsPlayer.play().catch(function () {});
+            });
+            return;
+          } else if (vjsHlsRetryCount < 2) {
+            vjsHlsRetryCount += 1;
+            var retryUrl = getServer2HlsUrl(vjsCurSc, vjsAudioIdx) + '&_r=' + Date.now();
+            setTimeout(function () {
+              if (currentServer !== 'server2') return;
+              vjsPlayer.src({ src: retryUrl, type: 'application/x-mpegURL' });
+              vjsPlayer.one('loadedmetadata', function () {
+                if (tErr > 2) { try { vjsPlayer.currentTime(tErr); } catch (_) {} }
+                vjsPlayer.play().catch(function () {});
+              });
+            }, 900);
+            return;
+          }
         }
       } catch (_) {}
       emitAdapterEvent('error');
@@ -10661,39 +10680,54 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     var progressed = false;
     var onProg = function () { progressed = true; clearTimeout(vjsHlsWatchdog); };
     p.one('playing', onProg);
+    function safeVjsPlay() {
+      if (!p || currentServer !== 'server2') return;
+      var pr = p.play();
+      if (pr && typeof pr.catch === 'function') {
+        pr.catch(function () {
+          try {
+            p.muted(true);
+            var pr2 = p.play();
+            if (pr2 && typeof pr2.catch === 'function') pr2.catch(function () {});
+          } catch (_) {}
+        });
+      }
+    }
     p.one('loadedmetadata', function () {
       if (targetSeek > 2) {
         try { p.currentTime(targetSeek); } catch (_) {}
       }
       if (vjsSubIdx >= 0) applyServer2Subtitle(sc, vjsSubIdx);
-      p.play().catch(function () {});
+      safeVjsPlay();
       if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
     });
     p.one('canplay', function () {
       if (currentServer === 'server2' && p.paused()) {
-        p.play().catch(function () {});
+        safeVjsPlay();
       }
       if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
     });
-    p.play().catch(function () {});
-    // 5.5s Server 2 HLS stall watchdog: if HLS segments fail to start (e.g. slow external download link), switch cleanly to direct range MP4 inside Server 2!
+    safeVjsPlay();
+    // 18s Server 2 HLS stall watchdog: ONLY falls back to direct range MP4 for browser-native MP4/WebM files (never destroys MKV HLS!)
     vjsHlsWatchdog = setTimeout(function () {
       if (currentServer !== 'server2' || progressed || sc !== vjsCurSc) return;
       try {
+        var fn = (typeof FILE_NAME === 'string' ? FILE_NAME : '').toLowerCase();
+        var isNativeMp4 = /\.(mp4|m4v|webm|mov)(\?|$)/i.test(fn);
         var cur = p.currentSrc() || '';
-        if (cur.indexOf('/api/hls/') !== -1 && (p.readyState() < 2 || p.paused())) {
+        if (isNativeMp4 && cur.indexOf('/api/hls/') !== -1 && (p.readyState() < 2 || p.paused())) {
           p.error(null);
           p.src({ src: getServer2DirectUrl(sc), type: 'video/mp4' });
           p.one('loadedmetadata', function () {
             if (targetSeek > 2) { try { p.currentTime(targetSeek); } catch (_) {} }
             if (vjsSubIdx >= 0) applyServer2Subtitle(sc, vjsSubIdx);
-            p.play().catch(function () {});
+            safeVjsPlay();
             if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
           });
-          p.play().catch(function () {});
+          safeVjsPlay();
         }
       } catch (_) {}
-    }, 5500);
+    }, 18000);
     loadServer2Tracks(sc);
   }
 
