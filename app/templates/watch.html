@@ -2270,6 +2270,9 @@
 <button type="button" class="p4u-circle-btn" id="pcRetryBtn" title="Retry" aria-label="Retry">
             <svg viewBox="0 0 24 24"><path d="M20 7v5h-5"/><path d="M4.8 9a8 8 0 0 1 13.4-2L20 12M4 17v-5h5"/><path d="M19.2 15a8 8 0 0 1-13.4 2L4 12"/></svg>
           </button>
+          <button type="button" class="p4u-circle-btn" id="pcAppSettingsBtn" title="App Settings" aria-label="App Settings">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
           <button type="button" class="p4u-circle-btn" id="pcShareBtn" title="Share" aria-label="Share">
             <svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
           </button>
@@ -2309,6 +2312,10 @@
       <div class="v175-pop" id="v175SpeedPop" role="menu">
         <div class="v175-pop-title">⏱ Playback Speed</div>
         <div id="v175SpeedPopList"></div>
+      </div>
+      <div class="v175-pop" id="v175AppSettingsPop" role="menu">
+        <div class="v175-pop-title">⚙ App Settings</div>
+        <div id="v175AppSettingsBody"></div>
       </div>
 
       <div class="v175-pop v182-boost-pop" id="v182BoostPop" role="menu">
@@ -3742,6 +3749,23 @@ const lpBtn = document.getElementById('pcLaptopBtn');
 const lpPop = document.getElementById('laptopPop');
 const lpList = document.getElementById('laptopPopList');
 
+
+function stripAudioMetadata(raw) {
+  let s = String(raw || '').trim();
+  if (!s) return '';
+  s = s
+    .replace(/\b(?:ddp|dd\+|dd|e-?ac-?3|ac-?3|aac|he-?aac|dts(?:-?hd(?:\s*ma)?)?|truehd|atmos|flac|opus|mp3|vorbis|pcm|lpcm|alac|wma|a_eac3|a_ac3|a_aac)\b[\s._-]*(?:[257]\.[01]|[268]ch)?/gi, ' ')
+    .replace(/\b(?:[257]\.[01]|6ch|8ch|2ch|stereo|mono|surround|dolby(?:\s+digital(?:\s+plus)?)?|dual\s*audio|multi\s*audio)\b/gi, ' ')
+    .replace(/\b\d{2,4}\s*(?:kbps|kb\/s|k|khz|hz)\b/gi, ' ')
+    .replace(/[\[\(\{]\s*[\]\)\}]/g, ' ')
+    .replace(/\s*[·•|\/\-_+:]+\s*(?=[·•|\/\-_+:]|$)/g, ' ')
+    .replace(/^[\s\-_|·•:\/+]+|[\s\-_|·•:\/+]+$/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return s || String(raw || '').trim();
+}
+window.__stripAudioMetadata = stripAudioMetadata;
+
 function renderSwitchMenu() {
   if (!swList) return;
   swList.innerHTML = '';
@@ -3753,7 +3777,7 @@ function renderSwitchMenu() {
     const el = document.createElement('button');
     el.type = 'button';
     if (i === BUTTON_INDEX) el.className = 'active-opt';
-    el.textContent = (b.name || ('Source ' + (i + 1))) + (i === BUTTON_INDEX ? ' ✓' : '');
+    el.textContent = stripAudioMetadata(b.name || ('Source ' + (i + 1))) + (i === BUTTON_INDEX ? ' ✓' : '');
     el.onclick = (e) => {
       e.stopPropagation();
       swPop.classList.remove('open');
@@ -3784,6 +3808,15 @@ function renderSwitchMenu() {
     };
     swList.appendChild(srvBtn);
   });
+  const setBtn = document.createElement('button');
+  setBtn.type = 'button';
+  setBtn.textContent = '⚙ App Settings';
+  setBtn.onclick = (e) => {
+    e.stopPropagation();
+    swPop.classList.remove('open');
+    if (typeof window.__openAppSettingsPop === 'function') window.__openAppSettingsPop(e);
+  };
+  swList.appendChild(setBtn);
 }
 
 function toggleSwitchPop(e) {
@@ -8044,7 +8077,7 @@ window.__bootMoviPlayer();
       const g = (typeof WATCH_GROUPS !== 'undefined') ? WATCH_GROUPS[GROUP_INDEX] : null;
       const btns = (g && Array.isArray(g.buttons)) ? g.buttons : [];
       const cur = btns[BUTTON_INDEX];
-      const name = (cur && cur.name) ? String(cur.name).trim() : '';
+      const name = (cur && cur.name) ? (typeof stripAudioMetadata === 'function' ? stripAudioMetadata(cur.name) : String(cur.name).trim()) : '';
       if (!name) return;
       const _ql = document.getElementById('v175QualLbl'); if (_ql) _ql.textContent = (/^auto\b/i.test(String(name||'')) ? name : ('Auto · ' + name)); else if (qualityBtn) qualityBtn.textContent = name;
       const sw = document.getElementById('pcSwitchBtn');
@@ -8221,15 +8254,26 @@ window.__bootMoviPlayer();
     if (typeof window.__isNativeSingleMode === 'function' && window.__isNativeSingleMode() && window.__vjsTrackBridge) return window.__vjsTrackBridge.getActiveAudioTrack();
     const mpEl = getMp();
     const core = getMoviPlayerCore();
+    let found = null;
     try {
-      if (core && typeof core.getActiveAudioTrack === 'function') return core.getActiveAudioTrack() || null;
-      if (mpEl && typeof mpEl.getActiveAudioTrack === 'function') return mpEl.getActiveAudioTrack() || null;
-      if (core && core.trackManager && typeof core.trackManager.getActiveAudioTrack === 'function') return core.trackManager.getActiveAudioTrack() || null;
+      if (core && typeof core.getActiveAudioTrack === 'function') found = core.getActiveAudioTrack() || null;
+      if (!found && mpEl && typeof mpEl.getActiveAudioTrack === 'function') found = mpEl.getActiveAudioTrack() || null;
+      if (!found && core && core.trackManager && typeof core.trackManager.getActiveAudioTrack === 'function') found = core.trackManager.getActiveAudioTrack() || null;
     } catch (_) {}
+    if (found) return found;
+    if (_pickedMoviAudioId !== null) {
+      const list = getMoviAudioTracks();
+      const m = list.find(t => t && ((t.id !== undefined && String(t.id) === String(_pickedMoviAudioId)) || (t.index !== undefined && String(t.index) === String(_pickedMoviAudioId))));
+      if (m) return m;
+    }
     return null;
   }
 
   let _userPickedAudio = false;
+  let _pickedMoviAudioId = null;
+  let _pickedMoviSubId = null;
+  let _pickedMoviSubExplicit = false;
+  window.__resetPickedTrackState = function () { _pickedMoviAudioId = null; _pickedMoviSubId = null; _pickedMoviSubExplicit = false; _userPickedAudio = false; };
   function resolveExactMoviAudioTrack(trackId) {
     const list = getMoviAudioTracks();
     if (!list.length) return null;
@@ -8279,6 +8323,7 @@ window.__bootMoviPlayer();
     const list = getMoviAudioTracks();
     const matched = resolveExactMoviAudioTrack(trackId);
     const exactId = (matched && matched.id !== undefined) ? matched.id : trackId;
+    _pickedMoviAudioId = exactId;
     const trackPosIdx = matched ? Math.max(0, list.indexOf(matched)) : 0;
     const isMp3 = isMp3OrLegacyAudioTrack(matched);
     const code = (typeof SHORT_CODE !== 'undefined' && SHORT_CODE) ? SHORT_CODE : '';
@@ -8376,11 +8421,19 @@ window.__bootMoviPlayer();
     if (typeof window.__isNativeSingleMode === 'function' && window.__isNativeSingleMode() && window.__vjsTrackBridge) return window.__vjsTrackBridge.getActiveSubtitleTrack();
     const mpEl = getMp();
     const core = getMoviPlayerCore();
+    let found = null;
     try {
-      if (core && typeof core.getActiveSubtitleTrack === 'function') return core.getActiveSubtitleTrack() || null;
-      if (mpEl && typeof mpEl.getActiveSubtitleTrack === 'function') return mpEl.getActiveSubtitleTrack() || null;
-      if (core && core.trackManager && typeof core.trackManager.getActiveSubtitleTrack === 'function') return core.trackManager.getActiveSubtitleTrack() || null;
+      if (core && typeof core.getActiveSubtitleTrack === 'function') found = core.getActiveSubtitleTrack() || null;
+      if (!found && mpEl && typeof mpEl.getActiveSubtitleTrack === 'function') found = mpEl.getActiveSubtitleTrack() || null;
+      if (!found && core && core.trackManager && typeof core.trackManager.getActiveSubtitleTrack === 'function') found = core.trackManager.getActiveSubtitleTrack() || null;
     } catch (_) {}
+    if (found) return found;
+    if (_pickedMoviSubExplicit) {
+      if (_pickedMoviSubId === null) return null;
+      const list = getMoviSubtitleTracks();
+      const m = list.find(t => t && ((t.id !== undefined && String(t.id) === String(_pickedMoviSubId)) || (t.index !== undefined && String(t.index) === String(_pickedMoviSubId))));
+      if (m) return m;
+    }
     return null;
   }
 
@@ -8390,6 +8443,8 @@ window.__bootMoviPlayer();
     const core = getMoviPlayerCore();
     const rawVal = (trackIdOrNull === undefined || trackIdOrNull === -1 || trackIdOrNull === '') ? null : trackIdOrNull;
     const val = (rawVal !== null && typeof rawVal === 'string' && /^\d+$/.test(rawVal)) ? Number(rawVal) : rawVal;
+    _pickedMoviSubExplicit = true;
+    _pickedMoviSubId = val;
     try {
       if (core && typeof core.selectSubtitleTrack === 'function') return await core.selectSubtitleTrack(val);
       if (mpEl && typeof mpEl.selectSubtitleTrack === 'function') return await mpEl.selectSubtitleTrack(val);
@@ -8604,27 +8659,40 @@ window.__bootMoviPlayer();
     });
     audioList.innerHTML = '';
     const activeTrack = getMoviActiveAudioTrack();
+    const activeIdStr = activeTrack ? String(activeTrack.id !== undefined ? activeTrack.id : activeTrack.index) : null;
+    const _audCounts = {};
+    const _audRaw = ordered.map((t) => labelForTrack(t, list.indexOf(t), 'audio'));
+    _audRaw.forEach((l) => { _audCounts[l] = (_audCounts[l] || 0) + 1; });
+    const _audSeen = {};
+    let _anyMatched = false;
     ordered.forEach((t, i) => {
       const trackId = (t.id !== undefined) ? t.id : (t.index !== undefined ? t.index : i);
       const tKey = String(trackId);
-      const isPref = prefSet.has(tKey);
       const b = document.createElement('button');
       b.type = 'button';
-      const isMatchActive = activeTrack
-        ? (activeTrack.id !== undefined && t.id !== undefined && String(activeTrack.id) === String(t.id))
-          || (activeTrack.index !== undefined && t.index !== undefined && String(activeTrack.index) === String(t.index))
+      const isMatchActive = activeIdStr !== null
+        ? (tKey === activeIdStr || (t.index !== undefined && String(t.index) === activeIdStr) || (activeTrack && activeTrack.index !== undefined && t.index !== undefined && String(activeTrack.index) === String(t.index)))
         : (i === 0);
+      if (isMatchActive) _anyMatched = true;
       b.className = 'v175-pop-item' + (isMatchActive ? ' is-active' : '');
-      const lbl = labelForTrack(t, list.indexOf(t), 'audio');
+      const baseLbl = _audRaw[i];
+      _audSeen[baseLbl] = (_audSeen[baseLbl] || 0) + 1;
+      const lbl = _audCounts[baseLbl] > 1 ? (baseLbl + ' #' + _audSeen[baseLbl]) : baseLbl;
       b.innerHTML = '<span>' + lbl + '</span>' + (isMatchActive ? '<span>✓</span>' : '');
       b.onclick = (e) => {
         e.stopPropagation();
         selectMoviAudioTrack(trackId, true);
-        setTimeout(() => { syncTrackButtonBadges(); renderAudioMenu(); }, 100);
+        syncTrackButtonBadges();
+        renderAudioMenu();
+        setTimeout(() => { syncTrackButtonBadges(); if (audioPop && audioPop.classList.contains('open')) renderAudioMenu(); }, 180);
         closeAllV175Pops(null);
       };
       audioList.appendChild(b);
     });
+    if (!_anyMatched && audioList.firstChild) {
+      audioList.firstChild.classList.add('is-active');
+      if (!audioList.firstChild.innerHTML.includes('✓')) audioList.firstChild.innerHTML += '<span>✓</span>';
+    }
   }
 
   function renderSubMenu() {
@@ -8660,7 +8728,8 @@ window.__bootMoviPlayer();
       const trackId = (t.id !== undefined) ? t.id : t.index;
       const b = document.createElement('button');
       b.type = 'button';
-      const active = !!(activeSub && String(activeSub.id) === String(t.id));
+      const activeSubKey = activeSub ? String(activeSub.id !== undefined ? activeSub.id : activeSub.index) : null;
+      const active = !!(activeSubKey !== null && (String(trackId) === activeSubKey || (t.id !== undefined && String(t.id) === activeSubKey) || (t.index !== undefined && String(t.index) === activeSubKey)));
       b.className = 'v175-pop-item' + (active ? ' is-active' : '');
       const baseLbl = _subRawLabels[i];
       _subSeen[baseLbl] = (_subSeen[baseLbl] || 0) + 1;
@@ -8675,6 +8744,289 @@ window.__bootMoviPlayer();
       subList.appendChild(b);
     });
   }
+
+
+  /* =========================================================================
+     APP SETTINGS CONTROLLER (Live Current State + Instant Apply on All 4 Servers)
+     ========================================================================= */
+  const appSettingsPop = document.getElementById('v175AppSettingsPop');
+  const appSettingsBody = document.getElementById('v175AppSettingsBody');
+  const appSettingsBtn = document.getElementById('pcAppSettingsBtn');
+  const APP_AUDIO_LANGS = [
+    ['auto', 'Auto'], ['te', 'Telugu'], ['hi', 'Hindi'], ['ta', 'Tamil'],
+    ['ml', 'Malayalam'], ['kn', 'Kannada'], ['en', 'English'], ['ja', 'Japanese'],
+    ['ko', 'Korean'], ['bn', 'Bengali'], ['mr', 'Marathi'], ['gu', 'Gujarati'],
+    ['pa', 'Punjabi'], ['es', 'Spanish'], ['fr', 'French']
+  ];
+  const APP_SUB_LANGS = [
+    ['off', 'Off'], ['auto', 'Auto'], ['en', 'English'], ['te', 'Telugu'],
+    ['hi', 'Hindi'], ['ta', 'Tamil'], ['ml', 'Malayalam'], ['kn', 'Kannada'],
+    ['ja', 'Japanese'], ['ko', 'Korean']
+  ];
+  function readAppSettings() {
+    let cp = {};
+    try { cp = JSON.parse(localStorage.getItem('cp_prefs_v1') || '{}') || {}; } catch (_) {}
+    let savedSrv = 'server1';
+    try { savedSrv = localStorage.getItem('p4u_watch_server') || cp.defaultServer || 'server1'; } catch (_) {}
+    let autoNext = true;
+    try {
+      const an = localStorage.getItem('p4u_autonext');
+      if (an === '0' || an === 'false') autoNext = false;
+    } catch (_) {}
+    return {
+      defaultLang: String(cp.defaultLang || 'auto').toLowerCase(),
+      defaultSub: String(cp.defaultSub || 'off').toLowerCase(),
+      defaultQuality: String(cp.defaultQuality || localStorage.getItem('ddstream:pref_quality') || 'auto').toLowerCase(),
+      defaultServer: savedSrv,
+      skipSec: Number(cp.skipSec || 10) || 10,
+      autoNext: autoNext
+    };
+  }
+  window.__readAppSettings = readAppSettings;
+  function writeAppSettings(patch) {
+    let cp = {};
+    try { cp = JSON.parse(localStorage.getItem('cp_prefs_v1') || '{}') || {}; } catch (_) {}
+    const next = Object.assign({}, cp, patch || {});
+    try { localStorage.setItem('cp_prefs_v1', JSON.stringify(next)); } catch (_) {}
+    if (patch && patch.defaultQuality !== undefined) {
+      try {
+        if (patch.defaultQuality === 'auto') localStorage.removeItem('ddstream:pref_quality');
+        else localStorage.setItem('ddstream:pref_quality', patch.defaultQuality);
+      } catch (_) {}
+    }
+    if (patch && patch.defaultServer) {
+      try { localStorage.setItem('p4u_watch_server', patch.defaultServer); } catch (_) {}
+    }
+    if (patch && patch.autoNext !== undefined) {
+      try { localStorage.setItem('p4u_autonext', patch.autoNext ? '1' : '0'); } catch (_) {}
+      const anBtn = document.getElementById('autoNextToggleBtn');
+      if (anBtn) {
+        anBtn.classList.toggle('is-on', !!patch.autoNext);
+        anBtn.textContent = 'Auto-Next: ' + (patch.autoNext ? 'ON' : 'OFF');
+      }
+    }
+    return readAppSettings();
+  }
+  function applyAppSettingsToActivePlayer(opts) {
+    const s = readAppSettings();
+    const o = opts || {};
+    if (o.applyAudio !== false && s.defaultLang && s.defaultLang !== 'auto') {
+      const aTracks = getMoviAudioTracks();
+      if (aTracks.length && typeof trackMatchesLangPref === 'function') {
+        const hit = aTracks.find(t => trackMatchesLangPref(t, s.defaultLang));
+        if (hit) {
+          const hitId = (hit.id !== undefined) ? hit.id : hit.index;
+          const active = getMoviActiveAudioTrack();
+          const activeId = active ? (active.id !== undefined ? active.id : active.index) : null;
+          if (o.force || activeId === null || String(activeId) !== String(hitId)) {
+            selectMoviAudioTrack(hitId, false);
+          }
+        }
+      }
+    }
+    if (o.applySub !== false && s.defaultSub && s.defaultSub !== 'auto') {
+      if (s.defaultSub === 'off') {
+        if (o.force) selectMoviSubtitleTrack(null);
+      } else {
+        const sTracks = getMoviSubtitleTracks();
+        if (sTracks.length && typeof trackMatchesLangPref === 'function') {
+          const hitS = sTracks.find(t => trackMatchesLangPref(t, s.defaultSub));
+          if (hitS) {
+            const hitSId = (hitS.id !== undefined) ? hitS.id : hitS.index;
+            const activeS = getMoviActiveSubtitleTrack();
+            const activeSId = activeS ? (activeS.id !== undefined ? activeS.id : activeS.index) : null;
+            if (o.force || activeSId === null || String(activeSId) !== String(hitSId)) {
+              selectMoviSubtitleTrack(hitSId);
+            }
+          }
+        }
+      }
+    }
+    syncTrackButtonBadges();
+    if (audioPop && audioPop.classList.contains('open')) renderAudioMenu();
+    if (subPop && subPop.classList.contains('open')) renderSubMenu();
+    if (typeof renderSwitchMenu === 'function') renderSwitchMenu();
+  }
+  window.__applyAppSettingsToActivePlayer = applyAppSettingsToActivePlayer;
+
+  function renderAppSettingsPop() {
+    if (!appSettingsBody) return;
+    const cur = readAppSettings();
+    const curSrv = (typeof window.__getActiveServer === 'function') ? window.__getActiveServer() : cur.defaultServer;
+    appSettingsBody.innerHTML = '';
+
+    // 1. Preferred Audio Language
+    const rAud = document.createElement('div');
+    rAud.className = 'p4u-set-row';
+    rAud.innerHTML = '<span class="p4u-set-lbl">Audio Language</span>';
+    const selAud = document.createElement('select');
+    selAud.className = 'p4u-set-select';
+    APP_AUDIO_LANGS.forEach(([k, lbl]) => {
+      const o = document.createElement('option');
+      o.value = k; o.textContent = lbl;
+      if (cur.defaultLang === k) o.selected = true;
+      selAud.appendChild(o);
+    });
+    selAud.onclick = (e) => e.stopPropagation();
+    selAud.onchange = (e) => {
+      e.stopPropagation();
+      const val = selAud.value || 'auto';
+      writeAppSettings({ defaultLang: val });
+      _userPickedAudio = false;
+      applyAppSettingsToActivePlayer({ applyAudio: true, applySub: false, force: true });
+      if (typeof showToast === 'function') showToast('Audio Language: ' + (selAud.options[selAud.selectedIndex]?.textContent || val));
+      renderAppSettingsPop();
+    };
+    rAud.appendChild(selAud);
+    appSettingsBody.appendChild(rAud);
+
+    // 2. Preferred Subtitle Language
+    const rSub = document.createElement('div');
+    rSub.className = 'p4u-set-row';
+    rSub.innerHTML = '<span class="p4u-set-lbl">Subtitles</span>';
+    const selSub = document.createElement('select');
+    selSub.className = 'p4u-set-select';
+    APP_SUB_LANGS.forEach(([k, lbl]) => {
+      const o = document.createElement('option');
+      o.value = k; o.textContent = lbl;
+      if (cur.defaultSub === k) o.selected = true;
+      selSub.appendChild(o);
+    });
+    selSub.onclick = (e) => e.stopPropagation();
+    selSub.onchange = (e) => {
+      e.stopPropagation();
+      const val = selSub.value || 'off';
+      writeAppSettings({ defaultSub: val });
+      applyAppSettingsToActivePlayer({ applyAudio: false, applySub: true, force: true });
+      if (typeof showToast === 'function') showToast('Default Subtitles: ' + (selSub.options[selSub.selectedIndex]?.textContent || val));
+      renderAppSettingsPop();
+    };
+    rSub.appendChild(selSub);
+    appSettingsBody.appendChild(rSub);
+
+    // 3. Default Quality
+    const rQual = document.createElement('div');
+    rQual.className = 'p4u-set-row';
+    rQual.innerHTML = '<span class="p4u-set-lbl">Quality</span>';
+    const qPills = document.createElement('div');
+    qPills.className = 'p4u-set-pills';
+    ['auto', '1080p', '720p', '480p'].forEach((q) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'p4u-set-pill' + (cur.defaultQuality === q ? ' is-active' : '');
+      b.textContent = q === 'auto' ? 'Auto' : q;
+      b.onclick = (e) => {
+        e.stopPropagation();
+        writeAppSettings({ defaultQuality: q });
+        if (typeof renderSwitchMenu === 'function') renderSwitchMenu();
+        if (q !== 'auto' && typeof WATCH_GROUPS !== 'undefined' && WATCH_GROUPS[GROUP_INDEX] && typeof matchQualityIdx === 'function') {
+          const btns = WATCH_GROUPS[GROUP_INDEX].buttons || [];
+          const tIdx = matchQualityIdx(btns, q);
+          if (tIdx !== BUTTON_INDEX && typeof goToGroupButton === 'function') goToGroupButton(GROUP_INDEX, tIdx);
+        }
+        if (typeof showToast === 'function') showToast('Default Quality: ' + (q === 'auto' ? 'Auto' : q));
+        renderAppSettingsPop();
+      };
+      qPills.appendChild(b);
+    });
+    rQual.appendChild(qPills);
+    appSettingsBody.appendChild(rQual);
+
+    // 4. Default Server (Server 1 - Server 4)
+    const rSrv = document.createElement('div');
+    rSrv.className = 'p4u-set-row';
+    rSrv.innerHTML = '<span class="p4u-set-lbl">Server</span>';
+    const sPills = document.createElement('div');
+    sPills.className = 'p4u-set-pills';
+    [['server1', 'S1'], ['server2', 'S2'], ['server3', 'S3'], ['server4', 'S4']].forEach(([sid, slbl]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'p4u-set-pill' + (curSrv === sid ? ' is-active' : '');
+      b.textContent = slbl;
+      b.title = 'Server ' + slbl.slice(1);
+      b.onclick = (e) => {
+        e.stopPropagation();
+        writeAppSettings({ defaultServer: sid });
+        if (typeof window.__switchWatchServer === 'function' && curSrv !== sid) window.__switchWatchServer(sid);
+        renderAppSettingsPop();
+      };
+      sPills.appendChild(b);
+    });
+    rSrv.appendChild(sPills);
+    appSettingsBody.appendChild(rSrv);
+
+    // 5. Skip Duration
+    const rSkip = document.createElement('div');
+    rSkip.className = 'p4u-set-row';
+    rSkip.innerHTML = '<span class="p4u-set-lbl">Skip</span>';
+    const kPills = document.createElement('div');
+    kPills.className = 'p4u-set-pills';
+    [5, 10, 15, 30].forEach((sec) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'p4u-set-pill' + (cur.skipSec === sec ? ' is-active' : '');
+      b.textContent = sec + 's';
+      b.onclick = (e) => {
+        e.stopPropagation();
+        writeAppSettings({ skipSec: sec });
+        if (typeof showToast === 'function') showToast('Skip: ' + sec + 's');
+        renderAppSettingsPop();
+      };
+      kPills.appendChild(b);
+    });
+    rSkip.appendChild(kPills);
+    appSettingsBody.appendChild(rSkip);
+
+    // 6. Auto-Next
+    const rAn = document.createElement('div');
+    rAn.className = 'p4u-set-row';
+    rAn.innerHTML = '<span class="p4u-set-lbl">Auto-Next</span>';
+    const bAn = document.createElement('button');
+    bAn.type = 'button';
+    bAn.className = 'p4u-set-pill' + (cur.autoNext ? ' is-active' : '');
+    bAn.textContent = cur.autoNext ? 'ON' : 'OFF';
+    bAn.onclick = (e) => {
+      e.stopPropagation();
+      writeAppSettings({ autoNext: !cur.autoNext });
+      renderAppSettingsPop();
+    };
+    rAn.appendChild(bAn);
+    appSettingsBody.appendChild(rAn);
+  }
+  window.__openAppSettingsPop = function (e) {
+    if (e) e.stopPropagation();
+    if (!appSettingsPop) return;
+    const willOpen = !appSettingsPop.classList.contains('open');
+    closeAllV175Pops(appSettingsPop);
+    if (willOpen) {
+      renderAppSettingsPop();
+      appSettingsPop.classList.add('open');
+    } else {
+      appSettingsPop.classList.remove('open');
+    }
+  };
+  if (appSettingsBtn) {
+    appSettingsBtn.addEventListener('click', window.__openAppSettingsPop);
+  }
+  if (appSettingsPop) {
+    appSettingsPop.addEventListener('click', (e) => e.stopPropagation());
+  }
+
+  // Official Movi Player runtime track change listeners
+  try {
+    const _mpTr = document.getElementById('moviPlayer');
+    if (_mpTr) {
+      ['audiotrackchange', 'subtitleTrackChange', 'subtitletrackchange', 'loadeddata'].forEach((ev) => {
+        _mpTr.addEventListener(ev, () => {
+          if (typeof window.__getActiveServer === 'function' && window.__getActiveServer() !== 'server1') return;
+          if (ev === 'loadeddata') applyAppSettingsToActivePlayer({ applyAudio: true, applySub: true, force: false });
+          syncTrackButtonBadges();
+          if (audioPop && audioPop.classList.contains('open')) renderAudioMenu();
+          if (subPop && subPop.classList.contains('open')) renderSubMenu();
+        });
+      });
+    }
+  } catch (_) {}
 
   function renderSpeedMenu() {
     if (!speedList) return;
@@ -9298,7 +9650,7 @@ window.__bootMoviPlayer();
     stage.classList.toggle('controls-hidden', !visible);
     stage.classList.remove('is-idle');
     if (!visible) {
-      ['v175AudioPop', 'v175SubPop', 'v175SpeedPop', 'v182BoostPop', 'switchPop', 'laptopPop'].forEach(id => {
+      ['v175AudioPop', 'v175SubPop', 'v175SpeedPop', 'v175AppSettingsPop', 'v182BoostPop', 'switchPop', 'laptopPop'].forEach(id => {
         document.getElementById(id)?.classList.remove('open');
       });
     }
@@ -10412,6 +10764,64 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
   }
 
 
+
+  /* === App Settings Popup (Obsidian & Amber, Live Current State) === */
+  #v175AppSettingsPop {
+    width: min(310px, calc(100% - 24px)) !important;
+    max-height: 78% !important;
+    overflow-y: auto !important;
+    padding: 10px 12px !important;
+  }
+  .p4u-set-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 2px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .p4u-set-row:last-child { border-bottom: 0; }
+  .p4u-set-lbl {
+    font-size: 12px;
+    font-weight: 700;
+    color: rgba(255, 255, 255, 0.9);
+    white-space: nowrap;
+  }
+  .p4u-set-select {
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 8px;
+    padding: 5px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    max-width: 150px;
+    cursor: pointer;
+    outline: none;
+  }
+  .p4u-set-select option { background: #12151f; color: #fff; }
+  .p4u-set-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    justify-content: flex-end;
+  }
+  .p4u-set-pill {
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    background: rgba(255, 255, 255, 0.06);
+    color: rgba(255, 255, 255, 0.85);
+    border-radius: 999px;
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .p4u-set-pill.is-active {
+    background: linear-gradient(135deg, #f59e0b, #ea580c);
+    color: #09090b;
+    border-color: #f59e0b;
+  }
+
   /* === Strictly Native 4-Server UI Polish (Zero Fallbacks, Zero Mixing) === */
   .p4u-stage-outer {
     position: relative !important;
@@ -10601,7 +11011,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
         id: idx,
         index: idx,
         language: tr.language || tr.lang || '',
-        label: tr.title || tr.language || ('Audio ' + (idx + 1)),
+        label: tr.language || tr.lang || ('Audio ' + (idx + 1)),
         selected: idx === activeAudioIdx
       };
     });
@@ -10613,7 +11023,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
         id: idx,
         index: idx,
         language: tr.language || tr.lang || '',
-        label: tr.title || tr.language || ('Subtitle ' + (idx + 1))
+        label: tr.language || tr.lang || ('Subtitle ' + (idx + 1))
       });
     });
     return { audio: aTracks, subs: sTracks };
@@ -10962,6 +11372,9 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       var m = mapTracksFromInfo(info, vjsAudioIdx);
       vjsAudioTracks = m.audio;
       vjsSubTracks = m.subs;
+      if (currentServer === 'server2' && typeof window.__applyAppSettingsToActivePlayer === 'function') {
+        window.__applyAppSettingsToActivePlayer({ applyAudio: true, applySub: true, force: false });
+      }
       if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
     });
   }
@@ -11296,6 +11709,9 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       var m = mapTracksFromInfo(info, vdsAudioIdx);
       vdsAudioTracks = m.audio;
       vdsSubTracks = m.subs;
+      if (currentServer === 'server3' && typeof window.__applyAppSettingsToActivePlayer === 'function') {
+        window.__applyAppSettingsToActivePlayer({ applyAudio: true, applySub: true, force: false });
+      }
       if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
     });
   }
@@ -11579,6 +11995,9 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       var m = mapTracksFromInfo(info, plyrAudioIdx);
       plyrAudioTracks = m.audio;
       plyrSubTracks = m.subs;
+      if (currentServer === 'server4' && typeof window.__applyAppSettingsToActivePlayer === 'function') {
+        window.__applyAppSettingsToActivePlayer({ applyAudio: true, applySub: true, force: false });
+      }
       if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
     });
   }
@@ -11625,6 +12044,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     var next = allowed[targetServer] ? targetServer : 'server1';
     window.__serverSwitchEpoch = Number(window.__serverSwitchEpoch || 0) + 1;
     if (typeof window.__exitAllPiPModes === 'function') window.__exitAllPiPModes();
+    if (typeof window.__resetPickedTrackState === 'function') window.__resetPickedTrackState();
     currentServer = next;
     try { localStorage.setItem(SERVER_KEY, currentServer); } catch (_) {}
     if (typeof window.__resetV175ProgressState === 'function') window.__resetV175ProgressState();
