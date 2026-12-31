@@ -1121,6 +1121,30 @@ body.mobile-nav-open .mobile-backdrop { display: block; }
   .site-foot { flex-direction: column; align-items: flex-start; }
 }
 body.is-watch-view .topbar { position: static; }
+
+/* Universal Device, Smart TV D-Pad Focus, Notch Safe-Areas & Reduced-Motion Support */
+:focus-visible {
+  outline: 3px solid var(--accent-hi);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+.topbar {
+  padding-top: max(10px, env(safe-area-inset-top, 0px));
+  padding-left: max(14px, env(safe-area-inset-left, 0px));
+  padding-right: max(14px, env(safe-area-inset-right, 0px));
+}
+@media (min-width: 1920px) {
+  body { font-size: 17px; }
+  .wrap { max-width: 1680px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
 </style>
   {% block head %}{% endblock %}
 
@@ -1539,7 +1563,7 @@ body.is-watch-view .topbar { position: static; }
         <svg class="search-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
         </svg>
-        <input id="searchInput" name="q" class="search-input" type="search" placeholder="Title, year, IMDb, TMDB, genre, lang..." autocomplete="off" maxlength="100" />
+        <input id="searchInput" name="q" class="search-input" type="search" placeholder="Search movies, anime, series, year, language…" autocomplete="off" maxlength="100" />
         <button type="button" class="search-clear" id="searchClearBtn" aria-label="Clear search">✕</button>
         <kbd class="search-kbd">/</kbd>
       </form>
@@ -1558,7 +1582,7 @@ body.is-watch-view .topbar { position: static; }
     <footer class="site-foot">
       <div style="display:flex;align-items:center;gap:12px;">
         <span class="brand-wordmark" style="font-size:1.05rem;">HiTLER<span>YT</span></span>
-        <span>© 2026 {{ BRANDING or 'HiTLER YT' }}. Watch movies in HD.</span>
+        <span>© 2026 {{ BRANDING or 'HiTLER YT' }}. Watch &amp; download movies, anime, and series in HD.</span>
       </div>
       <nav class="foot-links" aria-label="Legal">
         <button type="button" data-legal="Privacy Policy">Privacy Policy</button>
@@ -1640,7 +1664,13 @@ body.is-watch-view .topbar { position: static; }
       btn.addEventListener('click', () => {
         const t = btn.getAttribute('data-legal') || 'Info';
         if (lTitle) lTitle.textContent = t;
-        if (lBody) lBody.textContent = t + ' — All files are indexed from publicly available Telegram channels. Contact via Telegram for any removal requests.';
+        const legalCopy = {
+          'Privacy Policy': 'We only store essential local preferences (such as Continue Watching, audio language, and player settings) in your browser. We do not sell or share personal data with third parties.',
+          'Terms of Use': 'This catalog indexes publicly shared Telegram media links for personal browsing and playback. By using this site, you agree to follow applicable local laws.',
+          'DMCA': 'All media links are indexed from publicly available Telegram channels and third-party hosts. For copyright or takedown requests, please contact us on Telegram with the exact link.',
+          'Disclaimer': 'No media files are hosted directly on this web interface. All content is provided by third-party Telegram channels and external sources.'
+        };
+        if (lBody) lBody.textContent = legalCopy[t] || (t + ' — All media links are indexed from publicly available Telegram channels. Contact us on Telegram for any removal requests.');
         lModal?.classList.add('is-open');
       });
     });

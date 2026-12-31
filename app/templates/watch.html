@@ -2888,7 +2888,13 @@ let mp = document.getElementById('moviPlayer');
 const loadingEl = document.getElementById('playerLoading');
 let currentAudioTrackIdx = 0;
 
-window.__isNativeSingleMode = function() { return false; };
+window.__isNativeSingleMode = function() {
+  try {
+    var qsP = new URLSearchParams(location.search).get('player');
+    if (qsP === 'branding') return false;
+    return true;
+  } catch (_) { return true; }
+};
 window.__getActivePlayerEl = function() { return document.getElementById('moviPlayer'); };
 function activeEl() {
   return window.__getActivePlayerEl();
@@ -10660,9 +10666,14 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     es: ['Spanish', 'SPA'], spa: ['Spanish', 'SPA'], spanish: ['Spanish', 'SPA'],
     fr: ['French', 'FRE'], fre: ['French', 'FRE'], fra: ['French', 'FRE'], french: ['French', 'FRE'],
     de: ['German', 'GER'], ger: ['German', 'GER'], deu: ['German', 'GER'], german: ['German', 'GER'],
-    bn: ['Bengali', 'BEN'], ben: ['Bengali', 'BEN'], bengali: ['Bengali', 'BEN'],
+    bn: ['Bengali', 'BEN'], ben: ['Bengali', 'BEN'], bengali: ['Bengali', 'BEN'], bangla: ['Bengali', 'BEN'],
     mr: ['Marathi', 'MAR'], mar: ['Marathi', 'MAR'], marathi: ['Marathi', 'MAR'],
-    pa: ['Punjabi', 'PAN'], pan: ['Punjabi', 'PAN'], punjabi: ['Punjabi', 'PAN'],
+    pa: ['Punjabi', 'PAN'], pan: ['Punjabi', 'PAN'], pun: ['Punjabi', 'PAN'], punjabi: ['Punjabi', 'PAN'],
+    gu: ['Gujarati', 'GUJ'], guj: ['Gujarati', 'GUJ'], gujarati: ['Gujarati', 'GUJ'],
+    or: ['Odia', 'ODI'], ori: ['Odia', 'ODI'], odia: ['Odia', 'ODI'], oriya: ['Odia', 'ODI'],
+    ur: ['Urdu', 'URD'], urd: ['Urdu', 'URD'], urdu: ['Urdu', 'URD'],
+    as: ['Assamese', 'ASM'], asm: ['Assamese', 'ASM'], assamese: ['Assamese', 'ASM'],
+    bho: ['Bhojpuri', 'BHO'], bhojpuri: ['Bhojpuri', 'BHO'],
     ar: ['Arabic', 'ARA'], ara: ['Arabic', 'ARA'], arabic: ['Arabic', 'ARA'],
     ru: ['Russian', 'RUS'], rus: ['Russian', 'RUS'], russian: ['Russian', 'RUS'],
     it: ['Italian', 'ITA'], ita: ['Italian', 'ITA'], italian: ['Italian', 'ITA'],
@@ -10671,7 +10682,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     th: ['Thai', 'THA'], tha: ['Thai', 'THA'], thai: ['Thai', 'THA'],
     vi: ['Vietnamese', 'VIE'], vie: ['Vietnamese', 'VIE'], vietnamese: ['Vietnamese', 'VIE']
   };
-  var LANG_REGEX = /\b(telugu|tamil|hindi|english|malayalam|kannada|japanese|korean|chinese|spanish|french|german|bengali|marathi|punjabi|arabic|russian|italian|portuguese|indonesian|thai|vietnamese|tel|tam|hin|eng|mal|kan|jpn|kor|chi|spa|fre|ger|ben|mar|pan|ara|rus|ita|por|ind|tha|vie)\b/i;
+  var LANG_REGEX = /\b(telugu|tamil|hindi|english|malayalam|kannada|japanese|korean|chinese|spanish|french|german|bengali|bangla|marathi|punjabi|gujarati|odia|oriya|urdu|assamese|bhojpuri|arabic|russian|italian|portuguese|indonesian|thai|vietnamese|tel|tam|hin|eng|mal|kan|jpn|kor|chi|spa|fre|ger|ben|mar|pan|pun|guj|ori|urd|asm|bho|ara|rus|ita|por|ind|tha|vie)\b/i;
 
   function cleanLanguageOnly(tr, fallbackLabel) {
     if (tr) {
@@ -10879,20 +10890,29 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
 
       if (window.Hls && window.Hls.isSupported()) {
         isHlsMode = true;
+        var _conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection || null;
+        var _saveData = !!(_conn && (_conn.saveData || /(^|-)2g$/i.test(String(_conn.effectiveType || ''))));
+        var _lowRam = !!(navigator.deviceMemory && Number(navigator.deviceMemory) <= 2);
+        var _steadyBuf = (_saveData || _lowRam) ? 16 : 28;
+        var _maxBuf = (_saveData || _lowRam) ? 32 : 60;
         var hls = new window.Hls({
           startPosition: startAt,
-          maxBufferLength: 20,
-          maxMaxBufferLength: 48,
-          backBufferLength: 15,
-          maxBufferHole: 0.5,
+          startLevel: 0,
+          autoLevelEnabled: false,
+          capLevelToPlayerSize: false,
+          maxBufferLength: 8,
+          maxMaxBufferLength: _maxBuf,
+          backBufferLength: _lowRam ? 10 : 20,
+          maxBufferHole: 0.6,
           nudgeOffset: 0.15,
-          nudgeMaxRetry: 8,
+          nudgeMaxRetry: 10,
           fragLoadingTimeOut: 45000,
           manifestLoadingTimeOut: 30000,
-          fragLoadingMaxRetry: 5,
-          fragLoadingRetryDelay: 1000,
-          manifestLoadingMaxRetry: 3,
-          manifestLoadingRetryDelay: 1000,
+          fragLoadingMaxRetry: 8,
+          fragLoadingRetryDelay: 800,
+          fragLoadingMaxRetryTimeout: 10000,
+          manifestLoadingMaxRetry: 5,
+          manifestLoadingRetryDelay: 800,
           enableWorker: true,
           lowLatencyMode: false
         });
@@ -10900,23 +10920,36 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
         var fellBack = false;
         var mediaRecoveries = 0;
         var netRecoveries = 0;
+        var bufRamped = false;
         hls.on(window.Hls.Events.MANIFEST_PARSED, function () {
           attachSyncedSubtitle(sc);
           vid.play().catch(function () {});
         });
+        hls.on(window.Hls.Events.FRAG_BUFFERED, function () {
+          if (!bufRamped && hls === hlsInst) {
+            bufRamped = true;
+            try { hls.config.maxBufferLength = _steadyBuf; } catch (_) {}
+          }
+        });
         hls.on(window.Hls.Events.ERROR, function (_ev, data) {
           if (!data || !data.fatal) return;
-          if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 2 && !fellBack) {
+          if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 3 && !fellBack) {
             mediaRecoveries++;
             try { hls.recoverMediaError(); return; } catch (_) {}
           }
-          if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && netRecoveries < 2 && !fellBack) {
+          if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && netRecoveries < 5 && !fellBack) {
             netRecoveries++;
-            if (CDN_ORIGIN && !_retriedLocal) {
+            if (CDN_ORIGIN && !_retriedLocal && netRecoveries >= 2) {
               loadHlsStream(sc, audioIdx, getLogicalTime() || startSec, onFallback, true);
               return;
             }
-            try { hls.startLoad(); return; } catch (_) {}
+            var _retryMs = Math.min(5000, netRecoveries * 900);
+            setTimeout(function () {
+              if (hls === hlsInst && !fellBack) {
+                try { hls.startLoad(); } catch (_) {}
+              }
+            }, _retryMs);
+            return;
           }
           if (fellBack) return;
           fellBack = true;
@@ -11149,19 +11182,120 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
         }
       } catch (_) {}
     });
+    function toggleFullscreenCompat() {
+      try {
+        if (document.fullscreenElement || document.webkitFullscreenElement) {
+          var ex = document.exitFullscreen || document.webkitExitFullscreen;
+          if (ex) { Promise.resolve(ex.call(document)).catch(function () {}); return; }
+        }
+        var req = stage.requestFullscreen || stage.webkitRequestFullscreen || stage.msRequestFullscreen;
+        if (req) {
+          Promise.resolve(req.call(stage)).catch(function () {
+            if (typeof vid.webkitEnterFullscreen === 'function') vid.webkitEnterFullscreen();
+          });
+          return;
+        }
+        if (typeof vid.webkitEnterFullscreen === 'function') {
+          vid.webkitEnterFullscreen();
+        }
+      } catch (_) {}
+    }
     document.getElementById('mpFsBtn').addEventListener('click', function (e) {
       e.stopPropagation();
-      if (document.fullscreenElement) document.exitFullscreen().catch(function () {});
-      else (stage.requestFullscreen || stage.webkitRequestFullscreen || function(){}).call(stage);
+      toggleFullscreenCompat();
     });
 
-    // Keyboard & Smart TV D-Pad
+    // Auto-hide controls after 3.5s while playing (re-appears on mouse, touch, or TV remote)
+    var mpAutoHideTimer = null;
+    function scheduleAutoHideControls() {
+      clearTimeout(mpAutoHideTimer);
+      if (vid.paused || wrap.classList.contains('mp-locked')) return;
+      if (audioMenu.classList.contains('open') || subMenu.classList.contains('open') || qualMenu.classList.contains('open')) return;
+      mpAutoHideTimer = setTimeout(function () {
+        if (!vid.paused && !wrap.classList.contains('mp-locked') && !audioMenu.classList.contains('open') && !subMenu.classList.contains('open') && !qualMenu.classList.contains('open')) {
+          wrap.classList.add('mp-hidden');
+          syncUiVisibilityClasses();
+        }
+      }, 3500);
+    }
+    function revealControlsTemporarily() {
+      if (wrap.classList.contains('mp-hidden')) {
+        wrap.classList.remove('mp-hidden');
+        syncUiVisibilityClasses();
+      }
+      scheduleAutoHideControls();
+    }
+    wrap.addEventListener('mousemove', function () {
+      if (Date.now() - lastTouchTime < 700) return;
+      revealControlsTemporarily();
+    });
+    vid.addEventListener('play', scheduleAutoHideControls);
+    vid.addEventListener('pause', function () {
+      clearTimeout(mpAutoHideTimer);
+      wrap.classList.remove('mp-hidden');
+      syncUiVisibilityClasses();
+    });
+
+    // Auto-resume HLS when Indian mobile data (Jio/Airtel/Vi) reconnects
+    window.addEventListener('online', function () {
+      if (isHlsMode && hlsInst) {
+        try { hlsInst.startLoad(); } catch (_) {}
+        if (!vid.paused) vid.play().catch(function () {});
+        showHud('📶', 'Back Online', null);
+      }
+    });
+
+    // Global Keyboard & Smart TV Remote Control (Android TV, Fire TV, Samsung Tizen, LG WebOS, Desktop)
     wrap.tabIndex = 0;
-    wrap.addEventListener('keydown', function (e) {
+    document.addEventListener('keydown', function (e) {
+      if (!stage.classList.contains('engine-main')) return;
+      var tag = (document.activeElement && document.activeElement.tagName) ? document.activeElement.tagName.toUpperCase() : '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       var k = e.key || '';
-      if (k === 'ArrowLeft') doSeek(getLogicalTime() - 10);
-      else if (k === 'ArrowRight') doSeek(getLogicalTime() + 10);
-      else if (k === ' ' || k === 'MediaPlayPause') { e.preventDefault(); togglePlay(); }
+      var kc = e.keyCode || e.which || 0;
+      var skip = (getAppPrefs().skipSec || 10);
+      if (k === 'ArrowLeft' || k === 'MediaRewind' || kc === 412 || kc === 227) {
+        e.preventDefault(); revealControlsTemporarily();
+        doSeek(getLogicalTime() - skip);
+        showHud('⏪', '-' + skip + 's', null);
+      } else if (k === 'ArrowRight' || k === 'MediaFastForward' || kc === 417 || kc === 228) {
+        e.preventDefault(); revealControlsTemporarily();
+        doSeek(getLogicalTime() + skip);
+        showHud('⏩', '+' + skip + 's', null);
+      } else if (k === 'ArrowUp') {
+        e.preventDefault(); revealControlsTemporarily();
+        applyVolumePct(curVolumePct + 10);
+      } else if (k === 'ArrowDown') {
+        e.preventDefault(); revealControlsTemporarily();
+        applyVolumePct(curVolumePct - 10);
+      } else if (k === ' ' || k === 'MediaPlayPause' || kc === 179) {
+        e.preventDefault(); revealControlsTemporarily();
+        togglePlay();
+      } else if (k === 'MediaPlay' || kc === 415) {
+        e.preventDefault(); revealControlsTemporarily();
+        vid.play().catch(function () {});
+      } else if (k === 'MediaPause' || kc === 19) {
+        e.preventDefault(); revealControlsTemporarily();
+        vid.pause();
+      } else if ((k === 'Enter' || k === 'Select') && (document.activeElement === document.body || document.activeElement === wrap)) {
+        e.preventDefault(); revealControlsTemporarily();
+        togglePlay();
+      } else if (k === 'f' || k === 'F') {
+        e.preventDefault(); toggleFullscreenCompat();
+      } else if (k === 'm' || k === 'M') {
+        e.preventDefault(); vid.muted = !vid.muted; syncMuteUI();
+        showHud(vid.muted ? '🔇' : '🔊', vid.muted ? 'Muted' : curVolumePct + '%', null);
+      } else if (k === 'c' || k === 'C') {
+        e.preventDefault(); revealControlsTemporarily(); subBtn.click();
+      } else if (k === 'a' || k === 'A') {
+        e.preventDefault(); revealControlsTemporarily(); audioBtn.click();
+      } else if (k === 'Escape' || kc === 461 || kc === 10009) {
+        if (audioMenu.classList.contains('open') || subMenu.classList.contains('open') || qualMenu.classList.contains('open')) {
+          e.preventDefault(); closeMenus(null);
+        } else if (document.fullscreenElement || document.webkitFullscreenElement) {
+          e.preventDefault(); toggleFullscreenCompat();
+        }
+      }
     });
 
     vid.addEventListener('play', syncPlayUI);
@@ -11636,7 +11770,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     // PLAYit 2x Speed Long-Press Hold (360ms hold anywhere on video)
     var holdTimer = null, holdActive = false, prevRate = 1;
     function startHoldCheck(target) {
-      if (wrap.classList.contains('mp-locked')) return;
+      if (wrap.classList.contains('mp-locked') || !getAppPrefs().holdSpeed) return;
       if (target && target.closest && target.closest('.mp-main-bar, .mp-menu, .mp-lock-btn, .mp-center-btn, .p4u-top, .mp-resume-bar')) return;
       clearTimeout(holdTimer);
       holdTimer = setTimeout(function () {
@@ -11711,7 +11845,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       if (ev && ev.key === 'cp_prefs_v1') onLiveAppPrefsChanged();
     });
 
-    function showAppSettingsOverlay(title, desc, sc, allowPlayInBrowser) {
+    function showAppSettingsOverlay(title, desc, sc, allowPlayInBrowser, resumeOverride) {
       destroyHls();
       try { vid.pause(); vid.removeAttribute('src'); vid.load(); } catch (_) {}
       var wrapEl = document.getElementById('mainCustomPlayerWrap');
@@ -11774,7 +11908,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
         var extHref = isAndroid
           ? ('intent://' + vpsUrl.replace(/^https?:\/\//i, '') + '#Intent;type=video/*;scheme=' + (vpsUrl.indexOf('https://') === 0 ? 'https' : 'http') + ';end')
           : ('vlc://' + vpsUrl);
-        showAppSettingsOverlay('Opening External Player…', 'Automatic player redirect is enabled in App Settings.', sc, true);
+        showAppSettingsOverlay('Opening External Player…', 'Automatic player redirect is enabled in App Settings.', sc, true, resumeOverride);
         try { window.location.href = extHref; } catch (_) {}
         return;
       }
@@ -11816,6 +11950,22 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
             });
             qList.appendChild(sep);
             qList.appendChild(ab);
+            var spTitle = document.createElement('div');
+            spTitle.className = 'mp-menu-title';
+            spTitle.textContent = 'Speed';
+            qList.appendChild(spTitle);
+            [0.5, 0.75, 1, 1.25, 1.5, 2].forEach(function (rate) {
+              var sb = document.createElement('button');
+              sb.textContent = rate === 1 ? 'Normal (1x)' : (rate + 'x');
+              if (Math.abs((vid.playbackRate || 1) - rate) < 0.02) sb.classList.add('active');
+              sb.addEventListener('click', function (ev) {
+                ev.stopPropagation();
+                vid.playbackRate = rate;
+                showHud('⚡', rate === 1 ? 'Normal Speed' : (rate + 'x Speed'), null);
+                closeMenus(null);
+              });
+              qList.appendChild(sb);
+            });
           }, 0);
         });
       }
@@ -12089,23 +12239,26 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       vid.addEventListener('loadeddata', loadTracksInBackground, { once: true });
       setTimeout(loadTracksInBackground, 2800);
 
-      // Proactive next-episode prewarm once current video plays past 12s (0ms instant Next Episode!)
-      var nextWarmedFor = '';
-      vid.addEventListener('timeupdate', function _warmNextEp() {
-        try {
-          if (typeof WATCH_GROUPS === 'undefined' || !Array.isArray(WATCH_GROUPS)) return;
-          var curT = seekBaseOffset + (vid.currentTime || 0);
-          if (curT < 12) return;
-          var nextG = WATCH_GROUPS[(typeof GROUP_INDEX === 'number' ? GROUP_INDEX : 0) + 1];
-          var nextBtn = nextG && nextG.buttons && (nextG.buttons[typeof BUTTON_INDEX === 'number' ? BUTTON_INDEX : 0] || nextG.buttons[0]);
-          if (!nextBtn || !nextBtn.url || typeof extractWatchCode !== 'function') return;
-          var nsc = extractWatchCode(nextBtn.url);
-          if (nsc && nsc !== nextWarmedFor) {
-            nextWarmedFor = nsc;
-            fetch('/api/prewarm/' + encodeURIComponent(nsc), { method: 'POST', keepalive: true }).catch(function () {});
-          }
-        } catch (_) {}
-      });
+      // Proactive next-episode prewarm once current video plays past 12s (attached once, zero listener leaks!)
+      if (!vid.dataset.nextWarmHooked) {
+        vid.dataset.nextWarmHooked = '1';
+        var nextWarmedFor = '';
+        vid.addEventListener('timeupdate', function _warmNextEp() {
+          try {
+            if (typeof WATCH_GROUPS === 'undefined' || !Array.isArray(WATCH_GROUPS)) return;
+            var curT = seekBaseOffset + (vid.currentTime || 0);
+            if (curT < 12) return;
+            var nextG = WATCH_GROUPS[(typeof GROUP_INDEX === 'number' ? GROUP_INDEX : 0) + 1];
+            var nextBtn = nextG && nextG.buttons && (nextG.buttons[typeof BUTTON_INDEX === 'number' ? BUTTON_INDEX : 0] || nextG.buttons[0]);
+            if (!nextBtn || !nextBtn.url || typeof extractWatchCode !== 'function') return;
+            var nsc = extractWatchCode(nextBtn.url);
+            if (nsc && nsc !== nextWarmedFor) {
+              nextWarmedFor = nsc;
+              fetch('/api/prewarm/' + encodeURIComponent(nsc), { method: 'POST', keepalive: true }).catch(function () {});
+            }
+          } catch (_) {}
+        });
+      }
     };
   }
 

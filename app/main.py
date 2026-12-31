@@ -2171,16 +2171,40 @@ async def api_hls_segment(
     if not seg_bytes:
         raise HTTPException(status_code=503, detail="HLS segment temporarily unavailable")
 
+    import hashlib as _hl
+    etag = f'"{_hl.sha1(seg_bytes).hexdigest()[:20]}"'
+    total_len = len(seg_bytes)
     headers = {
-        "Cache-Control": "public, max-age=604800, s-maxage=604800, immutable",
-        "CDN-Cache-Control": "public, max-age=604800, immutable",
-        "Cloudflare-CDN-Cache-Control": "public, max-age=604800, immutable",
-        "Content-Length": str(len(seg_bytes)),
+        "Cache-Control": "public, max-age=2592000, s-maxage=2592000, immutable",
+        "CDN-Cache-Control": "public, max-age=2592000, immutable",
+        "Cloudflare-CDN-Cache-Control": "public, max-age=2592000, immutable",
+        "ETag": etag,
+        "Accept-Ranges": "bytes",
+        "Content-Length": str(total_len),
         "Access-Control-Allow-Origin": "*",
-        "Access-Control-Expose-Headers": "Content-Length, Content-Type",
+        "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges, Content-Type, ETag",
+        "Timing-Allow-Origin": "*",
     }
+    inm = (request.headers.get("if-none-match") or "").strip()
+    if inm and (inm == etag or inm == f"W/{etag}"):
+        return Response(status_code=304, headers=headers)
     if request.method == "HEAD":
         return Response(content=b"", media_type="video/mp2t", headers=headers)
+    range_hdr = (request.headers.get("range") or "").strip()
+    if range_hdr.startswith("bytes="):
+        try:
+            spec = range_hdr[6:].split(",")[0].strip()
+            s_part, e_part = spec.split("-", 1)
+            r_start = int(s_part) if s_part else max(0, total_len - int(e_part))
+            r_end = int(e_part) if (s_part and e_part) else (total_len - 1)
+            r_start = max(0, min(r_start, total_len - 1))
+            r_end = max(r_start, min(r_end, total_len - 1))
+            chunk = seg_bytes[r_start : r_end + 1]
+            headers["Content-Range"] = f"bytes {r_start}-{r_end}/{total_len}"
+            headers["Content-Length"] = str(len(chunk))
+            return Response(content=chunk, status_code=206, media_type="video/mp2t", headers=headers)
+        except Exception:
+            pass
     return Response(content=seg_bytes, media_type="video/mp2t", headers=headers)
 
 

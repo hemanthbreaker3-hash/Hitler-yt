@@ -8200,9 +8200,17 @@ export default async function handler(req, res) {
       pathname.startsWith('/stream/') ||
       pathname.startsWith('/dl/') ||
       pathname.startsWith('/remux/') ||
+      pathname.startsWith('/audio-aac/') ||
       pathname.startsWith('/subtitle/') ||
+      pathname.startsWith('/range/') ||
+      pathname.startsWith('/api/hls/') ||
+      pathname.startsWith('/api/sub/') ||
+      pathname.startsWith('/api/main-stream/') ||
+      pathname.startsWith('/api/stream-token/') ||
       pathname.startsWith('/api/tracks/') ||
-      pathname.startsWith('/api/prewarm/')
+      pathname.startsWith('/api/prewarm/') ||
+      pathname === '/tv' ||
+      pathname.startsWith('/tv/')
     ) {
       if (req.method === 'OPTIONS') {
         res.statusCode = 204;
@@ -8283,9 +8291,18 @@ export default async function handler(req, res) {
         if (req.headers['content-type']) headers['content-type'] = req.headers['content-type'];
 
         const _reqStartedAt = Date.now();
+        const _fwdMethod = (req.method === 'HEAD' || req.method === 'POST') ? req.method : 'GET';
+        let _postBuf = null;
+        if (_fwdMethod === 'POST') {
+          if (req.body !== undefined && req.body !== null) {
+            _postBuf = Buffer.isBuffer(req.body) ? req.body : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body));
+            headers['content-length'] = String(_postBuf.length);
+            if (!headers['content-type']) headers['content-type'] = 'application/json';
+          }
+        }
         const clientReq = transport.request(
           targetUrl,
-          { method: req.method === 'HEAD' ? 'HEAD' : 'GET', headers, agent: proxyAgent },
+          { method: _fwdMethod, headers, agent: proxyAgent },
           (backendRes) => {
             const responseHeaders = { ...backendRes.headers };
             const status = backendRes.statusCode || 502;
@@ -8313,7 +8330,9 @@ export default async function handler(req, res) {
             responseHeaders['access-control-allow-origin'] = '*';
             responseHeaders['access-control-expose-headers'] = 'Content-Length, Content-Range, Accept-Ranges, Content-Disposition, Content-Type';
             responseHeaders['access-control-allow-methods'] = 'GET, HEAD, OPTIONS';
-            if (pathname.startsWith('/api/tracks/') || pathname.startsWith('/subtitle/')) {
+            if ((pathname.startsWith('/api/hls/') && pathname.endsWith('.ts')) || pathname.startsWith('/range/')) {
+              responseHeaders['cache-control'] = 'public, max-age=2592000, s-maxage=2592000, immutable';
+            } else if (pathname.startsWith('/api/hls/') || pathname.startsWith('/api/sub/') || pathname.startsWith('/api/tracks/') || pathname.startsWith('/subtitle/')) {
               responseHeaders['cache-control'] = 'public, max-age=3600, s-maxage=3600';
             } else if (pathname.startsWith('/dl/') && (status === 200 || status === 206)) {
               responseHeaders['vary'] = 'Range';
@@ -8356,7 +8375,8 @@ export default async function handler(req, res) {
             res.destroy(error);
           }
         });
-        clientReq.setTimeout(25000, () => { try { clientReq.destroy(new Error('Upstream timeout')); } catch (_) {} });
+        clientReq.setTimeout(45000, () => { try { clientReq.destroy(new Error('Upstream timeout')); } catch (_) {} });
+        if (_postBuf && _postBuf.length > 0) clientReq.write(_postBuf);
         clientReq.end();
       };
       tryProxyAt(0);

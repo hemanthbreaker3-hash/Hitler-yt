@@ -24,7 +24,7 @@
     color: var(--ink);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     display: flex; align-items: center; justify-content: center;
-    padding: 24px;
+    padding: clamp(20px, 4vw, 56px);
     overflow: hidden;
   }
   .tv-card {
@@ -108,7 +108,10 @@
     </div>
     <div class="status" id="tvStatus">Generating pairing code…</div>
     <div class="meta" id="tvMeta">Waiting for connection…</div>
-    <button type="button" class="btn-new" id="newCodeBtn">Get New Code</button>
+    <div style="display:flex;flex-wrap:wrap;gap:14px;justify-content:center;align-items:center;">
+      <button type="button" class="btn-new" id="newCodeBtn">Get New Code</button>
+      <a href="/" class="btn-new" id="browseTvBtn" style="text-decoration:none;background:rgba(255,122,0,.18);border-color:rgba(255,122,0,.45);color:#ffb26b;">Browse Catalog on TV</a>
+    </div>
   </main>
 
 <script>
@@ -193,6 +196,14 @@
   }
 
   newBtn.addEventListener('click', requestNewCode);
+  try { newBtn.focus(); } catch (_) {}
+  document.addEventListener('keydown', function (e) {
+    var k = e.key || '';
+    var kc = e.keyCode || e.which || 0;
+    if (k === 'ArrowRight') { var b = document.getElementById('browseTvBtn'); if (b) b.focus(); }
+    else if (k === 'ArrowLeft') { newBtn.focus(); }
+    else if (k === 'Escape' || kc === 461 || kc === 10009) { window.location.href = '/'; }
+  });
   requestNewCode();
 })();
 </script>

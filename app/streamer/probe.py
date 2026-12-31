@@ -39,9 +39,13 @@ async def probe_tracks_from_url(stream_url: str, fallback_duration: float = 0.0)
         "ffprobe", "-v", "quiet",
         "-print_format", "json",
         "-show_streams", "-show_format",
+        "-probesize", "5000000",
+        "-analyzeduration", "3000000",
         "-seekable", "1",
-        stream_url,
     ]
+    if str(stream_url).startswith(("http://", "https://")):
+        cmd += ["-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "2"]
+    cmd.append(stream_url)
     try:
         result = await asyncio.to_thread(
             subprocess.run, cmd, capture_output=True, timeout=25.0, check=False
@@ -224,56 +228,66 @@ def _parse_probe_data(probe_data: dict, fallback_duration: float = 0.0) -> dict:
         "has_multiple_audio": len(audio_tracks) > 1,
     }
 
+
+_LANG_MAP = {
+    "te": "Telugu", "tel": "Telugu", "telugu": "Telugu",
+    "ta": "Tamil", "tam": "Tamil", "tamil": "Tamil",
+    "hi": "Hindi", "hin": "Hindi", "hindi": "Hindi",
+    "en": "English", "eng": "English", "english": "English",
+    "kn": "Kannada", "kan": "Kannada", "kannada": "Kannada",
+    "ml": "Malayalam", "mal": "Malayalam", "malayalam": "Malayalam",
+    "mr": "Marathi", "mar": "Marathi", "marathi": "Marathi",
+    "bn": "Bengali", "ben": "Bengali", "bengali": "Bengali", "bangla": "Bengali",
+    "gu": "Gujarati", "guj": "Gujarati", "gujarati": "Gujarati",
+    "pa": "Punjabi", "pan": "Punjabi", "pun": "Punjabi", "punjabi": "Punjabi",
+    "or": "Odia", "ori": "Odia", "odia": "Odia", "oriya": "Odia",
+    "ur": "Urdu", "urd": "Urdu", "urdu": "Urdu",
+    "as": "Assamese", "asm": "Assamese", "assamese": "Assamese",
+    "bho": "Bhojpuri", "bhojpuri": "Bhojpuri",
+    "ja": "Japanese", "jpn": "Japanese", "jap": "Japanese", "japanese": "Japanese",
+    "ko": "Korean", "kor": "Korean", "korean": "Korean",
+    "zh": "Chinese", "zho": "Chinese", "chi": "Chinese", "chinese": "Chinese",
+    "es": "Spanish", "spa": "Spanish", "spanish": "Spanish",
+    "fr": "French", "fra": "French", "fre": "French", "french": "French",
+    "de": "German", "deu": "German", "ger": "German", "german": "German",
+    "it": "Italian", "ita": "Italian", "italian": "Italian",
+    "pt": "Portuguese", "por": "Portuguese", "portuguese": "Portuguese",
+    "ru": "Russian", "rus": "Russian", "russian": "Russian",
+    "ar": "Arabic", "ara": "Arabic", "arabic": "Arabic",
+    "id": "Indonesian", "ind": "Indonesian", "indonesian": "Indonesian",
+    "th": "Thai", "tha": "Thai", "thai": "Thai",
+    "vi": "Vietnamese", "vie": "Vietnamese", "vietnamese": "Vietnamese",
+    "tr": "Turkish", "tur": "Turkish", "turkish": "Turkish",
+    "nl": "Dutch", "nld": "Dutch", "dut": "Dutch", "dutch": "Dutch",
+    "pl": "Polish", "pol": "Polish", "polish": "Polish",
+    "uk": "Ukrainian", "ukr": "Ukrainian", "ukrainian": "Ukrainian",
+}
+_TITLE_LANG_RE = re.compile(
+    r"\b(" + "|".join(sorted((k for k in _LANG_MAP if len(k) >= 3), key=len, reverse=True)) + r")\b",
+    re.IGNORECASE,
+)
+
+
 def _build_audio_label(language: str, title: str, stream: dict) -> str:
     """Return ONLY the clean audio language name (no title, codec, channels, or extras)."""
-    lang_map = {
-        "te": "Telugu", "tel": "Telugu", "telugu": "Telugu",
-        "ta": "Tamil", "tam": "Tamil", "tamil": "Tamil",
-        "hi": "Hindi", "hin": "Hindi", "hindi": "Hindi",
-        "en": "English", "eng": "English", "english": "English",
-        "kn": "Kannada", "kan": "Kannada", "kannada": "Kannada",
-        "ml": "Malayalam", "mal": "Malayalam", "malayalam": "Malayalam",
-        "mr": "Marathi", "mar": "Marathi", "marathi": "Marathi",
-        "bn": "Bengali", "ben": "Bengali", "bengali": "Bengali",
-        "gu": "Gujarati", "guj": "Gujarati", "gujarati": "Gujarati",
-        "pa": "Punjabi", "pan": "Punjabi", "punjabi": "Punjabi",
-        "or": "Odia", "ori": "Odia", "odia": "Odia", "oriya": "Odia",
-        "ur": "Urdu", "urd": "Urdu", "urdu": "Urdu",
-        "as": "Assamese", "asm": "Assamese", "assamese": "Assamese",
-        "bho": "Bhojpuri", "bhojpuri": "Bhojpuri",
-        "ja": "Japanese", "jpn": "Japanese", "japanese": "Japanese",
-        "ko": "Korean", "kor": "Korean", "korean": "Korean",
-        "zh": "Chinese", "zho": "Chinese", "chi": "Chinese", "chinese": "Chinese",
-        "es": "Spanish", "spa": "Spanish", "spanish": "Spanish",
-        "fr": "French", "fra": "French", "fre": "French", "french": "French",
-        "de": "German", "deu": "German", "ger": "German", "german": "German",
-        "it": "Italian", "ita": "Italian", "italian": "Italian",
-        "pt": "Portuguese", "por": "Portuguese", "portuguese": "Portuguese",
-        "ru": "Russian", "rus": "Russian", "russian": "Russian",
-        "ar": "Arabic", "ara": "Arabic", "arabic": "Arabic",
-        "id": "Indonesian", "ind": "Indonesian", "indonesian": "Indonesian",
-        "th": "Thai", "tha": "Thai", "thai": "Thai",
-        "vi": "Vietnamese", "vie": "Vietnamese", "vietnamese": "Vietnamese",
-        "tr": "Turkish", "tur": "Turkish", "turkish": "Turkish",
-        "nl": "Dutch", "nld": "Dutch", "dut": "Dutch", "dutch": "Dutch",
-        "pl": "Polish", "pol": "Polish", "polish": "Polish",
-        "uk": "Ukrainian", "ukr": "Ukrainian", "ukrainian": "Ukrainian",
-    }
     raw_lang = (language or "").strip().lower()
     base_lang = raw_lang.split("-")[0].split("_")[0]
-    if raw_lang in lang_map:
-        return lang_map[raw_lang]
-    if base_lang in lang_map:
-        return lang_map[base_lang]
-    # Try detecting a known language word inside title when language tag is und/missing
-    t_low = (title or "").strip().lower()
-    if t_low:
-        for kw, nice in lang_map.items():
-            if len(kw) >= 4 and kw in t_low:
-                return nice
+    if raw_lang in _LANG_MAP:
+        return _LANG_MAP[raw_lang]
+    if base_lang in _LANG_MAP:
+        return _LANG_MAP[base_lang]
+    # Detect known language names or 3-letter ISO codes inside track title (e.g. "TEL 5.1", "[HIN]", "Telugu")
+    t_str = (title or "").strip()
+    if t_str:
+        m = _TITLE_LANG_RE.search(t_str)
+        if m:
+            hit = m.group(1).lower()
+            if hit in _LANG_MAP:
+                return _LANG_MAP[hit]
     if base_lang and base_lang not in ("und", "unknown", "none", "mul"):
         return base_lang.upper()
     return "Audio"
+
 
 def _parse_fps(fps_str: str) -> float:
     try:
