@@ -293,6 +293,7 @@ def build_hls_playlist(
         "#EXTM3U",
         "#EXT-X-VERSION:3",
         "#EXT-X-PLAYLIST-TYPE:VOD",
+        "#EXT-X-INDEPENDENT-SEGMENTS",
         f"#EXT-X-TARGETDURATION:{target_dur}",
         "#EXT-X-MEDIA-SEQUENCE:0",
     ]
@@ -361,8 +362,8 @@ async def _build_segment_file(
         and "4:4:4" not in v_prof
         and not v_is_interlaced
     )
-    # Zero-CPU instant copy for seg_0 on already-universal 8-bit H.264 (<0.5s first frame!)
-    use_instant_vcopy = bool(seg_idx == 0 and start_sec <= 0.01 and int(burn_sub) < 0 and not int(force_v) and v_is_univ_h264)
+    # Keep uniform H.264 SPS/PPS across seg_0 and seg_1+ so hls.js/MSE never freezes at segment boundaries
+    use_instant_vcopy = False
     h264_level = "5.1" if v_is_4k else "4.2"
     vbv_maxrate = "18000k" if v_is_4k else "8500k"
     vbv_bufsize = "36000k" if v_is_4k else "17000k"
@@ -375,8 +376,8 @@ async def _build_segment_file(
     # and skips embedded cover art via capital-V (0:V:0).
     cmd = [
         "ffmpeg", "-y", "-nostdin", "-loglevel", "error",
-        "-probesize", "3000000",
-        "-analyzeduration", "1500000",
+        "-probesize", "1200000" if seg_idx == 0 else "3000000",
+        "-analyzeduration", "800000" if seg_idx == 0 else "1500000",
         "-err_detect", "ignore_err",
         "-fflags", "+genpts+discardcorrupt",
     ]
@@ -414,7 +415,7 @@ async def _build_segment_file(
     if not use_instant_vcopy:
         cmd += [
             "-threads", threads_val,
-            "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-x264-params", "sliced-threads=1:rc-lookahead=0:sync-lookahead=0",
+            "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-x264-params", "sliced-threads=1:rc-lookahead=0:sync-lookahead=0:repeat-headers=1:aud=1",
             "-crf", "23", "-maxrate", vbv_maxrate, "-bufsize", vbv_bufsize,
             "-pix_fmt", "yuv420p", "-profile:v", "high", "-level:v", h264_level,
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",

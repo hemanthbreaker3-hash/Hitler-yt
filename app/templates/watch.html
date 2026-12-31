@@ -10747,6 +10747,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
 
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.7.5/dist/hls.min.js"></script>
 <script>if(!window.Hls){document.write('<script src="https://unpkg.com/hls.js@1.7.5/dist/hls.min.js"><\/script>');}</script>
+<script>if(!window.Hls){document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.18/hls.min.js"><\/script>');}</script>
 <style id="mpControlsPolishCss">
   #mainCustomPlayerWrap .mp-vol-range{width:64px;height:4px;accent-color:#f59e0b;cursor:pointer;vertical-align:middle;margin:0 4px 0 2px}
   @media (max-width:720px) { #mainCustomPlayerWrap .mp-vol-range{display:none} }
@@ -11399,10 +11400,10 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
         if (typeof triggerTrackLoad === 'function') triggerTrackLoad();
       }
 
-      // Fast-path 1: HLS mode OR Native HTTP 206 Range stream (instant full-timeline seek on ALL audio & subtitle tracks!)
-      if ((isHlsMode || (activeAudioIdx < 0 && seekBaseOffset === 0)) && isFinite(vid.duration) && vid.duration > 0) {
+      // Fast-path 1: HLS mode (video-dev/hls.js) — NEVER overwrite vid.src with /api/main-stream/ while in HLS mode!
+      if (isHlsMode) {
         clearTimeout(remuxSeekDebounce);
-        if (isHlsMode && hlsInst && hlsInst.config) {
+        if (hlsInst && hlsInst.config) {
           var inBuf = false;
           try {
             for (var _sb = 0; _sb < vid.buffered.length; _sb++) {
@@ -11411,6 +11412,19 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
           } catch (_) {}
           if (!inBuf) hlsInst.config.maxBufferLength = 10;
         }
+        if (isFinite(vid.duration) && vid.duration > 0) {
+          try {
+            vid.currentTime = targetSec;
+            if (hlsInst && typeof hlsInst.startLoad === 'function') hlsInst.startLoad(targetSec);
+          } catch (_) {}
+        } else if (hlsInst && typeof hlsInst.startLoad === 'function') {
+          try { hlsInst.startLoad(targetSec); } catch (_) {}
+        }
+        return;
+      }
+      // Fast-path 1b: Native HTTP 206 Range stream
+      if ((activeAudioIdx < 0 && seekBaseOffset === 0) && isFinite(vid.duration) && vid.duration > 0) {
+        clearTimeout(remuxSeekDebounce);
         try { vid.currentTime = targetSec; } catch (_) {}
         return;
       }
