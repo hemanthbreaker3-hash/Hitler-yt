@@ -1411,10 +1411,10 @@ async def backfill_missing_page_languages(client=None, limit: int = 500) -> int:
     updated = 0
     for row in rows:
         try:
-            langs = await extract_and_save_page_languages(row, client=client, force=False, max_probe_files=2)
+            langs = await extract_and_save_page_languages(row, client=client, force=False, max_probe_files=1)
             if langs:
                 updated += 1
-            await asyncio.sleep(0.15)
+            await asyncio.sleep(1.2)
         except Exception:
             continue
     if updated:

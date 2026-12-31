@@ -263,8 +263,34 @@ PY
 
 info "Validating Docker Compose configuration (project=${COMPOSE_PROJECT_NAME})..."
 "${COMPOSE[@]}" config --quiet || die "Compose configuration is invalid. Check .env and docker-compose.yml."
-info "Pre-building updated image while live site stays online..."
-"${COMPOSE[@]}" build
+
+# Smart build check: skip rebuilding when image already exists and project files are unchanged
+_BUILD_STAMP_FILE=".vps-build.sha256"
+_CUR_BUILD_HASH="$(python3 - <<'PY_HASH'
+import hashlib, pathlib
+h = hashlib.sha256()
+roots = [pathlib.Path("Dockerfile"), pathlib.Path("requirements.txt"), pathlib.Path("docker-compose.yml")]
+for p in roots:
+    if p.is_file():
+        h.update(str(p).encode()); h.update(p.read_bytes())
+for d in [pathlib.Path("app")]:
+    if d.is_dir():
+        for p in sorted(d.rglob("*")):
+            if p.is_file() and "__pycache__" not in p.parts and not p.name.endswith((".pyc", ".pyo")):
+                h.update(str(p).encode()); h.update(p.read_bytes())
+print(h.hexdigest())
+PY_HASH
+)"
+_PREV_BUILD_HASH="$(cat "$_BUILD_STAMP_FILE" 2>/dev/null || true)"
+_EXISTING_WEB_IMG="$("${COMPOSE[@]}" images -q web 2>/dev/null | head -n1 || true)"
+
+if [ "${FORCE_BUILD:-0}" != "1" ] && [ -n "$_EXISTING_WEB_IMG" ] && [ -n "$_CUR_BUILD_HASH" ] && [ "$_CUR_BUILD_HASH" = "$_PREV_BUILD_HASH" ]; then
+  info "Docker image already built and up-to-date — skipping rebuild."
+else
+  info "Building updated image with layer cache (unchanged apt/pip layers skipped)..."
+  DOCKER_BUILDKIT=1 "${COMPOSE[@]}" build
+  printf '%s\n' "$_CUR_BUILD_HASH" > "$_BUILD_STAMP_FILE" 2>/dev/null || true
+fi
 
 # Zero-downtime blue/green swap when Caddy & a live web container are already serving
 _CUR_WEB_ID="$("${COMPOSE[@]}" ps -q web 2>/dev/null | head -n1 || true)"
@@ -326,6 +352,10 @@ for _ in $(seq 1 90); do
     fi
     info "Web health check passed on port ${PORT_VALUE} (DNS_PROVIDER=${DNS_MODE})."
     info "Admin dashboard: /panel (username: admin; password stored in .env as ADMIN_PANEL_TOKEN)."
+    # Keep VPS disk clean automatically (remove replaced dangling images & cap build cache, keep active layers)
+    "${DOCKER[@]}" image prune -f >/dev/null 2>&1 || true
+    "${DOCKER[@]}" builder prune -f --keep-storage 512m >/dev/null 2>&1 || true
+    rm -f /tmp/${PROJECT_SLUG}-*.sh /tmp/${PROJECT_SLUG}-*.tar.xz /tmp/${PROJECT_SLUG}-*.zip 2>/dev/null || true
     "${COMPOSE[@]}" ps
 
     info "TUNNEL_PROVIDER=${PROVIDER}"

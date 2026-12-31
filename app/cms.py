@@ -206,6 +206,160 @@ async def get_settings():
 
 
 
+def _extract_title_and_year(raw_title: str, release_date: str = '') -> tuple[str, int | None]:
+    """Strip year/quality/language noise from a catalog title and extract a 4-digit year if present."""
+    text = str(raw_title or '').strip()
+    year: int | None = None
+    ym = re.search(r'[\(\[]\s*((?:19|20)\d{2})\s*[\)\]]', text)
+    if ym:
+        year = int(ym.group(1))
+    elif release_date:
+        rm = re.search(r'((?:19|20)\d{2})', str(release_date))
+        if rm:
+            year = int(rm.group(1))
+    clean = re.sub(r'\s*[\(\[]\s*(?:19|20)\d{2}\s*[\)\]]', '', text)
+    clean = re.sub(
+        r'\s*[\(\[]\s*(?:4k|2160p|1080p|720p|480p|hdrip|web-?dl|webrip|bluray|brrip|cam|dvdrip|'
+        r'telugu|hindi|tamil|malayalam|kannada|english|dual\s*audio|multi\s*audio|dubbed|subbed|uncut)\b[^\)\]]*[\)\]]',
+        '',
+        clean,
+        flags=re.I,
+    )
+    clean = re.sub(r'\s+', ' ', clean).strip(' -:|')
+    return (clean or text), year
+
+
+def _norm_tmdb_title(s: str) -> str:
+    import unicodedata
+    txt = unicodedata.normalize('NFKD', str(s or '')).encode('ascii', 'ignore').decode('ascii')
+    txt = txt.lower().replace('&', ' and ')
+    txt = re.sub(r"['’`]", '', txt)
+    txt = re.sub(r'[^a-z0-9]+', ' ', txt)
+    return re.sub(r'\s+', ' ', txt).strip()
+
+
+def _pick_exact_tmdb_match(
+    results: list[dict] | None,
+    query_title: str,
+    preferred_media_type: str = '',
+    target_year: int | None = None,
+) -> dict | None:
+    """Strictly pick ONLY an exact or almost-exact TMDB title match (NO extra words).
+
+    Prevents false matches like 'King' -> 'Frisco King', 'Tulsa King', 'The Lion King', etc.
+    Returns None if no candidate qualifies.
+    """
+    from difflib import SequenceMatcher
+
+    q_norm = _norm_tmdb_title(query_title)
+    if not q_norm:
+        return None
+    q_tokens = q_norm.split()
+    q_compact = ''.join(q_tokens)
+    best: dict | None = None
+    best_score: tuple = ()
+
+    for item in (results or []):
+        if not isinstance(item, dict):
+            continue
+        mt = str(item.get('media_type') or preferred_media_type or '').lower()
+        if mt and mt not in ('movie', 'tv'):
+            continue
+        cand_titles = [
+            item.get('title') or '',
+            item.get('name') or '',
+            item.get('original_title') or '',
+            item.get('original_name') or '',
+        ]
+        tier = 0
+        sim = 0.0
+        for ct in cand_titles:
+            c_norm = _norm_tmdb_title(ct)
+            if not c_norm:
+                continue
+            c_tokens = c_norm.split()
+            c_compact = ''.join(c_tokens)
+            if c_norm == q_norm:
+                tier = max(tier, 3)
+                sim = 1.0
+                break
+            if c_compact == q_compact:
+                tier = max(tier, 2)
+                sim = max(sim, 0.99)
+                continue
+            # Almost-exact spelling variance ONLY when exact same word count (ZERO extra words)
+            if len(c_tokens) == len(q_tokens) and len(q_compact) >= 5:
+                r = SequenceMatcher(None, q_compact, c_compact).ratio()
+                if r >= 0.90:
+                    tier = max(tier, 1)
+                    sim = max(sim, r)
+        if tier == 0:
+            continue
+
+        cand_year: int | None = None
+        rd = str(item.get('release_date') or item.get('first_air_date') or '')
+        if len(rd) >= 4 and rd[:4].isdigit():
+            cand_year = int(rd[:4])
+        year_score = 0
+        if target_year and cand_year:
+            diff = abs(cand_year - target_year)
+            if diff == 0:
+                year_score = 3
+            elif diff == 1:
+                year_score = 2
+            else:
+                year_score = 0
+        mt_score = 1 if (preferred_media_type and mt == preferred_media_type) else 0
+        has_bg = 1 if item.get('backdrop_path') else 0
+        has_poster = 1 if item.get('poster_path') else 0
+        pop = float(item.get('popularity') or 0.0)
+        votes = int(item.get('vote_count') or 0)
+
+        score = (tier, year_score, mt_score, has_bg, has_poster, round(sim, 4), votes, pop)
+        if not best or score > best_score:
+            best = item
+            best_score = score
+
+    return best
+
+
+async def _search_exact_tmdb_by_title(
+    client: httpx.AsyncClient,
+    key: str,
+    raw_title: str,
+    preferred_media_type: str = 'movie',
+    release_date: str = '',
+) -> dict | None:
+    """Query TMDB specifically for exact/almost-exact title match without extra words."""
+    clean_title, target_year = _extract_title_and_year(raw_title, release_date)
+    if not clean_title:
+        return None
+    mt = 'tv' if str(preferred_media_type or '').lower() in ('tv', 'series', 'web-series') else 'movie'
+    endpoints = [(mt, True)] if target_year else []
+    endpoints.append((mt, False))
+    endpoints.append(('multi', False))
+
+    for ep, use_year in endpoints:
+        params = {'api_key': key, 'query': clean_title, 'language': 'en-US', 'include_adult': 'false'}
+        if use_year and target_year:
+            params['year' if ep == 'movie' else 'first_air_date_year'] = str(target_year)
+        try:
+            sr = await client.get(f'https://api.themoviedb.org/3/search/{ep}', params=params)
+            if sr.status_code != 200:
+                continue
+            raw_res = sr.json().get('results') or []
+            if ep != 'multi':
+                for item in raw_res:
+                    if isinstance(item, dict) and not item.get('media_type'):
+                        item['media_type'] = ep
+            hit = _pick_exact_tmdb_match(raw_res, clean_title, preferred_media_type=mt, target_year=target_year)
+            if hit:
+                return hit
+        except Exception:
+            continue
+    return None
+
+
 def _pick_tmdb_en_image(items: list[dict] | None, fallback: str = '') -> str:
     """Pick an English-titled TMDB image (iso_639_1 == 'en'); otherwise use normal fallback."""
     for item in (items or []):
@@ -235,7 +389,7 @@ async def backfill_tmdb_backdrops(limit: int = 500) -> int:
                     {'backdrop_lang_en_v2': {'$ne': True}},
                 ],
             },
-            {'tmdb_id': 1, 'media_type': 1, 'title': 1, 'slug': 1},
+            {'tmdb_id': 1, 'media_type': 1, 'title': 1, 'slug': 1, 'release_date': 1},
         ).limit(limit)
         rows = await cursor.to_list(limit)
     except Exception:
@@ -269,17 +423,12 @@ async def backfill_tmdb_backdrops(limit: int = 500) -> int:
                         if r.status_code == 200:
                             data = r.json()
                     elif title:
-                        clean_title = re.sub(r'\s*[\(\[](?:19|20)\d{2}[\)\]]', '', title).strip()
-                        sr = await client.get(
-                            'https://api.themoviedb.org/3/search/multi',
-                            params={'api_key': key, 'query': clean_title or title, 'language': 'en-US'},
+                        hit = await _search_exact_tmdb_by_title(
+                            client, key, title, preferred_media_type=media_type, release_date=str(row.get('release_date') or '')
                         )
-                        if sr.status_code == 200:
-                            results = [x for x in (sr.json().get('results') or []) if x.get('media_type') in ('movie', 'tv')]
-                            hit = next((x for x in results if x.get('backdrop_path')), results[0] if results else None)
-                            if hit:
-                                data = hit
-                                tid = hit.get('id')
+                        if hit:
+                            data = hit
+                            tid = hit.get('id')
                     if not data:
                         continue
                     backdrop = data.get('backdrop_path') or ''
@@ -749,19 +898,14 @@ async def tmdb_backdrop(id: Optional[int] = None, title: str = '', slug: str = '
                 if r.status_code == 200:
                     data = r.json()
             elif title.strip():
-                clean_title = re.sub(r'\s*[\(\[](?:19|20)\d{2}[\)\]]', '', title.strip()).strip()
-                sr = await client.get(
-                    'https://api.themoviedb.org/3/search/multi',
-                    params={'api_key': key, 'query': clean_title or title.strip(), 'language': 'en-US'},
+                hit = await _search_exact_tmdb_by_title(
+                    client, key, title.strip(), preferred_media_type=media_type
                 )
-                if sr.status_code == 200:
-                    results = [x for x in (sr.json().get('results') or []) if x.get('media_type') in ('movie', 'tv')]
-                    hit = next((x for x in results if x.get('backdrop_path')), results[0] if results else None)
-                    if hit:
-                        data = hit
-                        resolved_id = hit.get('id')
+                if hit:
+                    data = hit
+                    resolved_id = hit.get('id')
         if not data:
-            raise HTTPException(502, 'TMDB fetch failed')
+            return {'backdrop_path': '', 'poster_path': '', 'tmdb_id': None}
         backdrop = data.get('backdrop_path') or ''
         poster = data.get('poster_path') or ''
         if resolved_id:

@@ -77,14 +77,69 @@ async def lifespan(app: FastAPI):
         await load_custom_settings()
         await seed_categories()
         start_analytics_flusher(db)
-        # Background: fill landscape backdrops for existing catalog pages from TMDB
+        # Background: gentle TMDB backdrop backfill (delayed so boot stays light)
+        import asyncio as _asyncio
         async def _bg_backfill():
             try:
-                await backfill_tmdb_backdrops(limit=500)
+                await _asyncio.sleep(15)
+                await backfill_tmdb_backdrops(limit=40)
             except Exception:
                 pass
-        import asyncio as _asyncio
         _asyncio.create_task(_bg_backfill())
+
+        # Periodic VPS janitor: evicts expired RAM caches, prunes /tmp subtitle & probe files, runs gc
+        async def _vps_janitor_loop():
+            import gc as _gc, glob as _glob
+            while True:
+                await _asyncio.sleep(600)  # every 10 minutes
+                try:
+                    now_m = time.monotonic()
+                    # Prune expired _FILE_META_CACHE & _TRACKS_CACHE
+                    for k in [k for k, (_, ts) in list(_FILE_META_CACHE.items()) if (now_m - ts) > 300.0]:
+                        _FILE_META_CACHE.pop(k, None)
+                    for k in [k for k, (ts, _) in list(_TRACKS_CACHE.items()) if (now_m - ts) > _TRACKS_CACHE_TTL]:
+                        _TRACKS_CACHE.pop(k, None)
+                    try:
+                        from app.streamer.engine import cleanup_streamer_caches
+                        await cleanup_streamer_caches()
+                    except Exception:
+                        pass
+                    # Prune /tmp/hitler_sub_cache (remove >24h old or keep max 200 newest)
+                    _sub_dir = "/tmp/hitler_sub_cache"
+                    if os.path.isdir(_sub_dir):
+                        now_w = time.time()
+                        entries = []
+                        for fn in os.listdir(_sub_dir):
+                            fp = os.path.join(_sub_dir, fn)
+                            try:
+                                st = os.stat(fp)
+                                if (now_w - st.st_mtime) > 86400:
+                                    os.unlink(fp)
+                                else:
+                                    entries.append((st.st_mtime, fp))
+                            except Exception:
+                                pass
+                        if len(entries) > 200:
+                            entries.sort()
+                            for _, fp in entries[:-200]:
+                                try:
+                                    os.unlink(fp)
+                                except Exception:
+                                    pass
+                    # Clean stale probe temp .bin files >1h old
+                    now_w = time.time()
+                    for fp in _glob.glob("/tmp/tmp*.bin"):
+                        try:
+                            if (now_w - os.path.getmtime(fp)) > 3600:
+                                os.unlink(fp)
+                        except Exception:
+                            pass
+                    _gc.collect()
+                except _asyncio.CancelledError:
+                    break
+                except Exception:
+                    pass
+        _janitor_task = _asyncio.create_task(_vps_janitor_loop())
         from app.utils.duckdns import is_duckdns_enabled_for_deployment, start_duckdns_updater, sync_and_activate_duckdns
         from app.utils.dynu import is_dynu_enabled_for_deployment, start_updater as start_dynu_updater, sync_activate as sync_dynu_activate
         from app.utils.dynv6 import is_dynv6_enabled_for_deployment, start_dynv6_updater, sync_and_activate_dynv6
@@ -153,7 +208,10 @@ async def lifespan(app: FastAPI):
                 logger.warning("Could not restore Mini App bot: %s", e)
             try:
                 from app.utils.autoupdate import backfill_missing_page_languages
-                _asyncio.create_task(backfill_missing_page_languages(client=session_manager.bot_client, limit=500))
+                async def _delayed_lang_backfill():
+                    await _asyncio.sleep(45)
+                    await backfill_missing_page_languages(client=session_manager.bot_client, limit=25)
+                _asyncio.create_task(_delayed_lang_backfill())
             except Exception as _bl_err:
                 logger.warning("Language MediaInfo backfill skipped: %s", _bl_err)
 
@@ -911,6 +969,8 @@ async def register_view(short_code: str, request: Request):
 
 _FILE_META_CACHE: dict[str, tuple[dict, float]] = {}
 _REMUX_SEM = asyncio.Semaphore(4)
+_TRANSCODE_SEM = asyncio.Semaphore(2)  # Cap heavy libx264 transcodes so VPS CPU never locks up
+_SUB_SEM = asyncio.Semaphore(2)        # Cap concurrent subtitle extractions
 _TRACKS_CACHE: dict[str, tuple[float, dict]] = {}
 _TRACKS_CACHE_TTL = 600.0
 
@@ -1378,7 +1438,7 @@ async def get_tracks(short_code: str, request: Request):
 
     cached = file_data.get('tracks_info')
     if cached and not cached.get('error') and int(cached.get('probe_version') or 0) >= 4 and float(cached.get('duration') or 0) > 0:
-        if len(_TRACKS_CACHE) > 5000:
+        if len(_TRACKS_CACHE) > 1000:
             _TRACKS_CACHE.clear()
         _TRACKS_CACHE[short_code] = (now, cached)
         return JSONResponse(cached, headers={"Cache-Control": "public, max-age=86400, s-maxage=86400", "CDN-Cache-Control": "public, max-age=86400", "Cloudflare-CDN-Cache-Control": "public, max-age=86400", "Access-Control-Allow-Origin": "*"})
@@ -1386,7 +1446,14 @@ async def get_tracks(short_code: str, request: Request):
     if file_data.get("external_url") and not (file_data.get("chat_id") or file_data.get("storage_chat_id")):
         from app.streamer.probe import probe_tracks_from_url
         _ext_probe_url = f"{_get_local_loopback_origin(request)}/stream/{short_code}"
-        _probed = await probe_tracks_from_url(_ext_probe_url, fallback_duration=float(file_data.get("duration") or 0.0))
+        _fb_dur = float(file_data.get("duration") or 0.0)
+        _probed = await probe_tracks_from_url(_ext_probe_url, fallback_duration=_fb_dur)
+        if (not _probed or _probed.get("error") or (not _probed.get("audio_tracks") and not _probed.get("subtitle_tracks"))) and file_data.get("source_type") != "gofile":
+            _direct_ext = str(file_data.get("external_url") or "").strip()
+            if _direct_ext.startswith(("http://", "https://")):
+                _probed_direct = await probe_tracks_from_url(_direct_ext, fallback_duration=_fb_dur)
+                if _probed_direct and not _probed_direct.get("error") and (_probed_direct.get("audio_tracks") or _probed_direct.get("subtitle_tracks") or _probed_direct.get("video_tracks")):
+                    _probed = _probed_direct
         if _probed and not _probed.get("error"):
             _probed["external"] = True
             _dur_p = float(_probed.get("duration") or 0.0)
@@ -1397,7 +1464,7 @@ async def get_tracks(short_code: str, request: Request):
                 )
             except Exception:
                 pass
-            if len(_TRACKS_CACHE) > 5000:
+            if len(_TRACKS_CACHE) > 1000:
                 _TRACKS_CACHE.clear()
             _TRACKS_CACHE[short_code] = (now, _probed)
             return JSONResponse(_probed, headers={"Cache-Control": "public, max-age=86400, s-maxage=86400", "CDN-Cache-Control": "public, max-age=86400", "Cloudflare-CDN-Cache-Control": "public, max-age=86400", "Access-Control-Allow-Origin": "*"})
@@ -1439,7 +1506,7 @@ async def get_tracks(short_code: str, request: Request):
         tracks_info = await probe_tracks(client, msg, file_data['file_size'], local_stream_url=_probe_url)
 
         if not tracks_info.get('error'):
-            if len(_TRACKS_CACHE) > 5000:
+            if len(_TRACKS_CACHE) > 1000:
                 _TRACKS_CACHE.clear()
             _TRACKS_CACHE[short_code] = (now, tracks_info)
             await files_col.update_one(
@@ -1553,6 +1620,8 @@ async def subtitle_file(request: Request, short_code: str, track: int = 0):
         raise HTTPException(status_code=404, detail="File not found")
     if track < 0 or track > 64:
         raise HTTPException(status_code=400, detail="Invalid subtitle track")
+    if file_data.get("external_url") and not (file_data.get("chat_id") or file_data.get("storage_chat_id")):
+        return await api_sub_vtt(short_code=short_code, track_idx=track, request=request)
     clients = session_manager.get_all_clients()
     if not clients and session_manager.bot_client is None:
         raise HTTPException(status_code=503, detail="Telegram sessions are unavailable")
@@ -1796,25 +1865,42 @@ async def api_subtitle_vtt(short_code: str, track_idx: int, request: Request, of
         raise HTTPException(status_code=503, detail="ffmpeg not installed on server")
 
     src_url = f"{_get_local_loopback_origin(request)}/stream/{short_code}"
-    cmd = [
-        "ffmpeg", "-nostdin", "-loglevel", "error",
-        "-probesize", "5000000", "-analyzeduration", "3000000",
-        "-seekable", "1", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "2",
-        "-i", src_url,
-        "-vn", "-an", "-dn",
-        "-map", f"0:s:{track_idx}",
-        "-c:s", "webvtt",
-        "-f", "webvtt",
-        "pipe:1",
-    ]
+    _sub_urls = [src_url]
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=90.0)
-        if proc.returncode != 0 or not stdout:
+        _fdoc_sub = await _get_file_cached(short_code)
+        if _fdoc_sub and _fdoc_sub.get("external_url") and _fdoc_sub.get("source_type") != "gofile":
+            _d_ext = str(_fdoc_sub["external_url"]).strip()
+            if _d_ext.startswith(("http://", "https://")):
+                _sub_urls.append(_d_ext)
+    except Exception:
+        pass
+
+    proc = None
+    stdout = b""
+    try:
+        async with _SUB_SEM:
+            for _cand_url in _sub_urls:
+                cmd = [
+                    "ffmpeg", "-nostdin", "-loglevel", "error", "-threads", "1",
+                    "-user_agent", "Mozilla/5.0",
+                    "-probesize", "10000000", "-analyzeduration", "6000000",
+                    "-seekable", "1", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "2",
+                    "-i", _cand_url,
+                    "-vn", "-an", "-dn",
+                    "-map", f"0:s:{track_idx}",
+                    "-c:s", "webvtt",
+                    "-f", "webvtt",
+                    "pipe:1",
+                ]
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=90.0)
+                if proc.returncode == 0 and stdout:
+                    break
+        if not proc or proc.returncode != 0 or not stdout:
             raise HTTPException(status_code=404, detail="Subtitle track unavailable")
         vtt_text = stdout.decode("utf-8", errors="replace")
         if "WEBVTT" not in vtt_text[:32]:
@@ -1828,7 +1914,21 @@ async def api_subtitle_vtt(short_code: str, track_idx: int, request: Request, of
         hdrs = cdn_headers(max_age=86400, s_maxage=86400) if offset_val <= 0.05 else {"Cache-Control": "no-store, no-transform", "Access-Control-Allow-Origin": "*"}
         return Response(content=out_vtt, media_type="text/vtt; charset=utf-8", headers=hdrs)
     except asyncio.TimeoutError:
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+                await proc.wait()
+            except Exception:
+                pass
         raise HTTPException(status_code=504, detail="Subtitle extraction timed out")
+    except BaseException:
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+                await proc.wait()
+            except Exception:
+                pass
+        raise
 
 
 @app.get("/api/main-stream/{short_code}")
@@ -1909,6 +2009,7 @@ async def api_main_stream(
     _is_seek = start > 0.5
     cmd = [
         "ffmpeg", "-nostdin", "-loglevel", "error",
+        "-threads", "2" if needs_video_transcode else "1",
         "-probesize", "262144" if _is_seek else "524288",
         "-analyzeduration", "300000" if _is_seek else "600000",
         "-fflags", "+genpts+discardcorrupt+nobuffer+fastseek",
@@ -1950,35 +2051,40 @@ async def api_main_stream(
         "pipe:1",
     ]
 
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-    )
+    _sem = _TRANSCODE_SEM if needs_video_transcode else _REMUX_SEM
 
     async def _gen():
         chunk_idx = 0
-        try:
-            while True:
-                if await request.is_disconnected():
-                    break
-                # Flush tiny 32KB chunks first for sub-second first frame, then 128KB steady-state
-                read_sz = 16384 if chunk_idx < 24 else 131072
-                chunk = await proc.stdout.read(read_sz)
-                if not chunk:
-                    break
-                chunk_idx += 1
-                yield chunk
-        finally:
-            if proc.returncode is None:
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
-                try:
-                    await proc.wait()
-                except Exception:
-                    pass
+        proc = None
+        async with _sem:
+            if await request.is_disconnected():
+                return
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            try:
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    # Flush tiny 16KB chunks first for sub-second first frame, then 128KB steady-state
+                    read_sz = 16384 if chunk_idx < 24 else 131072
+                    chunk = await proc.stdout.read(read_sz)
+                    if not chunk:
+                        break
+                    chunk_idx += 1
+                    yield chunk
+            finally:
+                if proc is not None and proc.returncode is None:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                    try:
+                        await proc.wait()
+                    except Exception:
+                        pass
 
     headers = {
         "Cache-Control": "no-store, no-transform",

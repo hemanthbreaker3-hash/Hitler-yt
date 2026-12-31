@@ -482,6 +482,162 @@ function pickTmdbEnImage(items, fallback = '') {
 
 /** Fill missing or non-English landscape backdrop_path from TMDB for existing catalog pages (throttled). */
 let _backdropBackfillAt = 0;
+function extractTitleAndYear(rawTitle, releaseDate) {
+  const text = String(rawTitle || '').trim();
+  let year = null;
+  const ym = text.match(/[\(\[]\s*((?:19|20)\d{2})\s*[\)\]]/);
+  if (ym) {
+    year = parseInt(ym[1], 10);
+  } else if (releaseDate) {
+    const rm = String(releaseDate).match(/((?:19|20)\d{2})/);
+    if (rm) year = parseInt(rm[1], 10);
+  }
+  let clean = text.replace(/\s*[\(\[]\s*(?:19|20)\d{2}\s*[\)\]]/g, '');
+  clean = clean.replace(
+    /\s*[\(\[]\s*(?:4k|2160p|1080p|720p|480p|hdrip|web-?dl|webrip|bluray|brrip|cam|dvdrip|telugu|hindi|tamil|malayalam|kannada|english|dual\s*audio|multi\s*audio|dubbed|subbed|uncut)\b[^\)\]]*[\)\]]/gi,
+    ''
+  );
+  clean = clean.replace(/\s+/g, ' ').replace(/^[\s\-:|]+|[\s\-:|]+$/g, '');
+  return { cleanTitle: clean || text, year };
+}
+
+function normTmdbTitle(s) {
+  return String(s || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/['’`]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function tmdbSimRatio(a, b) {
+  if (a === b) return 1.0;
+  const m = a.length, n = b.length;
+  if (!m || !n) return 0;
+  const prev = new Array(n + 1);
+  const curr = new Array(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= n; j++) prev[j] = curr[j];
+  }
+  const dist = prev[n];
+  return 1 - dist / Math.max(m, n);
+}
+
+function pickExactTmdbMatch(results, queryTitle, preferredMediaType, targetYear) {
+  const qNorm = normTmdbTitle(queryTitle);
+  if (!qNorm) return null;
+  const qTokens = qNorm.split(' ');
+  const qCompact = qTokens.join('');
+  let best = null;
+  let bestScore = null;
+
+  for (const item of (Array.isArray(results) ? results : [])) {
+    if (!item || typeof item !== 'object') continue;
+    const mt = String(item.media_type || preferredMediaType || '').toLowerCase();
+    if (mt && mt !== 'movie' && mt !== 'tv') continue;
+    const candTitles = [item.title, item.name, item.original_title, item.original_name];
+    let tier = 0;
+    let sim = 0;
+    for (const ct of candTitles) {
+      const cNorm = normTmdbTitle(ct);
+      if (!cNorm) continue;
+      const cTokens = cNorm.split(' ');
+      const cCompact = cTokens.join('');
+      if (cNorm === qNorm) {
+        tier = Math.max(tier, 3);
+        sim = 1.0;
+        break;
+      }
+      if (cCompact === qCompact) {
+        tier = Math.max(tier, 2);
+        sim = Math.max(sim, 0.99);
+        continue;
+      }
+      // Almost-exact spelling variance ONLY when exact same word count (ZERO extra words)
+      if (cTokens.length === qTokens.length && qCompact.length >= 5) {
+        const r = tmdbSimRatio(qCompact, cCompact);
+        if (r >= 0.88) {
+          tier = Math.max(tier, 1);
+          sim = Math.max(sim, r);
+        }
+      }
+    }
+    if (tier === 0) continue;
+
+    const rd = String(item.release_date || item.first_air_date || '');
+    const candYear = /^\d{4}/.test(rd) ? parseInt(rd.slice(0, 4), 10) : null;
+    let yearScore = 0;
+    if (targetYear && candYear) {
+      const diff = Math.abs(candYear - targetYear);
+      if (diff === 0) yearScore = 3;
+      else if (diff === 1) yearScore = 2;
+    }
+    const mtScore = (preferredMediaType && mt === preferredMediaType) ? 1 : 0;
+    const hasBg = item.backdrop_path ? 1 : 0;
+    const hasPoster = item.poster_path ? 1 : 0;
+    const votes = Number(item.vote_count) || 0;
+    const pop = Number(item.popularity) || 0;
+    const score = [tier, yearScore, mtScore, hasBg, hasPoster, Math.round(sim * 10000), votes, pop];
+
+    if (!best) {
+      best = item;
+      bestScore = score;
+    } else {
+      for (let k = 0; k < score.length; k++) {
+        if (score[k] !== bestScore[k]) {
+          if (score[k] > bestScore[k]) { best = item; bestScore = score; }
+          break;
+        }
+      }
+    }
+  }
+  return best;
+}
+
+async function searchExactTmdbByTitle(tmdbKey, rawTitle, preferredMediaType, releaseDate, timeoutMs) {
+  const { cleanTitle, year: targetYear } = extractTitleAndYear(rawTitle, releaseDate);
+  if (!cleanTitle) return null;
+  const mt = /^(tv|series|web-series)$/i.test(String(preferredMediaType || '')) ? 'tv' : 'movie';
+  const endpoints = [];
+  if (targetYear) endpoints.push([mt, true]);
+  endpoints.push([mt, false]);
+  endpoints.push(['multi', false]);
+
+  for (const [ep, useYear] of endpoints) {
+    try {
+      const u = new URL('https://api.themoviedb.org/3/search/' + ep);
+      u.searchParams.set('api_key', tmdbKey);
+      u.searchParams.set('query', cleanTitle);
+      u.searchParams.set('language', 'en-US');
+      u.searchParams.set('include_adult', 'false');
+      if (useYear && targetYear) {
+        u.searchParams.set(ep === 'movie' ? 'year' : 'first_air_date_year', String(targetYear));
+      }
+      const sr = await fetch(u.toString(), { signal: AbortSignal.timeout(timeoutMs || 8000) });
+      if (!sr.ok) continue;
+      const sj = await sr.json();
+      const rawRes = Array.isArray(sj.results) ? sj.results : [];
+      if (ep !== 'multi') {
+        for (const item of rawRes) {
+          if (item && typeof item === 'object' && !item.media_type) item.media_type = ep;
+        }
+      }
+      const hit = pickExactTmdbMatch(rawRes, cleanTitle, mt, targetYear);
+      if (hit) return hit;
+    } catch (_) {}
+  }
+  return null;
+}
+
 async function ensureTmdbBackdrops(db, tmdbKeyOverride) {
   const now = Date.now();
   if (now - _backdropBackfillAt < 10 * 60 * 1000) return; // at most every 10 minutes
@@ -504,7 +660,7 @@ async function ensureTmdbBackdrops(db, tmdbKeyOverride) {
           { backdrop_lang_en_v2: { $ne: true } },
         ],
       },
-      { projection: { slug: 1, tmdb_id: 1, media_type: 1, title: 1, poster_path: 1 } }
+      { projection: { slug: 1, tmdb_id: 1, media_type: 1, title: 1, poster_path: 1, release_date: 1 } }
     ).limit(100).toArray();
     if (!missing.length) return;
     for (const row of missing) {
@@ -529,17 +685,8 @@ async function ensureTmdbBackdrops(db, tmdbKeyOverride) {
           }
           if (r.ok) data = await r.json();
         } else if (rawTitle) {
-          const cleanTitle = rawTitle.replace(/\s*[\(\[](?:19|20)\d{2}[\)\]]/g, '').trim();
-          const sr = await fetch(
-            'https://api.themoviedb.org/3/search/multi?api_key=' + encodeURIComponent(tmdbKey) + '&query=' + encodeURIComponent(cleanTitle || rawTitle) + '&language=en-US',
-            { signal: AbortSignal.timeout(8000) }
-          );
-          if (sr.ok) {
-            const sj = await sr.json();
-            const results = (Array.isArray(sj.results) ? sj.results : []).filter(x => x && (x.media_type === 'movie' || x.media_type === 'tv'));
-            const hit = results.find(x => x.backdrop_path) || results[0];
-            if (hit) { data = hit; tid = hit.id; }
-          }
+          const hit = await searchExactTmdbByTitle(tmdbKey, rawTitle, mediaType, row.release_date || '', 8000);
+          if (hit) { data = hit; tid = hit.id; }
         }
         if (!data) continue;
         let backdrop = data.backdrop_path || '';
@@ -7848,19 +7995,10 @@ export default async function handler(req, res) {
             }
             if (r.ok) data = await r.json();
           } else if (titleParam) {
-            const cleanTitle = titleParam.replace(/\s*[\(\[](?:19|20)\d{2}[\)\]]/g, '').trim();
-            const sr = await fetch(
-              'https://api.themoviedb.org/3/search/multi?api_key=' + encodeURIComponent(tmdbKey) + '&query=' + encodeURIComponent(cleanTitle || titleParam) + '&language=en-US',
-              { signal: AbortSignal.timeout(10000) }
-            );
-            if (sr.ok) {
-              const sj = await sr.json();
-              const results = (Array.isArray(sj.results) ? sj.results : []).filter(x => x && (x.media_type === 'movie' || x.media_type === 'tv'));
-              const hit = results.find(x => x.backdrop_path) || results[0];
-              if (hit) { data = hit; resolvedId = hit.id || null; }
-            }
+            const hit = await searchExactTmdbByTitle(tmdbKey, titleParam, mediaType, '', 10000);
+            if (hit) { data = hit; resolvedId = hit.id || null; }
           }
-          if (!data) return json(res, 502, { error: 'TMDB fetch failed' });
+          if (!data) return json(res, 200, { backdrop_path: '', poster_path: '', tmdb_id: null });
           let backdrop = data.backdrop_path || '';
           let poster = data.poster_path || '';
           try {

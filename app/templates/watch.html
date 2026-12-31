@@ -10942,6 +10942,11 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     if (typeof STREAM_URL === 'string' && STREAM_URL) return STREAM_URL;
     return '';
   }
+  function getSubVttUrl(sc, subIdx) {
+    var code = sc || getShortCodeSafe();
+    if (!code) return '';
+    return getPlayBase() + '/api/sub/' + encodeURIComponent(code) + '/' + encodeURIComponent(String(subIdx)) + '.vtt';
+  }
   function getDirectMimeType(urlOrSc) {
     var u = /^https?:\/\//i.test(String(urlOrSc || '')) || String(urlOrSc || '').charAt(0) === '/'
       ? String(urlOrSc)
@@ -11000,9 +11005,20 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
   }
   function fetchTrackListFor(sc, onData) {
     if (!sc) return;
-    fetch('/api/tracks/' + encodeURIComponent(sc))
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (info) { if (info) onData(info); })
+    var base = getPlayBase();
+    var primaryUrl = (base ? base : '') + '/api/tracks/' + encodeURIComponent(sc);
+    fetch(primaryUrl)
+      .then(function (r) {
+        if (r.ok) return r.json();
+        if (base) return fetch('/api/tracks/' + encodeURIComponent(sc)).then(function (r2) { return r2.ok ? r2.json() : null; });
+        return null;
+      })
+      .then(function (info) {
+        if (!info) return;
+        var d = Number(info.duration || 0);
+        if (isFinite(d) && d > 1) window.__v206KnownDuration = d;
+        onData(info);
+      })
       .catch(function () {});
   }
   function mapTracksFromInfo(info, activeAudioIdx) {
@@ -11156,7 +11172,11 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     },
     set currentTime(val) { seekServer2Exact(val); },
     seek: function (val) { seekServer2Exact(val); return Promise.resolve(); },
-    get duration() { var d = vjsPlayer ? Number(vjsPlayer.duration()) : 0; return (isFinite(d) && d > 0) ? d : 0; },
+    get duration() {
+      var d = vjsPlayer ? Number(vjsPlayer.duration()) : 0;
+      var kd = Number(window.__v206KnownDuration || 0);
+      return (isFinite(d) && d > 0) ? d : (isFinite(kd) && kd > 0 ? kd : 0);
+    },
     get volume() { return vjsPlayer ? Number(vjsPlayer.volume()) : 1; },
     set volume(val) { if (vjsPlayer) try { vjsPlayer.volume(Math.max(0, Math.min(1, Number(val)))); } catch (_) {} },
     get muted() { return vjsPlayer ? !!vjsPlayer.muted() : false; },
@@ -11198,7 +11218,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
   var vjsHub = makeListenerHub(vjsAdapter);
   window.__vjsMediaAdapter = vjsAdapter;
 
-  function applyServer2Subtitle(sc, subIdx) {
+  function applyServer2Subtitle(sc, subIdx, silent) {
     vjsSubIdx = (subIdx == null || subIdx < 0) ? -1 : Number(subIdx);
     if (!vjsPlayer) return;
     try {
@@ -11212,11 +11232,18 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
           kind: 'subtitles',
           label: (matched && matched.label) || ('Subtitle ' + (vjsSubIdx + 1)),
           language: (matched && matched.language) || 'en',
-          src: getPlayBase() + '/api/sub/' + encodeURIComponent(sc) + '/' + vjsSubIdx + '.vtt',
+          src: getSubVttUrl(sc, vjsSubIdx),
           default: true
         }, false);
-        if (trackEl && trackEl.track) trackEl.track.mode = 'showing';
-        if (typeof showToast === 'function') showToast('Subtitles: ' + ((matched && matched.label) || ('Track ' + (vjsSubIdx + 1))));
+        if (trackEl) {
+          if (trackEl.track) trackEl.track.mode = 'showing';
+          if (typeof trackEl.addEventListener === 'function') {
+            trackEl.addEventListener('load', function () {
+              try { if (trackEl.track) trackEl.track.mode = 'showing'; } catch (_) {}
+            }, { once: true });
+          }
+        }
+        if (!silent && typeof showToast === 'function') showToast('Subtitles: ' + ((matched && matched.label) || ('Track ' + (vjsSubIdx + 1))));
       }
       if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
     } catch (_) {}
@@ -11476,7 +11503,8 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     get duration() {
       var el = getVdsEl(); var v = getVdsInnerVideo();
       var d = Number((el && el.duration) || (v && v.duration) || 0);
-      return (isFinite(d) && d > 0) ? d : 0;
+      var kd = Number(window.__v206KnownDuration || 0);
+      return (isFinite(d) && d > 0) ? d : (isFinite(kd) && kd > 0 ? kd : 0);
     },
     get volume() {
       var el = getVdsEl(); var v = getVdsInnerVideo();
@@ -11554,7 +11582,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
   var vdsHub = makeListenerHub(vdsAdapter);
   window.__vdsMediaAdapter = vdsAdapter;
 
-  function applyServer3Subtitle(sc, subIdx) {
+  function applyServer3Subtitle(sc, subIdx, silent) {
     vdsSubIdx = (subIdx == null || subIdx < 0) ? -1 : Number(subIdx);
     var el = getVdsEl();
     if (!el) return;
@@ -11563,15 +11591,16 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       if (vdsSubIdx >= 0 && sc && el.textTracks && typeof el.textTracks.add === 'function') {
         var matched = vdsSubTracks.find(function (t) { return Number(t.id) === vdsSubIdx; });
         el.textTracks.add({
-          src: getPlayBase() + '/api/sub/' + encodeURIComponent(sc) + '/' + vdsSubIdx + '.vtt',
+          src: getSubVttUrl(sc, vdsSubIdx),
           kind: 'subtitles',
           type: 'vtt',
           label: (matched && matched.label) || ('Subtitle ' + (vdsSubIdx + 1)),
           language: (matched && matched.language) || 'en',
           default: true
         });
-        if (el.textTracks[0]) el.textTracks[0].mode = 'showing';
-        if (typeof showToast === 'function') showToast('Subtitles: ' + ((matched && matched.label) || ('Track ' + (vdsSubIdx + 1))));
+        var lastT = el.textTracks.length ? el.textTracks[el.textTracks.length - 1] : el.textTracks[0];
+        if (lastT) lastT.mode = 'showing';
+        if (!silent && typeof showToast === 'function') showToast('Subtitles: ' + ((matched && matched.label) || ('Track ' + (vdsSubIdx + 1))));
       }
       if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
     } catch (_) {}
@@ -11795,7 +11824,8 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     get duration() {
       var m = getPlyrMediaEl();
       var d = Number((plyrPlayer && plyrPlayer.duration) || (m && m.duration) || 0);
-      return (isFinite(d) && d > 0) ? d : 0;
+      var kd = Number(window.__v206KnownDuration || 0);
+      return (isFinite(d) && d > 0) ? d : (isFinite(kd) && kd > 0 ? kd : 0);
     },
     get volume() { return plyrPlayer ? Number(plyrPlayer.volume) : 1; },
     set volume(val) { if (plyrPlayer) try { plyrPlayer.volume = Math.max(0, Math.min(1, Number(val))); } catch (_) {} },
@@ -11838,7 +11868,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
   var plyrHub = makeListenerHub(plyrAdapter);
   window.__plyrMediaAdapter = plyrAdapter;
 
-  function applyServer4Subtitle(sc, subIdx) {
+  function applyServer4Subtitle(sc, subIdx, silent) {
     plyrSubIdx = (subIdx == null || subIdx < 0) ? -1 : Number(subIdx);
     var m = getPlyrMediaEl();
     if (!m) return;
@@ -11856,12 +11886,18 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       tr.kind = 'subtitles';
       tr.label = (matched && matched.label) || ('Subtitle ' + (plyrSubIdx + 1));
       tr.srclang = (matched && matched.language) || 'en';
-      tr.src = getPlayBase() + '/api/sub/' + encodeURIComponent(sc) + '/' + plyrSubIdx + '.vtt';
+      tr.src = getSubVttUrl(sc, plyrSubIdx);
       tr.default = true;
+      tr.addEventListener('load', function () {
+        try {
+          if (tr.track) tr.track.mode = 'showing';
+          if (plyrPlayer) plyrPlayer.toggleCaptions(true);
+        } catch (_) {}
+      }, { once: true });
       m.appendChild(tr);
       if (tr.track) tr.track.mode = 'showing';
       if (plyrPlayer) try { plyrPlayer.toggleCaptions(true); } catch (_) {}
-      if (typeof showToast === 'function') showToast('Subtitles: ' + tr.label);
+      if (!silent && typeof showToast === 'function') showToast('Subtitles: ' + tr.label);
       if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
     } catch (_) {}
   }

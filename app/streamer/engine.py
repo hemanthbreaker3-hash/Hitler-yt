@@ -25,9 +25,9 @@ logger = logging.getLogger(__name__)
 
 TG_CHUNK = 1024 * 1024
 DEFAULT_CHUNK = 4 * TG_CHUNK
-MAX_CONCURRENT_PER_CLIENT = 256
-MAX_PREFETCH_WINDOW = 96
-MAX_DOWNLOAD_PREFETCH_WINDOW = 256
+MAX_CONCURRENT_PER_CLIENT = 48
+MAX_PREFETCH_WINDOW = 16
+MAX_DOWNLOAD_PREFETCH_WINDOW = 32
 MEDIA_TARGET_CACHE_TTL = 1800
 
 # Maps (target_chat, target_msg, file_id) -> (list[(Client, msg)], expires_at, live_client_count)
@@ -37,8 +37,8 @@ _resolved_media_lock = asyncio.Lock()
 _resolution_locks: dict[tuple, asyncio.Lock] = {}
 
 # Short-lived in-memory LRU+TTL cache for 1 MiB Telegram chunks (accelerates instant playback start, seeks & 1DM/IDM downloads)
-_HOT_CHUNK_MAX_ITEMS = 512
-_HOT_CHUNK_TTL = 900.0
+_HOT_CHUNK_MAX_ITEMS = 96
+_HOT_CHUNK_TTL = 240.0
 _hot_chunk_cache: OrderedDict[tuple, tuple[bytes, float]] = OrderedDict()
 _hot_chunk_lock = asyncio.Lock()
 _hot_chunk_inflight: dict[tuple, asyncio.Future] = {}
@@ -711,7 +711,7 @@ async def media_streamer(
                     _fetch_chunk_resilient(cur_pairs_now, c_idx, best_idx, expected_full=False)
                 )
             # Schedule background lookahead AFTER requested seek chunks are in flight
-            prefetch_cnt = 24 if is_download else 12
+            prefetch_cnt = 8 if is_download else 4
             for p_off in range(1, prefetch_cnt + 1):
                 p_idx = last_c + p_off
                 p_best = _pick_fastest_pair_idx(cur_pairs, offset=p_off)
@@ -751,8 +751,8 @@ async def media_streamer(
     def _target_window() -> int:
         n_pairs = len(_current_pairs())
         if is_download:
-            return min(total_chunks, max(n_pairs * 10, 24), MAX_DOWNLOAD_PREFETCH_WINDOW)
-        return min(total_chunks, max(n_pairs * 8, 16), MAX_PREFETCH_WINDOW)
+            return min(total_chunks, max(n_pairs * 4, 8), MAX_DOWNLOAD_PREFETCH_WINDOW)
+        return min(total_chunks, max(n_pairs * 3, 6), MAX_PREFETCH_WINDOW)
 
     in_flight: dict[int, asyncio.Task] = {}
     next_to_schedule = first_chunk
@@ -961,7 +961,7 @@ async def get_streaming_response(
 def _build_ffmpeg_cmd(audio_track: int, force_aac: bool = True, start_time: float = 0.0, input_src: str = "pipe:0") -> list[str]:
     cmd = [
         "ffmpeg", "-hide_banner", "-loglevel", "error",
-        "-fflags", "+genpts+discardcorrupt", "-probesize", "4M", "-analyzeduration", "3000000", "-threads", "0",
+        "-fflags", "+genpts+discardcorrupt", "-probesize", "4M", "-analyzeduration", "3000000", "-threads", "2",
     ]
     if input_src != "pipe:0":
         cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "2"]
@@ -1174,7 +1174,7 @@ async def audio_aac_streamer(
     if audio_track < 0 or audio_track > 32:
         raise HTTPException(status_code=400, detail="Invalid audio track")
     cmd = [
-        "ffmpeg", "-hide_banner", "-loglevel", "error",
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-threads", "1",
         "-fflags", "+genpts+discardcorrupt", "-probesize", "5M", "-analyzeduration", "3000000",
         "-seekable", "1", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "2",
     ]
@@ -1268,7 +1268,7 @@ async def subtitle_streamer(
         bot_client=bot_client,
     )
     cmd = [
-        "ffmpeg", "-hide_banner", "-loglevel", "error",
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-threads", "1",
         "-i", "pipe:0",
         "-map", f"0:s:{sub_track}?",
         "-c:s", "webvtt", "-f", "webvtt", "pipe:1",
@@ -1497,3 +1497,36 @@ async def resolve_telegram_duration_fast(
             except Exception:
                 pass
     return 0.0
+
+
+async def cleanup_streamer_caches() -> dict:
+    """Evict expired hot chunks and stale media pool entries to keep VPS RAM lean."""
+    now_mono = time.monotonic()
+    removed_chunks = 0
+    async with _hot_chunk_lock:
+        expired = [k for k, (_, exp) in _hot_chunk_cache.items() if exp < now_mono]
+        for k in expired:
+            _hot_chunk_cache.pop(k, None)
+            removed_chunks += 1
+        while len(_hot_chunk_cache) > _HOT_CHUNK_MAX_ITEMS:
+            _hot_chunk_cache.popitem(last=False)
+            removed_chunks += 1
+    removed_pools = 0
+    try:
+        now_loop = asyncio.get_running_loop().time()
+        async with _resolved_media_lock:
+            exp_pools = [k for k, v in _resolved_media_pools.items() if len(v) >= 2 and v[1] < now_loop]
+            for k in exp_pools:
+                _resolved_media_pools.pop(k, None)
+                _resolution_locks.pop(k, None)
+                removed_pools += 1
+            if len(_resolved_media_pools) > 500:
+                for k in list(_resolved_media_pools.keys())[:150]:
+                    _resolved_media_pools.pop(k, None)
+                    _resolution_locks.pop(k, None)
+                    removed_pools += 1
+    except Exception:
+        pass
+    if len(_chat_usernames_cache) > 1000:
+        _chat_usernames_cache.clear()
+    return {"removed_chunks": removed_chunks, "removed_pools": removed_pools}

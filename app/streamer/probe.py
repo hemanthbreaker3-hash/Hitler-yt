@@ -11,6 +11,7 @@ import tempfile
 import traceback
 
 logger = logging.getLogger(__name__)
+_PROBE_SEM = asyncio.Semaphore(3)  # Cap concurrent ffprobe processes on VPS
 PROBE_DOWNLOAD_SIZE = 5 * 1024 * 1024
 
 
@@ -36,20 +37,25 @@ def _parse_tag_duration(val) -> float:
 async def probe_tracks_from_url(stream_url: str, fallback_duration: float = 0.0) -> dict:
     """Fast HTTP 206 Range-assisted ffprobe that reads head + tail (MP4 moov / MKV Cues) for exact full duration."""
     cmd = [
-        "ffprobe", "-v", "quiet",
+        "ffprobe", "-v", "quiet", "-threads", "1",
         "-print_format", "json",
         "-show_streams", "-show_format",
-        "-probesize", "5000000",
-        "-analyzeduration", "3000000",
+        "-probesize", "10000000",
+        "-analyzeduration", "6000000",
         "-seekable", "1",
     ]
     if str(stream_url).startswith(("http://", "https://")):
-        cmd += ["-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "2"]
+        cmd += [
+            "-user_agent", "Mozilla/5.0",
+            "-reconnect", "1", "-reconnect_streamed", "1",
+            "-reconnect_on_network_error", "1", "-reconnect_delay_max", "2",
+        ]
     cmd.append(stream_url)
     try:
-        result = await asyncio.to_thread(
-            subprocess.run, cmd, capture_output=True, timeout=25.0, check=False
-        )
+        async with _PROBE_SEM:
+            result = await asyncio.to_thread(
+                subprocess.run, cmd, capture_output=True, timeout=25.0, check=False
+            )
     except Exception as e:
         return {
             "video_tracks": [], "audio_tracks": [], "subtitle_tracks": [],
@@ -138,11 +144,12 @@ async def probe_tracks(client, message, file_size: int, local_stream_url: str | 
 
 
 async def _run_ffprobe(file_path: str, fallback_duration: float = 0.0) -> dict:
-    cmd = ["ffprobe", "-v", "quiet", "-print_format", "json", "-show_streams", "-show_format", file_path]
+    cmd = ["ffprobe", "-v", "quiet", "-threads", "1", "-print_format", "json", "-show_streams", "-show_format", file_path]
     try:
-        result = await asyncio.to_thread(
-            subprocess.run, cmd, capture_output=True, timeout=30.0, check=False
-        )
+        async with _PROBE_SEM:
+            result = await asyncio.to_thread(
+                subprocess.run, cmd, capture_output=True, timeout=30.0, check=False
+            )
     except Exception as e:
         return {
             "video_tracks": [], "audio_tracks": [], "subtitle_tracks": [],
