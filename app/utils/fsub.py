@@ -10,7 +10,7 @@ from typing import Optional
 from cbgram.enums import ChatMemberStatus
 from cbgram.types import InlineKeyboardButton
 from cbgram.errors import UserNotParticipant, ChatAdminRequired, ChannelPrivate
-from app.utils.button_build import build_button, tg_bot_api_call
+from app.utils.button_build import build_button
 
 from app.database.connection import settings, db
 
@@ -154,78 +154,6 @@ def _get_fallback_client(client):
     return None
 
 
-
-def _extract_bot_tokens(client, fallback_client) -> list[str]:
-    tokens: list[str] = []
-    for cand in (
-        getattr(client, "_bot_api_token", None),
-        getattr(client, "bot_token", None),
-        getattr(fallback_client, "_bot_api_token", None),
-        getattr(fallback_client, "bot_token", None),
-        getattr(settings, "BOT_TOKEN", None),
-    ):
-        t = str(cand or "").strip()
-        if t and ":" in t and t not in tokens:
-            tokens.append(t)
-    return tokens
-
-
-async def _bot_api_check_member(bot_token: str, channel_id, user_id: int) -> str | None:
-    """Verify channel membership directly via official Telegram Bot API (zero MTProto peer-cache issues)."""
-    data = await tg_bot_api_call(
-        bot_token,
-        "getChatMember",
-        {"chat_id": channel_id, "user_id": int(user_id)},
-        http_method="GET",
-        timeout=10.0,
-    )
-    if data.get("ok"):
-        res = data.get("result") or {}
-        st = str(res.get("status") or "").lower()
-        if st in ("member", "administrator", "creator"):
-            return "active"
-        if st in ("kicked", "banned"):
-            return "banned"
-        if st == "restricted" and bool(res.get("is_member")):
-            return "active"
-        return "not_member"
-    desc = str(data.get("description") or "").lower()
-    if "user not found" in desc or "participant" in desc:
-        return "not_member"
-    return None
-
-
-async def _bot_api_resolve_chat_meta(bot_token: str, chat_id, join_mode: str = "direct") -> tuple[str | None, str | None]:
-    """Fetch chat title & invite link directly via official Telegram Bot API."""
-    d_chat = await tg_bot_api_call(bot_token, "getChat", {"chat_id": chat_id}, http_method="GET", timeout=10.0)
-    if not d_chat.get("ok"):
-        return None, None
-    chat = d_chat.get("result") or {}
-    raw_title = chat.get("title") or chat.get("first_name")
-    uname = chat.get("username")
-    title = str(raw_title).strip()[:40] if raw_title else (f"@{uname}" if uname else None)
-    link: str | None = None
-    if join_mode == "request":
-        d_inv = await tg_bot_api_call(
-            bot_token,
-            "createChatInviteLink",
-            {"chat_id": chat_id, "name": "FSUB_REQ", "creates_join_request": True},
-            timeout=10.0,
-        )
-        if d_inv.get("ok"):
-            link = str((d_inv.get("result") or {}).get("invite_link") or "") or None
-    if not link:
-        if uname:
-            link = f"https://t.me/{uname}"
-        elif chat.get("invite_link"):
-            link = str(chat["invite_link"])
-        else:
-            d_exp = await tg_bot_api_call(bot_token, "exportChatInviteLink", {"chat_id": chat_id}, timeout=10.0)
-            if d_exp.get("ok") and d_exp.get("result"):
-                link = str(d_exp["result"])
-    return title, link
-
-
 async def _check_single_channel_state(
     client,
     fallback_client,
@@ -238,25 +166,6 @@ async def _check_single_channel_state(
     Banned status always takes priority, even if the user previously submitted a join request.
     """
     is_not_member = False
-    # 1) Official Telegram Bot API getChatMember first (instant, immune to in_memory MTProto peer-cache misses)
-    for tok in _extract_bot_tokens(client, fallback_client):
-        try:
-            api_st = await _bot_api_check_member(tok, channel_id, user_id)
-            if api_st == "active":
-                return "active"
-            if api_st == "banned":
-                return "banned"
-            if api_st == "not_member":
-                is_not_member = True
-                break
-        except Exception:
-            continue
-    if is_not_member:
-        if join_mode == "request" and await has_pending_fsub_join_request(channel_id, user_id):
-            return "active"
-        return "missing"
-
-    # 2) Fallback to cbgram MTProto client
     for cli in (client, fallback_client):
         if cli is None:
             continue
@@ -378,20 +287,6 @@ async def _resolve_chat_meta(client, chat_id, join_mode: str = "direct") -> tupl
     title = f"Channel {chat_id}"
     link: Optional[str] = None
 
-    # 1) Official Telegram Bot API getChat / createChatInviteLink first
-    for tok in _extract_bot_tokens(client, fallback):
-        try:
-            api_title, api_link = await _bot_api_resolve_chat_meta(tok, chat_id, join_mode=join_mode)
-            if api_title:
-                title = api_title
-            if api_link:
-                link = api_link
-                _CHAT_META_CACHE[key] = (now, title, link, join_mode)
-                return title, link
-        except Exception:
-            continue
-
-    # 2) Fallback to cbgram MTProto client
     for cli in (client, fallback):
         if cli is None:
             continue

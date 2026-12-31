@@ -499,35 +499,6 @@ async def search_page(
     )
 
 
-
-_CACHED_BOT_API_USERNAME: str = ""
-
-
-async def _resolve_fallback_bot_username() -> str:
-    global _CACHED_BOT_API_USERNAME
-    if _CACHED_BOT_API_USERNAME:
-        return _CACHED_BOT_API_USERNAME
-    try:
-        from app.streamer.manager import session_manager as _sm
-        bc = getattr(_sm, 'bot_client', None)
-        uname = getattr(getattr(bc, 'me', None), 'username', None)
-        if uname:
-            _CACHED_BOT_API_USERNAME = str(uname).strip().lstrip('@')
-            return _CACHED_BOT_API_USERNAME
-    except Exception:
-        pass
-    try:
-        from app.utils.button_build import tg_bot_api_call
-        if settings.BOT_TOKEN:
-            d = await tg_bot_api_call(settings.BOT_TOKEN, 'getMe', http_method='GET', timeout=6.0)
-            if d.get('ok') and isinstance(d.get('result'), dict) and d['result'].get('username'):
-                _CACHED_BOT_API_USERNAME = str(d['result']['username']).strip().lstrip('@')
-                return _CACHED_BOT_API_USERNAME
-    except Exception:
-        pass
-    return ""
-
-
 def build_telegram_groups_from_watch(groups: list | None, filestore_username: str | None) -> list[dict]:
     """
     Mirror Watch-box groups into one Telegram box.
@@ -547,8 +518,8 @@ def build_telegram_groups_from_watch(groups: list | None, filestore_username: st
         if not isinstance(g, dict):
             continue
         box = str(g.get('box') or 'watch').strip().lower()
-        # Include watch and download boxes so every file with a short_code gets a Get in Telegram button
-        if box not in ('watch', 'download', ''):
+        # Watch box only (legacy missing box counts as watch)
+        if box not in ('watch', ''):
             continue
         buttons_out = []
         seen_in_group: set[str] = set()
@@ -616,8 +587,6 @@ async def title_page(request: Request, slug: str):
         page['view_count'] = sum(int(row.get('access_count') or 0) for row in rows)
     settings_doc = await get_settings()
     fs_user = (settings_doc.get('filestore_bot_username') or '').strip().lstrip('@')
-    if not fs_user:
-        fs_user = await _resolve_fallback_bot_username()
     telegram_groups = build_telegram_groups_from_watch(page.get('groups') or [], fs_user) if fs_user else []
     return templates.TemplateResponse(
         request=request,

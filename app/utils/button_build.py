@@ -350,7 +350,7 @@ async def send_colored_message(
 
 
 def _pyrogram_md_to_html(text: str) -> str:
-    """Convert basic cbgram default markdown (**bold**, `code`) to Telegram HTML safely."""
+    """Convert basic Pyrogram default markdown (**bold**, `code`) to Telegram HTML safely."""
     escaped = html.escape(text or "")
     escaped = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", escaped, flags=re.S)
     escaped = re.sub(r"`([^`]+)`", r"<code>\1</code>", escaped)
@@ -405,79 +405,28 @@ class _BotApiMsgProxy:
         return await self._client.send_message(self.chat.id, text, reply_to_message_id=self.id, **kwargs)
 
 
-
-_TG_BOT_API_HTTP_CLIENT: httpx.AsyncClient | None = None
-
-
-def _get_tg_bot_api_client() -> httpx.AsyncClient:
-    global _TG_BOT_API_HTTP_CLIENT
-    if _TG_BOT_API_HTTP_CLIENT is None or _TG_BOT_API_HTTP_CLIENT.is_closed:
-        _TG_BOT_API_HTTP_CLIENT = httpx.AsyncClient(
-            timeout=httpx.Timeout(20.0, connect=8.0),
-            limits=httpx.Limits(max_connections=128, max_keepalive_connections=64, keepalive_expiry=60.0),
-            follow_redirects=True,
-        )
-    return _TG_BOT_API_HTTP_CLIENT
-
-
-async def tg_bot_api_call(
-    bot_token: str,
-    method: str,
-    payload: dict[str, Any] | None = None,
-    *,
-    http_method: str = "POST",
-    timeout: float = 20.0,
-) -> dict[str, Any]:
-    """Call official Telegram Bot API using a shared keep-alive HTTP pool with short FloodWait retry."""
-    tok = str(bot_token or "").strip()
-    if not tok:
-        return {"ok": False, "description": "Bot token missing"}
-    url = f"https://api.telegram.org/bot{tok}/{method}"
-    hc = _get_tg_bot_api_client()
-    for attempt in range(2):
-        try:
-            if http_method.upper() == "GET":
-                resp = await hc.get(url, params=payload or {}, timeout=timeout)
-            else:
-                resp = await hc.post(url, json=payload or {}, timeout=timeout)
-            data = resp.json()
-            if data.get("ok"):
-                return data
-            if resp.status_code == 429 and attempt == 0:
-                retry_after = int((data.get("parameters") or {}).get("retry_after") or 1)
-                if 0 < retry_after <= 5:
-                    import asyncio as _asyncio
-                    await _asyncio.sleep(retry_after)
-                    continue
-            return data
-        except Exception as exc:
-            if attempt == 0:
-                continue
-            return {"ok": False, "description": f"{type(exc).__name__}: {exc}"}
-    return {"ok": False, "description": "Telegram Bot API request failed"}
-
-
 def install_bot_api_colored_buttons(client: Any, bot_token: str) -> None:
     """Route InlineKeyboardMarkup messages through Telegram Bot API so native button colors always render."""
     if not client or not bot_token or getattr(client, "_colored_btn_installed", False):
         return
     client._colored_btn_installed = True
-    client._bot_api_token = bot_token
 
     orig_send_message = client.send_message
     orig_edit_text = client.edit_message_text
     orig_edit_markup = client.edit_message_reply_markup
     orig_copy_message = getattr(client, "copy_message", None)
-    orig_delete_messages = getattr(client, "delete_messages", None)
 
-    async def _post_bot_api(method: str, payload: dict[str, Any], inline_kb: list[list[dict[str, Any]]] | None = None) -> dict[str, Any]:
-        data = await tg_bot_api_call(bot_token, method, payload, timeout=18.0)
-        if not data.get("ok") and inline_kb and "style" in str(data.get("description") or "").lower():
-            for r in inline_kb:
-                for it in r:
-                    it.pop("style", None)
-            data = await tg_bot_api_call(bot_token, method, payload, timeout=18.0)
-        return data
+    async def _post_bot_api(method: str, payload: dict[str, Any], inline_kb: list[list[dict[str, Any]]]) -> dict[str, Any]:
+        async with httpx.AsyncClient(timeout=15.0) as hc:
+            resp = await hc.post(f"https://api.telegram.org/bot{bot_token}/{method}", json=payload)
+            data = resp.json()
+            if not data.get("ok") and inline_kb and "style" in str(data.get("description") or "").lower():
+                for r in inline_kb:
+                    for it in r:
+                        it.pop("style", None)
+                resp2 = await hc.post(f"https://api.telegram.org/bot{bot_token}/{method}", json=payload)
+                data = resp2.json()
+            return data
 
     async def _colored_send_message(chat_id, text, *args, reply_markup=None, parse_mode=None, disable_web_page_preview=None, reply_to_message_id=None, **kwargs):
         if _is_inline_markup(reply_markup) and not args and not kwargs.get("entities"):
@@ -573,30 +522,30 @@ def install_bot_api_colored_buttons(client: Any, bot_token: str) -> None:
     async def _colored_copy_message(chat_id, from_chat_id, message_id, caption=None, parse_mode=None, reply_markup=None, reply_to_message_id=None, **kwargs):
         if orig_copy_message is None:
             raise RuntimeError("copy_message is not available on this client")
-        if not kwargs.get("caption_entities"):
-            inline_kb = serialize_inline_keyboard(reply_markup) if _is_inline_markup(reply_markup) else None
-            payload: dict[str, Any] = {
-                "chat_id": chat_id,
-                "from_chat_id": from_chat_id,
-                "message_id": int(message_id),
-            }
+        if _is_inline_markup(reply_markup) and not kwargs.get("caption_entities"):
+            inline_kb = serialize_inline_keyboard(reply_markup)
             if inline_kb:
-                payload["reply_markup"] = {"inline_keyboard": inline_kb}
-            if caption is not None:
-                cap_txt, pm = _resolve_bot_api_parse_mode(str(caption), parse_mode)
-                payload["caption"] = cap_txt
-                if pm:
-                    payload["parse_mode"] = pm
-            if reply_to_message_id is not None:
-                payload["reply_parameters"] = {"message_id": int(reply_to_message_id)}
-            try:
-                data = await _post_bot_api("copyMessage", payload, inline_kb)
-                if data.get("ok"):
-                    res = data.get("result") or {}
-                    mid = res.get("message_id") if isinstance(res, dict) else None
-                    return _BotApiMsgProxy(client, bot_token, {"message_id": mid} if mid else {}, chat_id)
-            except Exception:
-                pass
+                payload: dict[str, Any] = {
+                    "chat_id": chat_id,
+                    "from_chat_id": from_chat_id,
+                    "message_id": int(message_id),
+                    "reply_markup": {"inline_keyboard": inline_kb},
+                }
+                if caption is not None:
+                    cap_txt, pm = _resolve_bot_api_parse_mode(str(caption), parse_mode)
+                    payload["caption"] = cap_txt
+                    if pm:
+                        payload["parse_mode"] = pm
+                if reply_to_message_id is not None:
+                    payload["reply_parameters"] = {"message_id": int(reply_to_message_id)}
+                try:
+                    data = await _post_bot_api("copyMessage", payload, inline_kb)
+                    if data.get("ok"):
+                        res = data.get("result") or {}
+                        mid = res.get("message_id") if isinstance(res, dict) else None
+                        return _BotApiMsgProxy(client, bot_token, {"message_id": mid} if mid else {}, chat_id)
+                except Exception:
+                    pass
         return await orig_copy_message(
             chat_id,
             from_chat_id,
@@ -613,18 +562,3 @@ def install_bot_api_colored_buttons(client: Any, bot_token: str) -> None:
     client.edit_message_reply_markup = _colored_edit_markup
     if orig_copy_message is not None:
         client.copy_message = _colored_copy_message
-    if orig_delete_messages is not None:
-        async def _bot_api_delete_messages(chat_id, message_ids, *args, **kwargs):
-            mids = [int(m) for m in (message_ids if isinstance(message_ids, (list, tuple, set)) else [message_ids]) if m]
-            if mids and not args:
-                try:
-                    if len(mids) == 1:
-                        d = await tg_bot_api_call(bot_token, "deleteMessage", {"chat_id": chat_id, "message_id": mids[0]}, timeout=10.0)
-                    else:
-                        d = await tg_bot_api_call(bot_token, "deleteMessages", {"chat_id": chat_id, "message_ids": mids[:100]}, timeout=10.0)
-                    if d.get("ok"):
-                        return True
-                except Exception:
-                    pass
-            return await orig_delete_messages(chat_id, message_ids, *args, **kwargs)
-        client.delete_messages = _bot_api_delete_messages

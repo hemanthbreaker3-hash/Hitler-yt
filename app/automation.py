@@ -1014,7 +1014,7 @@ def register_automation_handlers(
     get_public_base_url,
     admin_ids=None,
 ) -> None:
-    """Attach /automation command, callbacks, prompt listener, and channel monitor to cbgram bot."""
+    """Attach /automation command, callbacks, prompt listener, and channel monitor to Pyrogram bot."""
 
     @bot.on_message(filters.command("automation") & filters.private)
     async def cmd_automation(client, message):

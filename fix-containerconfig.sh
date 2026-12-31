@@ -31,7 +31,7 @@ mapfile -t OLD_WEB < <("${DOCKER[@]}" ps -aq \
   --filter "label=com.docker.compose.project=${PROJECT}" \
   --filter "label=com.docker.compose.service=web")
 
-if ((${#OLD_WEB[@]})); then
+if ((${#OLD_WEB[@])); then
   echo "Removing ${#OLD_WEB[@]} old web container(s): ${OLD_WEB[*]}"
   "${DOCKER[@]}" rm -f "${OLD_WEB[@]}"
 else

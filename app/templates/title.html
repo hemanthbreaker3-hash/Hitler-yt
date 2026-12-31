@@ -2,7 +2,7 @@
 {% block title %}{{ page.title }} · {{ BRANDING or 'HITLER YT' }}{% endblock %}
 {% block head %}
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-<link rel="preload" as="script" href="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js" crossorigin>
+<link rel="preload" as="script" href="https://cdn.jsdelivr.net/npm/movi-player@0.4.1/dist/element.global.js" crossorigin>
 <style>
   .detail{display:block;margin-top:12px}
   .meta{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
@@ -53,8 +53,7 @@
   .auto-open-banner .spinner{width:22px;height:22px;border-radius:50%;border:2.5px solid rgba(255,255,255,.2);border-top-color:var(--cyan);animation:title-spin .7s linear infinite}
   @keyframes title-spin{to{transform:rotate(360deg)}}
   .auto-open-banner a{color:var(--cyan);font-weight:700;margin-left:auto}
-  .hero-poster{width:100%;border-radius:18px;border:1px solid rgba(255,255,255,.16);box-shadow:0 22px 54px rgba(0,0,0,.68),0 0 32px rgba(255,144,0,.14);transition:transform .3s cubic-bezier(.22,1,.36,1)}
-  .hero-poster:hover{transform:translateY(-3px) scale(1.015)}
+  .hero-poster{width:100%;border-radius:16px;border:1px solid var(--line-strong);box-shadow:var(--shadow)}
   .hero-eyebrow{color:var(--cyan);font-weight:800;font-size:11px;letter-spacing:.16em;text-transform:uppercase;margin-bottom:8px;font-family:var(--font-display)}
   .hero-h1{font-family:var(--font-display);font-size:clamp(1.4rem,4.2vw,2.55rem);line-height:1.1;margin:0 0 12px;color:#fff;letter-spacing:.01em}
   .hero-detail{display:grid;grid-template-columns:minmax(140px,195px) 1fr;gap:26px;align-items:end}
