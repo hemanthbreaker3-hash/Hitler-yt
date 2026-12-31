@@ -2237,7 +2237,7 @@
   <div class="p4u-stage v175-mode-custom" id="playerWrapper">
       {% if _bg %}<div class="p4u-backdrop" style="background-image:url('{{ _bg }}')"></div>{% endif %}
       <img id="p4uFramePreview" class="p4u-frame-preview" src="{{ _bg or '/static/images/poster.jpg' }}" alt="" aria-hidden="true">
-            <movi-player id="moviPlayer" playsinline webkit-playsinline x5-playsinline preload="auto" resumekey="{{ file.short_code }}"></movi-player>
+            <movi-player id="moviPlayer" sw="auto" noerrorscreen nohotkeys playsinline webkit-playsinline x5-playsinline preload="auto"></movi-player>
       <div id="vjsServer2Wrap" aria-hidden="true">
         <video id="vjsServer2Video" class="video-js" playsinline webkit-playsinline x5-playsinline preload="auto"></video>
       </div>
@@ -3361,23 +3361,21 @@ function bindPlayerEvents(el) {
   el.addEventListener('canplaythrough', () => { if (el === activeEl()) { isBuffering = false; cancelSpinShow(); } });
   el.addEventListener('timeupdate', () => { if (el === activeEl()) { const ct = Number(el.currentTime) || 0; if (Math.abs(ct - lastTimeVal) > 0.1) { if (Math.abs(ct - lastTimeVal) > 0.5) stallRetries = 0; lastTimeVal = ct; lastProgressAt = Date.now(); isBuffering = false; cancelSpinShow(); }  } });
   /* v203: Ensure Movi Player error overlay + Retry button are never blocked by controls overlay */
-  (function fixMoviErrorOverlay() {
-    try {
-      const sr = el.shadowRoot;
-      if (sr && !sr.getElementById('v203-err-fix')) {
-        const st = document.createElement('style');
-        st.id = 'v203-err-fix';
-        st.textContent = [
-          '.movi-error-overlay, [class*="error-overlay"], [class*="error-screen"], [class*="movi-error"] {',
-          '  z-index: 9999 !important; pointer-events: auto !important;',
-          '}',
-          '.movi-error-overlay button, [class*="error"] button { pointer-events: auto !important; cursor: pointer !important; position: relative !important; z-index: 10000 !important; }',
-          '.movi-controls-overlay { pointer-events: none !important; }',
-          '.movi-controls-overlay button, .movi-controls-overlay input, .movi-controls-overlay [role="slider"], .movi-controls-overlay [class*="bar"], .movi-controls-overlay [class*="control"] { pointer-events: auto !important; }'
-        ].join('\n');
-        sr.appendChild(st);
-      }
-    } catch (_) {}
+  (function hideMoviInternalUI() {
+    const applyHide = () => {
+      try {
+        const sr = el.shadowRoot;
+        if (sr && !sr.getElementById('v203-err-fix')) {
+          const st = document.createElement('style');
+          st.id = 'v203-err-fix';
+          st.textContent = ".movi-controls-container,.movi-controls-bar,.movi-controls-overlay,.movi-center-play,.movi-center-controls,.movi-overlay-controls,.movi-top-bar,.movi-title-bar,.movi-error-overlay,.movi-error-screen,[class*='error-overlay'],[class*='error-screen'],[class*='movi-error'],.movi-loading,.movi-spinner,.movi-buffer,.movi-buffering,[class*='loading'],[class*='spinner'],[class*='buffer'],.movi-toast,[class*='toast'],.movi-context-menu,[class*='context-menu'],.movi-badge,.movi-watermark{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;}";
+          sr.appendChild(st);
+        }
+      } catch (_) {}
+    };
+    applyHide();
+    setTimeout(applyHide, 300);
+    setTimeout(applyHide, 1500);
   })();
   let _v203AutoRetries = 0;
   let _moviStallNudge = null;
@@ -3417,7 +3415,7 @@ function bindPlayerEvents(el) {
         if (el !== activeEl() || el.paused || el.ended) return;
         if (_moviStallReconnects < 3) {
           _moviStallReconnects += 1;
-          _reconnectMoviInPlace('Boosting Movi buffer…');
+          _reconnectMoviInPlace('Reconnecting stream…');
         }
       }, 9500);
     });
@@ -3634,11 +3632,21 @@ document.getElementById('pcSeekFwdBtn')?.addEventListener('click', (e) => {
   updateSpeedUI('1');
 })();
 
-document.getElementById('copyWatchLinkBtn')?.addEventListener('click', () => {
+document.getElementById('copyWatchLinkBtn')?.addEventListener('click', function () {
   copyTextSafe(location.href, 'Watch link copied!');
+  const orig = this.dataset.origLabel || this.textContent;
+  this.dataset.origLabel = orig;
+  this.textContent = '✓ Watch Link Copied!';
+  clearTimeout(this._copyT);
+  this._copyT = setTimeout(() => { this.textContent = orig; }, 2000);
 });
-document.getElementById('copyStreamUrlBtn')?.addEventListener('click', () => {
+document.getElementById('copyStreamUrlBtn')?.addEventListener('click', function () {
   copyTextSafe(STREAM_URL, 'Stream URL copied!');
+  const orig = this.dataset.origLabel || this.textContent;
+  this.dataset.origLabel = orig;
+  this.textContent = '✓ Stream URL Copied!';
+  clearTimeout(this._copyT);
+  this._copyT = setTimeout(() => { this.textContent = orig; }, 2000);
 });
 
 // Keyboard shortcuts (Play/Pause, Backward/Forward, Volume Up/Down, Mute, Fullscreen, Prev/Next)
@@ -7948,19 +7956,7 @@ window.__bootMoviPlayer();
         }
       `;
     } else {
-      st.textContent = `
-        .movi-controls-container,
-        .movi-controls-bar,
-        .movi-center-play,
-        .movi-center-controls,
-        .movi-overlay-controls,
-        .movi-top-bar{
-          display:none!important;
-          opacity:0!important;
-          visibility:hidden!important;
-          pointer-events:none!important;
-        }
-      `;
+      st.textContent = ".movi-controls-container,.movi-controls-bar,.movi-controls-overlay,.movi-center-play,.movi-center-controls,.movi-overlay-controls,.movi-top-bar,.movi-title-bar,.movi-error-overlay,.movi-error-screen,[class*='error-overlay'],[class*='error-screen'],[class*='movi-error'],.movi-loading,.movi-spinner,.movi-buffer,.movi-buffering,[class*='loading'],[class*='spinner'],[class*='buffer'],.movi-toast,[class*='toast'],.movi-context-menu,[class*='context-menu'],.movi-badge,.movi-watermark{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;}";
     }
   }
 
@@ -9734,23 +9730,18 @@ window.__bootMoviPlayer();
   } catch (_) {}
 
   /* Pure read-only buffering spinner driven directly by movi-player events (zero forced seeks/fallbacks) */
-  (function initMoviEventSpinner() {
+  (function initUnifiedEventSpinner() {
     const wrap = document.getElementById('playerWrapper');
     const pill = document.getElementById('v205BufPill');
     const mp = document.getElementById('moviPlayer');
     if (!wrap || !pill || !mp) return;
+    const isS1 = () => !(wrap.classList.contains('server-2-active'));
     const show = () => { wrap.classList.add('is-buffering'); pill.classList.add('on'); };
     const hide = () => { wrap.classList.remove('is-buffering'); pill.classList.remove('on'); };
-    mp.addEventListener('waiting', show);
-    mp.addEventListener('stalled', show);
-    mp.addEventListener('seeking', show);
-    mp.addEventListener('playing', hide);
-    mp.addEventListener('canplay', hide);
-    mp.addEventListener('seeked', hide);
-    mp.addEventListener('loadeddata', hide);
-    mp.addEventListener('pause', hide);
-    mp.addEventListener('ended', hide);
-    mp.addEventListener('timeupdate', () => { if (!mp.paused && (mp.currentTime || 0) > 0.1) hide(); });
+    window.__setPlayerBuffering = (on) => { if (on) show(); else hide(); };
+    ['waiting', 'stalled', 'seeking'].forEach((ev) => mp.addEventListener(ev, () => { if (isS1()) show(); }));
+    ['playing', 'canplay', 'seeked', 'loadeddata', 'pause', 'ended'].forEach((ev) => mp.addEventListener(ev, () => { if (isS1()) hide(); }));
+    mp.addEventListener('timeupdate', () => { if (isS1() && !mp.paused && (mp.currentTime || 0) > 0.1) hide(); });
   })();
 })();
 
@@ -10304,6 +10295,8 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
   #playerWrapper.server-2-active #vjsServer2Wrap {
     display: block !important;
   }
+  html, body { overflow-x: clip !important; max-width: 100% !important; }
+  #playerWrapper { overflow: hidden !important; }
   #playerWrapper.server-2-active movi-player#moviPlayer {
     display: none !important;
     visibility: hidden !important;
@@ -10520,6 +10513,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     }
   };
 
+  var vjsPendingAudioCode = '';
   function loadServer2Tracks(sc) {
     vjsAudioTracks = [];
     vjsSubTracks = [];
@@ -10529,6 +10523,22 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       .then(function (info) {
         if (!info || sc !== vjsCurSc) return;
         var aTracks = info.audio_tracks || [];
+        if (vjsPendingAudioCode && aTracks.length) {
+          var want = vjsPendingAudioCode.toLowerCase();
+          vjsPendingAudioCode = '';
+          var matchedA = aTracks.findIndex(function (tr) {
+            var lbl = ((tr.title || '') + ' ' + (tr.language || '') + ' ' + (tr.lang || '')).toLowerCase();
+            return lbl.indexOf(want) !== -1;
+          });
+          if (matchedA >= 0 && matchedA !== vjsAudioIdx) {
+            vjsAudioIdx = matchedA;
+            if (currentServer === 'server2' && vjsPlayer) {
+              var curPos = Number(vjsPlayer.currentTime() || 0);
+              loadServer2Stream(sc, curPos, vjsAudioIdx);
+              return;
+            }
+          }
+        }
         vjsAudioTracks = aTracks.map(function (tr, idx) {
           return {
             id: idx,
@@ -10559,19 +10569,23 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     if (vjsPlayer || !window.videojs) return vjsPlayer;
     var vidEl = document.getElementById('vjsServer2Video');
     if (!vidEl) return null;
+    var _isSafariVjs = !!(window.videojs && window.videojs.browser && window.videojs.browser.IS_SAFARI);
     vjsPlayer = window.videojs(vidEl, {
       controls: false,
       bigPlayButton: false,
       loadingSpinner: false,
       errorDisplay: false,
       textTrackSettings: false,
+      posterImage: false,
+      liveui: false,
       autoplay: false,
       preload: 'auto',
       fill: true,
+      userActions: { click: false, doubleClick: false, hotkeys: false },
       html5: {
         nativeTextTracks: false,
         vhs: {
-          overrideNative: true,
+          overrideNative: !_isSafariVjs,
           enableLowInitialPlaylist: false,
           smoothQualityChange: false
         },
@@ -10589,6 +10603,10 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
         if (evName === 'play' || evName === 'playing' || evName === 'pause' || evName === 'ended') {
           if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
           if (typeof window.__syncCenterPlayState === 'function') window.__syncCenterPlayState();
+        }
+        if (typeof window.__setPlayerBuffering === 'function') {
+          if (evName === 'waiting' || evName === 'stalled' || evName === 'seeking') window.__setPlayerBuffering(true);
+          else if (evName === 'playing' || evName === 'canplay' || evName === 'seeked' || evName === 'loadeddata' || evName === 'pause' || evName === 'ended') window.__setPlayerBuffering(false);
         }
       });
     });
@@ -10726,22 +10744,28 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       try {
         var mp1 = document.getElementById('moviPlayer');
         if (mp1) {
-          // Preserve Server 1's currently selected audio track index when switching to Server 2
-          var s1Tracks = (mp1.player && typeof mp1.player.getAudioTracks === 'function')
-            ? mp1.player.getAudioTracks()
-            : (Array.isArray(mp1.audioTracks) ? mp1.audioTracks : []);
+          // Preserve Server 1's currently selected audio track index using official Movi-Player getAudioLangs() API first
+          var s1Tracks = (typeof mp1.getAudioLangs === 'function')
+            ? mp1.getAudioLangs()
+            : ((mp1.player && typeof mp1.player.getAudioTracks === 'function')
+              ? mp1.player.getAudioTracks()
+              : (Array.isArray(mp1.audioTracks) ? mp1.audioTracks : []));
           if (Array.isArray(s1Tracks) && s1Tracks.length) {
             var actIdx = s1Tracks.findIndex(function (t) { return !!(t && (t.selected || t.active || t.enabled)); });
             if (actIdx >= 0) savedAudioIdx = actIdx;
           } else {
             var codeEl = document.getElementById('v175AudioCode');
             var codeTxt = (codeEl && codeEl.textContent || '').trim().toLowerCase();
-            if (codeTxt && vjsAudioTracks.length) {
-              var mIdx = vjsAudioTracks.findIndex(function (t) {
-                var lbl = ((t.label || '') + ' ' + (t.language || '')).toLowerCase();
-                return lbl.indexOf(codeTxt) !== -1;
-              });
-              if (mIdx >= 0) savedAudioIdx = mIdx;
+            if (codeTxt && codeTxt !== 'aud') {
+              if (vjsAudioTracks.length) {
+                var mIdx = vjsAudioTracks.findIndex(function (t) {
+                  var lbl = ((t.label || '') + ' ' + (t.language || '')).toLowerCase();
+                  return lbl.indexOf(codeTxt) !== -1;
+                });
+                if (mIdx >= 0) savedAudioIdx = mIdx;
+              } else {
+                vjsPendingAudioCode = codeTxt;
+              }
             }
           }
           if (typeof mp1.pause === 'function') mp1.pause();
