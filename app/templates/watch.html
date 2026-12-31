@@ -2892,9 +2892,7 @@ window.__isNativeSingleMode = function() {
   try {
     var qsP = (new URLSearchParams(location.search).get('player') || '').toLowerCase();
     if (qsP === 'movi' || qsP === 'branding') return false;
-    if (qsP === 'shaka' || qsP === 'hls' || qsP === 'main') return true;
-    var saved = (localStorage.getItem('p4u_player_engine') || 'shaka').toLowerCase();
-    return !(saved === 'movi' || saved === 'branding');
+    return true;
   } catch (_) { return true; }
 };
 window.__getActivePlayerEl = function() { return document.getElementById('moviPlayer'); };
@@ -3358,6 +3356,9 @@ function bindPlayerEvents(el) {
       }, delayMs);
       return;
     }
+    if (typeof window.__autoEscalateToShaka === 'function' && window.__autoEscalateToShaka(Number(el.currentTime) || 0, 'movi_error')) {
+      return;
+    }
     showToast('Stream error — tap Retry to reload HITLER YT Player');
   });
   el.addEventListener('loadedmetadata', () => {
@@ -3643,20 +3644,7 @@ function renderSwitchMenu() {
     loadStreamOnActive(STREAM_URL, null, 'Reloading HITLER YT Player…');
   };
   swList.appendChild(reloadBtn);
-  [
-    ['shaka', '⚡ Switch to Shaka OTT (Google)'],
-    ['hls', '🎬 Switch to HLS.js OTT']
-  ].forEach(([engKey, engLbl]) => {
-    const eb = document.createElement('button');
-    eb.type = 'button';
-    eb.textContent = engLbl;
-    eb.onclick = (e) => {
-      e.stopPropagation();
-      swPop.classList.remove('open');
-      if (typeof window.__setPlayerEngine === 'function') window.__setPlayerEngine(engKey);
-    };
-    swList.appendChild(eb);
-  });
+
 }
 
 function toggleSwitchPop(e) {
@@ -10674,7 +10662,8 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     return 'shaka';
   }
   var qsEngine = new URLSearchParams(location.search).get('player');
-  var currentEngine = normalizeEngineName(qsEngine || localStorage.getItem(ENGINE_KEY) || 'shaka');
+  var currentEngine = normalizeEngineName(qsEngine || 'shaka');
+  var hybridEscalations = 0;
 
   // Strict language-only normalizer: strips codecs, channels, release tags, uploader names, brackets, etc.
   var LANG_DICT = {
@@ -11235,25 +11224,39 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       }, 1800);
       hardStallTimer = setTimeout(function () {
         if (vid.paused || vid.ended) return;
-        if (isHlsMode && softReloadCount < 4) {
+        if (isHlsMode && softReloadCount < 5) {
+          var posNow = getLogicalTime();
           if (shakaInst) {
             softReloadCount++;
             try {
-              var retried = (typeof shakaInst.retryStreaming === 'function') ? shakaInst.retryStreaming() : false;
-              if (!retried && activeHlsCtx && softReloadCount >= 2) {
-                loadHlsStream(activeHlsCtx.sc, activeHlsCtx.audioIdx, getLogicalTime(), activeHlsCtx.onFallback, activeHlsCtx.retriedLocal, activeHlsCtx.burnSub, false);
-              } else {
-                vid.play().catch(function () {});
+              if (softReloadCount === 1) {
+                var retried = (typeof shakaInst.retryStreaming === 'function') ? shakaInst.retryStreaming() : false;
+                if (!retried && activeHlsCtx) {
+                  loadHlsStream(activeHlsCtx.sc, activeHlsCtx.audioIdx, posNow, activeHlsCtx.onFallback, activeHlsCtx.retriedLocal, activeHlsCtx.burnSub, false);
+                } else {
+                  vid.play().catch(function () {});
+                }
+                if (typeof showHud === 'function') showHud('↻', 'Boosting stream…', null);
+              } else if (softReloadCount === 2 && activeHlsCtx && window.Hls && window.Hls.isSupported()) {
+                // Auto-boost Stage 2: seamless handoff Shaka -> HLS.js at exact timestamp
+                loadHlsStream(activeHlsCtx.sc, activeHlsCtx.audioIdx, posNow, activeHlsCtx.onFallback, activeHlsCtx.retriedLocal, activeHlsCtx.burnSub, true);
+                if (typeof showHud === 'function') showHud('⚡', 'Auto-boosting playback…', null);
+              } else if (typeof window.__autoEscalateToMovi === 'function') {
+                // Auto-boost Stage 3: seamless handoff -> Movi Player WASM/Direct at exact timestamp
+                window.__autoEscalateToMovi(posNow, 'shaka_stall');
               }
-              if (typeof showHud === 'function') showHud('↻', 'Buffering recovery…', null);
             } catch (_) {}
           } else if (hlsInst) {
             softReloadCount++;
             try {
-              var posNow = getLogicalTime();
-              hlsInst.startLoad(posNow > 0 ? posNow : -1);
-              vid.play().catch(function () {});
-              if (typeof showHud === 'function') showHud('↻', 'Buffering recovery…', null);
+              if (softReloadCount <= 2) {
+                hlsInst.startLoad(posNow > 0 ? posNow : -1);
+                vid.play().catch(function () {});
+                if (typeof showHud === 'function') showHud('↻', 'Boosting stream…', null);
+              } else if (typeof window.__autoEscalateToMovi === 'function') {
+                // Auto-boost Stage 3: seamless handoff HLS.js -> Movi Player at exact timestamp
+                window.__autoEscalateToMovi(posNow, 'hls_stall');
+              }
             } catch (_) {}
           }
         }
@@ -12176,25 +12179,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
               });
               qList.appendChild(sb);
             });
-            var engTitle = document.createElement('div');
-            engTitle.className = 'mp-menu-title';
-            engTitle.textContent = 'Player Engine';
-            qList.appendChild(engTitle);
-            [
-              ['shaka', 'Shaka OTT (Google)'],
-              ['hls', 'HLS.js OTT'],
-              ['movi', 'Movi Player (Direct Audio/Sub)']
-            ].forEach(function (pair) {
-              var eb = document.createElement('button');
-              eb.textContent = pair[1];
-              if (currentEngine === pair[0]) eb.classList.add('active');
-              eb.addEventListener('click', function (ev) {
-                ev.stopPropagation();
-                closeMenus(null);
-                if (typeof window.__setPlayerEngine === 'function') window.__setPlayerEngine(pair[0]);
-              });
-              qList.appendChild(eb);
-            });
+
           }, 0);
         });
       }
@@ -12230,6 +12215,10 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       var directBase = CDN_ORIGIN || ((typeof PLAY_ORIGIN === 'string' && PLAY_ORIGIN) ? PLAY_ORIGIN : '');
       var immediateUrl = directBase + '/stream/' + sc + '/video.mp4';
       function startDirectMp4Fallback() {
+        var curT = getLogicalTime() || (savedPos > 10 ? savedPos : 0);
+        if (typeof window.__autoEscalateToMovi === 'function' && window.__autoEscalateToMovi(curT, 'hls_fallback')) {
+          return;
+        }
         destroyHls();
         activeAudioIdx = -1;
         seekBaseOffset = 0;
@@ -12273,6 +12262,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       if (overrideSc || (!hlsInst && !shakaInst) || vid.dataset.hlsSc !== sc || vid.dataset.hlsEng !== currentEngine) {
         vid.dataset.hlsEng = currentEngine;
         vid.dataset.hlsSc = sc;
+        try { fetch('/api/prewarm/' + encodeURIComponent(sc), { method: 'POST', keepalive: true }).catch(function () {}); } catch (_) {}
         var startedHls = loadHlsStream(sc, initAudioIdx, savedPos > 10 ? savedPos : 0, startDirectMp4Fallback);
         if (startedHls && savedPos > 10) {
           resumeBar.querySelector('#mpResumeTxt').textContent = 'Resumed ' + fmt(savedPos);
@@ -12522,7 +12512,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     });
 
     if (isMainEngine) {
-      // Stop Movi Player completely so ZERO background download or ghost audio occurs
+      // Keep Movi Player warm in DOM but idle (zero duplicate video bandwidth) while Shaka/HLS.js plays
       try {
         var mpEl = document.getElementById('moviPlayer');
         if (mpEl) {
@@ -12534,7 +12524,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
         window.__startMainCustomPlayer(getShortCode(), resumeAt > 2 ? resumeAt : undefined);
       }
     } else {
-      // Movi Player mode: stop Shaka & HLS.js completely, then hand full playback/audio/subtitles to Movi Player!
+      // Movi Player active boost: pause Shaka/HLS.js cleanly, hand full playback/audio/subtitles to Movi Player at exact timestamp
       try {
         var mv = document.getElementById('mainCustomVideo');
         if (mv) { mv.pause(); mv.removeAttribute('src'); mv.load(); }
@@ -12542,8 +12532,9 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       } catch (_) {}
       try {
         if (!isBoot) {
-          if (typeof loadStreamOnActive === 'function' && typeof STREAM_URL === 'string' && STREAM_URL) {
-            loadStreamOnActive(STREAM_URL, resumeAt > 2 ? resumeAt : null, 'Switched to Movi Player');
+          var targetUrl = (typeof STREAM_URL === 'string' && STREAM_URL) ? STREAM_URL : ('/stream/' + getShortCode() + '/video.mp4');
+          if (typeof loadStreamOnActive === 'function' && targetUrl) {
+            loadStreamOnActive(targetUrl, resumeAt > 2 ? resumeAt : null, 'Auto-boosted stream');
           } else if (typeof window.__bootMoviPlayer === 'function') {
             window.__bootMoviPlayer();
           }
@@ -12552,29 +12543,52 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     }
   }
 
-  function injectSwitchPill() {
-    var host = document.querySelector('.p4u-ep-nav-row') || document.querySelector('.p4u-top-actions');
-    if (!host || document.getElementById('p4uEngineSwitch')) return;
-    var sw = document.createElement('div');
-    sw.id = 'p4uEngineSwitch';
-    sw.className = 'p4u-engine-switch';
-    sw.setAttribute('role', 'group');
-    sw.setAttribute('aria-label', 'Player Engine');
-    sw.innerHTML = ''
-      + '<button type="button" data-engine="shaka" title="Google Shaka Player OTT HLS">Shaka OTT</button>'
-      + '<button type="button" data-engine="hls" title="HLS.js OTT Player">HLS.js</button>'
-      + '<button type="button" data-engine="movi" title="Movi Player (Direct Audio & Subtitles)">Movi Player</button>';
-    host.insertBefore(sw, host.firstChild);
-    sw.querySelectorAll('button').forEach(function (b) {
-      b.addEventListener('click', function (e) {
-        e.stopPropagation();
-        applyEngine(b.getAttribute('data-engine'), false);
-      });
-    });
-  }
+  // Seamless zero-button automatic hybrid handoffs (Shaka OTT <-> HLS.js <-> Movi Player)
+  window.__autoEscalateToMovi = function (resumeSec, reason) {
+    try {
+      if (hybridEscalations >= 4 || currentEngine === 'movi') return false;
+      if (!document.getElementById('moviPlayer') || !window.customElements || !customElements.get('movi-player')) return false;
+      hybridEscalations++;
+      currentEngine = 'movi';
+      var stage = document.getElementById('playerWrapper');
+      if (stage) stage.classList.remove('engine-main');
+      var mv = document.getElementById('mainCustomVideo');
+      if (mv) { mv.pause(); mv.removeAttribute('src'); mv.load(); }
+      if (typeof window.__destroyMainStreamingEngines === 'function') window.__destroyMainStreamingEngines();
+      var targetUrl = (typeof STREAM_URL === 'string' && STREAM_URL) ? STREAM_URL : ('/stream/' + getShortCode() + '/video.mp4');
+      if (typeof loadStreamOnActive === 'function' && targetUrl) {
+        loadStreamOnActive(targetUrl, (isFinite(resumeSec) && resumeSec > 2) ? resumeSec : null, 'Stream boosted automatically');
+        return true;
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  };
+
+  window.__autoEscalateToShaka = function (resumeSec, reason) {
+    try {
+      if (hybridEscalations >= 4 || currentEngine === 'shaka') return false;
+      hybridEscalations++;
+      currentEngine = 'shaka';
+      var stage = document.getElementById('playerWrapper');
+      if (stage) stage.classList.add('engine-main');
+      var mpEl = document.getElementById('moviPlayer');
+      if (mpEl) {
+        if (typeof mpEl.pause === 'function') mpEl.pause();
+        mpEl.removeAttribute('src');
+      }
+      if (typeof window.__startMainCustomPlayer === 'function') {
+        window.__startMainCustomPlayer(getShortCode(), (isFinite(resumeSec) && resumeSec > 2) ? resumeSec : undefined);
+        return true;
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  };
 
   function boot() {
-    injectSwitchPill();
     applyEngine(currentEngine, true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
