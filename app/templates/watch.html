@@ -2250,7 +2250,7 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
           </a>
           <div class="p4u-titles">
-            <div class="p4u-title">{{ title_page.title if title_page else file.filename }}{% if _cur_group_name %} · {{ _cur_group_name }}{% endif %}</div>
+            {% set _base_disp_title = (title_page.title if title_page else file.filename) %}<div class="p4u-title">{{ _base_disp_title }}{% if _cur_group_name and _cur_group_name|trim|lower != _base_disp_title|trim|lower %} · {{ _cur_group_name }}{% endif %}</div>
             <div class="p4u-sub">{{ (file.file_size / (1024*1024))|round(2) }} MB · <span class="p4u-lang">{{ _cur_btn_name }}</span></div>
           </div>
         </div>
@@ -2366,30 +2366,52 @@
           margin: 0 !important;
         }
         #v175CustomBar .v175-seek-wrap {
-          padding: 5px 0 6px !important;
+          padding: 8px 6px !important;
           margin: 0 !important;
           width: 100% !important;
+          box-sizing: border-box !important;
           display: flex !important;
           align-items: center !important;
+          cursor: pointer !important;
         }
         #v175CustomBar .v175-seek-track {
-          height: 3px !important;
+          height: 4px !important;
           width: 100% !important;
           background: rgba(255,255,255,0.28) !important;
           border-radius: 999px !important;
           position: relative !important;
+          transition: height 0.14s ease !important;
+        }
+        #v175CustomBar .v175-seek-wrap:hover .v175-seek-track,
+        #v175CustomBar .v175-seek-wrap:active .v175-seek-track {
+          height: 6px !important;
+        }
+        #v175CustomBar .v175-seek-buf,
+        #v175CustomBar .v175-seek-fill {
+          position: absolute !important;
+          left: 0 !important;
+          top: 0 !important;
+          bottom: 0 !important;
+          height: 100% !important;
+          border-radius: 999px !important;
+          pointer-events: none !important;
         }
         #v175CustomBar .v175-seek-buf {
-          background: rgba(255,255,255,0.44) !important;
+          background: rgba(255,255,255,0.46) !important;
         }
         #v175CustomBar .v175-seek-fill {
-          background: #ff9000 !important;
+          background: linear-gradient(90deg, #ff9000, #ffb347) !important;
         }
         #v175CustomBar .v175-seek-thumb {
-          width: 10px !important;
-          height: 10px !important;
+          position: absolute !important;
+          top: 50% !important;
+          width: 12px !important;
+          height: 12px !important;
+          border-radius: 50% !important;
+          transform: translate(-50%, -50%) !important;
           background: #fff !important;
-          box-shadow: 0 0 6px rgba(0,0,0,0.65) !important;
+          box-shadow: 0 0 8px rgba(0,0,0,0.75) !important;
+          pointer-events: none !important;
         }
         #v175CustomBar .v175-row {
           display: flex !important;
@@ -2588,7 +2610,7 @@
           top: auto !important;
           left: auto !important;
           right: 10px !important;
-          bottom: 50px !important;
+          bottom: 66px !important;
           width: auto !important;
           min-width: 168px !important;
           max-width: min(290px, calc(100% - 20px)) !important;
@@ -2786,6 +2808,7 @@
         <button type="button" class="btn" id="copyWatchLinkBtn">Copy Watch Link</button>
         <button type="button" class="btn" id="copyStreamUrlBtn">Copy Stream URL</button>
       </div>
+      <div class="sdl-box" id="sdlBox" hidden>
         <div class="sdl-bar-track"><div class="sdl-bar-fill" id="sdlBarFill"></div></div>
         <div class="sdl-meta">
           <span id="sdlBytes">0 MB / 0 MB</span>
@@ -8547,6 +8570,7 @@ window.__bootMoviPlayer();
     offBtn.onclick = (e) => {
       e.stopPropagation();
       selectMoviSubtitleTrack(null);
+      if (typeof showToast === 'function') showToast('Subtitles: Off');
       setTimeout(() => { syncTrackButtonBadges(); renderSubMenu(); }, 80);
       closeAllV175Pops(null);
     };
@@ -8558,13 +8582,20 @@ window.__bootMoviPlayer();
       subList.appendChild(note);
       return;
     }
+    const _subLabelCounts = {};
+    const _subRawLabels = tracks.map((t, i) => labelForTrack(t, i, 'sub'));
+    _subRawLabels.forEach((l) => { _subLabelCounts[l] = (_subLabelCounts[l] || 0) + 1; });
+    const _subSeen = {};
     tracks.forEach((t, i) => {
       const trackId = (t.id !== undefined) ? t.id : t.index;
       const b = document.createElement('button');
       b.type = 'button';
-      const active = !!(activeSub && activeSub.id === t.id);
+      const active = !!(activeSub && String(activeSub.id) === String(t.id));
       b.className = 'v175-pop-item' + (active ? ' is-active' : '');
-      b.innerHTML = '<span>' + labelForTrack(t, i, 'sub') + '</span>' + (active ? '<span>✓</span>' : '');
+      const baseLbl = _subRawLabels[i];
+      _subSeen[baseLbl] = (_subSeen[baseLbl] || 0) + 1;
+      const dispLbl = _subLabelCounts[baseLbl] > 1 ? (baseLbl + ' #' + _subSeen[baseLbl]) : baseLbl;
+      b.innerHTML = '<span>' + dispLbl + '</span>' + (active ? '<span>✓</span>' : '');
       b.onclick = (e) => {
         e.stopPropagation();
         selectMoviSubtitleTrack(trackId);
@@ -9304,17 +9335,18 @@ window.__bootMoviPlayer();
       document.getElementById('v175PlayBtn')?.click();
     });
   }
-  // Sync playing class for center play triangle visibility
+  // Sync playing class for center play triangle visibility across BOTH Server 1 & Server 2
   const syncCenterPlayState = () => {
-    const mpEl = document.getElementById('moviPlayer');
-    const playing = !!(mpEl && !mpEl.paused && !mpEl.ended);
+    const actEl = (typeof window.__getActivePlayerEl === 'function') ? window.__getActivePlayerEl() : document.getElementById('moviPlayer');
+    const playing = !!(actEl && !actEl.paused && !actEl.ended);
     stage.classList.toggle('is-playing-now', playing);
   };
+  window.__syncCenterPlayState = syncCenterPlayState;
   const mpForCenter = document.getElementById('moviPlayer');
   if (mpForCenter) {
     ['play', 'playing', 'pause', 'ended'].forEach(ev => mpForCenter.addEventListener(ev, syncCenterPlayState));
   }
-  setInterval(syncCenterPlayState, 500);
+  setInterval(syncCenterPlayState, 400);
 
   let downX = 0, downY = 0, downTime = 0, moved = false;
 
@@ -10237,9 +10269,18 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     background: rgba(255, 255, 255, 0.08);
   }
   .p4u-server-switch button.is-active {
-    background: linear-gradient(135deg, #f59e0b, #ea580c);
-    color: #09090b;
-    box-shadow: 0 2px 10px rgba(245, 158, 11, 0.35);
+    background: linear-gradient(135deg, #f59e0b, #ea580c) !important;
+    color: #09090b !important;
+    font-weight: 800 !important;
+    box-shadow: 0 2px 10px rgba(245, 158, 11, 0.42);
+  }
+  .btn.btn-green {
+    background: linear-gradient(135deg, #10b981, #059669) !important;
+    color: #ffffff !important;
+    border-color: rgba(16, 185, 129, 0.55) !important;
+  }
+  .btn.btn-green:hover {
+    filter: brightness(1.08);
   }
 
   /* Headless Server 2 Stage — shares the EXACT same z-index: 10 layer, controls, popups, and gestures as Server 1! */
@@ -10571,25 +10612,50 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     }
   }
 
+  var vjsHlsWatchdog = null;
   function loadServer2Stream(sc, resumeAt, audioIdx) {
     if (!sc) return;
+    clearTimeout(vjsHlsWatchdog);
     vjsCurSc = sc;
     if (typeof audioIdx === 'number' && audioIdx >= 0) vjsAudioIdx = audioIdx;
     try { fetch('/api/prewarm/' + encodeURIComponent(sc), { method: 'POST', keepalive: true }).catch(function () {}); } catch (_) {}
     var p = ensureVideoJsPlayer();
     if (!p) return;
 
+    var targetSeek = (isFinite(resumeAt) && resumeAt > 2) ? Number(resumeAt) : 0;
     var hlsUrl = getServer2HlsUrl(sc, vjsAudioIdx);
     p.error(null);
     p.src({ src: hlsUrl, type: 'application/x-mpegURL' });
+    var progressed = false;
+    var onProg = function () { progressed = true; clearTimeout(vjsHlsWatchdog); };
+    p.one('playing', onProg);
     p.one('loadedmetadata', function () {
-      if (isFinite(resumeAt) && resumeAt > 2) {
-        try { p.currentTime(resumeAt); } catch (_) {}
+      if (targetSeek > 2) {
+        try { p.currentTime(targetSeek); } catch (_) {}
       }
       if (vjsSubIdx >= 0) applyServer2Subtitle(sc, vjsSubIdx);
       p.play().catch(function () {});
+      if (typeof window.__syncCenterPlayState === 'function') window.__syncCenterPlayState();
     });
     p.play().catch(function () {});
+    // 7.5s Server 2 HLS stall watchdog: if HLS segments fail to start (e.g. slow external download link), switch cleanly to direct range MP4 inside Server 2!
+    vjsHlsWatchdog = setTimeout(function () {
+      if (currentServer !== 'server2' || progressed || sc !== vjsCurSc) return;
+      try {
+        var cur = p.currentSrc() || '';
+        if (cur.indexOf('/api/hls/') !== -1 && (p.readyState() < 2 || p.paused())) {
+          p.error(null);
+          p.src({ src: getServer2DirectUrl(sc), type: 'video/mp4' });
+          p.one('loadedmetadata', function () {
+            if (targetSeek > 2) { try { p.currentTime(targetSeek); } catch (_) {} }
+            if (vjsSubIdx >= 0) applyServer2Subtitle(sc, vjsSubIdx);
+            p.play().catch(function () {});
+            if (typeof window.__syncCenterPlayState === 'function') window.__syncCenterPlayState();
+          });
+          p.play().catch(function () {});
+        }
+      } catch (_) {}
+    }, 7500);
     loadServer2Tracks(sc);
   }
 
@@ -10633,6 +10699,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     } catch (_) {}
 
     if (currentServer === 'server2') {
+      var savedAudioIdx = vjsAudioIdx;
       try {
         var mp1 = document.getElementById('moviPlayer');
         if (mp1) {
@@ -10640,10 +10707,9 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
           mp1.removeAttribute('src');
         }
       } catch (_) {}
-      vjsAudioIdx = 0;
-      vjsSubIdx = -1;
-      loadServer2Stream(getShortCodeSafe(), resumeAt, 0);
+      loadServer2Stream(getShortCodeSafe(), resumeAt, savedAudioIdx >= 0 ? savedAudioIdx : 0);
       if (typeof syncPlayUI === 'function') syncPlayUI();
+      if (typeof window.__syncCenterPlayState === 'function') window.__syncCenterPlayState();
       if (!isBoot && typeof showToast === 'function') showToast('Switched to Server 2');
     } else {
       destroyServer2Player();
@@ -10651,10 +10717,27 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
         var targetUrl = (typeof STREAM_URL === 'string' && STREAM_URL) ? STREAM_URL : getServer2DirectUrl(getShortCodeSafe());
         if (typeof loadStreamOnActive === 'function' && targetUrl) {
           loadStreamOnActive(targetUrl, resumeAt > 2 ? resumeAt : null, 'Switched to Server 1');
+          // Robust resume guard: re-apply exact timestamp after Movi Player demuxer starts playing so it never resets to 0:00
+          if (resumeAt > 2) {
+            var mpRes = document.getElementById('moviPlayer');
+            if (mpRes) {
+              var _applyExactResume = function () {
+                setTimeout(function () {
+                  try {
+                    if (currentServer === 'server1' && Math.abs(Number(mpRes.currentTime || 0) - resumeAt) > 2.5) {
+                      mpRes.currentTime = resumeAt;
+                    }
+                  } catch (_) {}
+                }, 260);
+              };
+              mpRes.addEventListener('playing', _applyExactResume, { once: true });
+            }
+          }
         } else if (typeof window.__bootMoviPlayer === 'function') {
           window.__bootMoviPlayer();
         }
       }
+      if (typeof window.__syncCenterPlayState === 'function') window.__syncCenterPlayState();
       if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
     }
   }
@@ -10709,7 +10792,10 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     } else if (k === ' ' || k === 'k' || k === 'K' || k === 'MediaPlayPause' || kc === 179) {
       if (tag === 'BUTTON' || tag === 'A') return;
       e.preventDefault();
+      var stgK = document.getElementById('playerWrapper');
+      if (stgK) stgK.classList.remove('controls-hidden');
       try { if (active.paused) active.play(); else active.pause(); } catch (_) {}
+      if (typeof window.__syncCenterPlayState === 'function') window.__syncCenterPlayState();
     } else if (k === 'm' || k === 'M') {
       e.preventDefault();
       try { active.muted = !active.muted; } catch (_) {}
