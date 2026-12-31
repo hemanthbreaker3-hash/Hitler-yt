@@ -318,11 +318,11 @@
     padding:10px 16px;border-radius:999px;
     background:rgba(11,14,20,.82);border:1px solid rgba(245,158,11,.55);
     color:#fbbf24;font-size:13px;font-weight:800;letter-spacing:.02em;
-    pointer-events:none;opacity:0;transition:opacity .18s ease,transform .18s ease;
+    pointer-events:none;opacity:0;visibility:hidden;transition:opacity .18s ease,transform .18s ease;
   }
   .p4u-tap-ripple.left{left:12%}
   .p4u-tap-ripple.right{right:12%}
-  .p4u-tap-ripple.show{opacity:1;transform:translateY(-50%) scale(1)}
+  .p4u-tap-ripple.show{opacity:1;visibility:visible;transform:translateY(-50%) scale(1)}
   .p4u-speed-sel{
     appearance:none;-webkit-appearance:none;
     padding:7px 26px 7px 10px!important;
@@ -2237,7 +2237,7 @@
   <div class="p4u-stage v175-mode-custom" id="playerWrapper">
       {% if _bg %}<div class="p4u-backdrop" style="background-image:url('{{ _bg }}')"></div>{% endif %}
       <img id="p4uFramePreview" class="p4u-frame-preview" src="{{ _bg or '/static/images/poster.jpg' }}" alt="" aria-hidden="true">
-            <movi-player id="moviPlayer" sw="auto" noerrorscreen nohotkeys playsinline webkit-playsinline x5-playsinline preload="auto"></movi-player>
+            <movi-player id="moviPlayer" renderer="canvas" sw="auto" noerrorscreen nohotkeys playsinline webkit-playsinline x5-playsinline preload="auto"></movi-player>
       <div id="vjsServer2Wrap" aria-hidden="true">
         <video id="vjsServer2Video" class="video-js" playsinline webkit-playsinline x5-playsinline preload="auto"></video>
       </div>
@@ -2474,6 +2474,7 @@
         #v175CustomBar .v175-btn:active { opacity: 0.72; transform: scale(0.94); }
         #v175CustomBar .v175-right #v175FsBtn { display: inline-flex !important; }
         /* Clean, crisp, non-overlapping icons matching screenshot */
+        #v175CustomBar #v175PlayBtn { display: inline-flex !important; opacity: 1 !important; visibility: visible !important; }
         #v175CustomBar #v175PlayBtn svg { width: 20px !important; height: 20px !important; fill: #fff !important; stroke: none !important; display: block !important; opacity: 1 !important; visibility: visible !important; }
         #v175CustomBar #v175PlayBtn svg path, #v175CustomBar #v175PlayBtn svg rect { fill: #fff !important; stroke: none !important; opacity: 1 !important; visibility: visible !important; }
         #v175CustomBar #v175SpeedBtn { font: 700 12px/1 system-ui,-apple-system,sans-serif !important; color: #fff !important; padding: 3px 6px !important; min-width: 28px !important; border-radius: 6px !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; }
@@ -2613,11 +2614,11 @@
           top: auto !important;
           left: auto !important;
           right: 12px !important;
-          bottom: 84px !important;
+          bottom: 96px !important;
           width: auto !important;
           min-width: 168px !important;
           max-width: min(260px, calc(100% - 24px)) !important;
-          max-height: calc(100% - 96px) !important;
+          max-height: calc(100% - 108px) !important;
           margin: 0 !important;
           padding: 6px !important;
           border-radius: 12px !important;
@@ -2635,9 +2636,15 @@
           display: flex !important;
           flex-direction: column !important;
           gap: 2px !important;
+          opacity: 1 !important;
+          visibility: visible !important;
+          pointer-events: auto !important;
         }
         #playerWrapper .v175-pop.open {
           display: block !important;
+          opacity: 1 !important;
+          visibility: visible !important;
+          pointer-events: auto !important;
         }
         #playerWrapper .p4u-pop.external-pop,
         #playerWrapper .p4u-pop.external-pop.open {
@@ -2673,10 +2680,10 @@
           #playerWrapper:not(:fullscreen):not(:-webkit-full-screen):not(.is-pseudo-fs) .p4u-pop.open,
           #playerWrapper:not(:fullscreen):not(:-webkit-full-screen):not(.is-pseudo-fs) .v175-pop.open {
             right: 8px !important;
-            bottom: 76px !important;
+            bottom: 86px !important;
             min-width: 150px !important;
             max-width: min(240px, calc(100% - 16px)) !important;
-            max-height: calc(100% - 90px) !important;
+            max-height: calc(100% - 98px) !important;
             padding: 5px !important;
           }
           #playerWrapper .p4u-pop button,
@@ -2695,8 +2702,8 @@
           pointer-events: auto !important;
         }
         /* Close menus cleanly when user explicitly hides controls */
-        #playerWrapper.controls-hidden .p4u-pop,
-        #playerWrapper.controls-hidden .v175-pop {
+        #playerWrapper.controls-hidden .p4u-pop:not(.open),
+        #playerWrapper.controls-hidden .v175-pop:not(.open) {
           opacity: 0 !important;
           visibility: hidden !important;
           pointer-events: none !important;
@@ -3397,7 +3404,51 @@ function bindPlayerEvents(el) {
       loadStreamOnActive(clean + sep + '_r=' + Date.now(), savedPos > 1 ? savedPos : null, labelMsg || 'Reconnecting stream…');
     } catch (_) {}
   };
-  el.addEventListener('playing', () => { _v203AutoRetries = 0; _moviStallReconnects = 0; _clearMoviStallBoost(); });
+  el.addEventListener('playing', () => {
+    _v203AutoRetries = 0; _moviStallReconnects = 0; _clearMoviStallBoost();
+    if (el.tagName && el.tagName.toLowerCase() === 'movi-player') {
+      try {
+        if (el.player && typeof el.player.resize === 'function') el.player.resize();
+        window.dispatchEvent(new Event('resize'));
+      } catch (_) {}
+      if (!el._moviSwChecked) {
+        el._moviSwChecked = true;
+        setTimeout(() => {
+          try {
+            if (el !== activeEl() || el.paused || el.ended) return;
+            const sr = el.shadowRoot;
+            const cvs = sr && sr.querySelector('canvas');
+            if (!cvs || cvs.width === 0 || cvs.height === 0) {
+              if (el.player && typeof el.player.resize === 'function') el.player.resize();
+              window.dispatchEvent(new Event('resize'));
+            }
+            // If hardware WebCodecs outputs blank frames on this GPU/browser, switch Movi Player's native decoder to sw="true"
+            if (cvs && el.getAttribute('sw') !== 'true') {
+              let isBlank = false;
+              try {
+                const probe = document.createElement('canvas');
+                probe.width = 16; probe.height = 9;
+                const pctx = probe.getContext('2d', { willReadFrequently: true });
+                if (pctx) {
+                  pctx.drawImage(cvs, 0, 0, 16, 9);
+                  const d = pctx.getImageData(0, 0, 16, 9).data;
+                  let sum = 0;
+                  for (let k = 0; k < d.length; k += 4) sum += d[k] + d[k + 1] + d[k + 2];
+                  if (sum === 0) isBlank = true;
+                }
+              } catch (_) {}
+              if (isBlank && Number(el.currentTime || 0) > 0.8) {
+                const resumeT = Number(el.currentTime || 0);
+                const curU = String(el.getAttribute('src') || el.src || STREAM_URL || '').trim();
+                el.setAttribute('sw', 'true');
+                if (curU) loadStreamOnActive(curU, resumeT > 1 ? resumeT : null);
+              }
+            }
+          } catch (_) {}
+        }, 2400);
+      }
+    }
+  });
   el.addEventListener('timeupdate', () => { if (!el.paused && Number(el.currentTime || 0) > 0.2) _clearMoviStallBoost(); });
   el.addEventListener('pause', _clearMoviStallBoost);
   ['waiting', 'stalled'].forEach((evN) => {
@@ -7131,7 +7182,7 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
     /* MOVI_V157 / V206_GUARD — skip Server 1 boot cleanly if Server 2 is active or WebAssembly is unsupported */
     if (typeof window.__isNativeSingleMode === 'function' && window.__isNativeSingleMode()) return;
     try {
-      var _savedSrvBoot = localStorage.getItem('ddstream:watch_server_v1');
+      var _savedSrvBoot = localStorage.getItem('p4u_watch_server');
       var _hasWasmBoot = (typeof WebAssembly === 'object' && typeof WebAssembly.instantiate === 'function');
       if (_savedSrvBoot === 'server2' || !_hasWasmBoot) return;
     } catch (_) {}
@@ -7162,6 +7213,9 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
         const p2 = mp.play && mp.play();
         if (p2 && p2.then) {
           p2.then(() => {
+            syncPlayUI();
+            if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
+            if (mp.paused) return;
             const upill = document.getElementById('p4uUnmutePill');
             if (upill) { upill.classList.add('open'); upill.onclick = (ev) => { ev.stopPropagation(); forceUnmuteActive(); try { mp.volume = 1; } catch (_) {} upill.classList.remove('open'); }; }
             showToast('Playing muted — tap for 100% sound');
@@ -8035,7 +8089,7 @@ window.__bootMoviPlayer();
     if (playIcon) {
       playIcon.innerHTML = paused
         ? '<path fill="#ffffff" d="M8 5v14l11-7z"/>'
-        : '<rect fill="#ffffff" x="6" y="4" width="4" height="16" rx="1"/><rect fill="#ffffff" x="14" y="4" width="4" height="16" rx="1"/>';
+        : '<path fill="#ffffff" d="M6 4h4v16H6V4zm8 0h4v16h-4V4z"/>';
     }
     if (playBtn) playBtn.setAttribute('aria-label', paused ? 'Play' : 'Pause');
     if (typeof window.__syncCenterPlayState === 'function') window.__syncCenterPlayState();
@@ -8737,19 +8791,19 @@ window.__bootMoviPlayer();
     e.stopPropagation();
     const willOpen = !audioPop?.classList.contains('open');
     closeAllV175Pops(willOpen ? audioPop : null);
-    if (willOpen) { renderAudioMenu(); audioPop?.classList.add('open'); }
+    if (willOpen) { stage?.classList.remove('controls-hidden'); renderAudioMenu(); audioPop?.classList.add('open'); }
   });
   subBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
     const willOpen = !subPop?.classList.contains('open');
     closeAllV175Pops(willOpen ? subPop : null);
-    if (willOpen) { renderSubMenu(); subPop?.classList.add('open'); }
+    if (willOpen) { stage?.classList.remove('controls-hidden'); renderSubMenu(); subPop?.classList.add('open'); }
   });
   speedBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
     const willOpen = !speedPop?.classList.contains('open');
     closeAllV175Pops(willOpen ? speedPop : null);
-    if (willOpen) { renderSpeedMenu(); speedPop?.classList.add('open'); }
+    if (willOpen) { stage?.classList.remove('controls-hidden'); renderSpeedMenu(); speedPop?.classList.add('open'); }
   });
   qualityBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -8757,6 +8811,7 @@ window.__bootMoviPlayer();
     const willOpen = !swPop?.classList.contains('open');
     closeAllV175Pops(willOpen ? 'switch' : null);
     if (willOpen) {
+      stage?.classList.remove('controls-hidden');
       if (typeof renderSwitchMenu === 'function') renderSwitchMenu();
       swPop?.classList.add('open');
     }
@@ -10305,9 +10360,10 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
   html, body { overflow-x: clip !important; max-width: 100% !important; }
   #playerWrapper { overflow: hidden !important; }
   #playerWrapper.server-2-active movi-player#moviPlayer {
-    display: none !important;
+    opacity: 0 !important;
     visibility: hidden !important;
     pointer-events: none !important;
+    z-index: 1 !important;
   }
   #vjsServer2Wrap .video-js,
   #vjsServer2Wrap .video-js video {
@@ -10753,6 +10809,9 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
             var pr2 = p.play();
             if (pr2 && typeof pr2.then === 'function') {
               pr2.then(function () {
+                if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
+                if (typeof window.__syncCenterPlayState === 'function') window.__syncCenterPlayState();
+                if (p.paused()) return;
                 var upill = document.getElementById('p4uUnmutePill');
                 var stg = document.getElementById('playerWrapper');
                 var doUnmute = function () {
@@ -10909,6 +10968,14 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
           window.__bootMoviPlayer();
         }
       }
+      // Ensure native Movi Player canvas resizes cleanly after becoming visible
+      requestAnimationFrame(function () {
+        try {
+          var mpVis = document.getElementById('moviPlayer');
+          if (mpVis && mpVis.player && typeof mpVis.player.resize === 'function') mpVis.player.resize();
+          window.dispatchEvent(new Event('resize'));
+        } catch (_) {}
+      });
       if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
       if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
     }
