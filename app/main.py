@@ -2147,23 +2147,22 @@ async def api_hls_playlist(
         use_cdn_range=True,
     )
 
-    # Proactively build fast-start seg_0 (0-2s) & seg_1 (2-4s) immediately while browser parses index.m3u8
+    # Proactively build fast-start seg_0 (0-2s) with 100% CPU priority; seg_0 auto-schedules progressive seg_1..N prewarm
     if request.method == "GET":
-        for _init_s in (0, 1):
-            asyncio.create_task(
-                get_or_build_hls_segment(
-                    short_code=short_code,
-                    audio_idx=audio_idx,
-                    seg_idx=_init_s,
-                    total_duration=dur,
-                    src_url=src_url,
-                    fdoc=fdoc,
-                    force_v=int(bool(fv)),
-                    prewarm_next=(_init_s == 0),
-                    is_background=False,
-                    burn_sub=int(sub),
-                )
+        asyncio.create_task(
+            get_or_build_hls_segment(
+                short_code=short_code,
+                audio_idx=audio_idx,
+                seg_idx=0,
+                total_duration=dur,
+                src_url=src_url,
+                fdoc=fdoc,
+                force_v=int(bool(fv)),
+                prewarm_next=True,
+                is_background=False,
+                burn_sub=int(sub),
             )
+        )
 
     headers = {
         "Cache-Control": "public, max-age=3600, s-maxage=3600",

@@ -349,8 +349,20 @@ async def _build_segment_file(
     v0 = (vtracks[0] if vtracks else {}) or {}
     v_height = int(v0.get("height") or 0)
     v_width = int(v0.get("width") or 0)
+    v_codec = str(v0.get("codec_name") or v0.get("codec") or "").lower()
+    v_pix = str(v0.get("pix_fmt") or "").lower()
+    v_prof = str(v0.get("profile") or "").lower()
     v_is_4k = bool(v_height > 1100 or v_width > 2000)
     v_is_interlaced = bool(v0.get("is_interlaced")) or str(v0.get("field_order") or "").lower() in ("tt", "bb", "tb", "bt")
+    v_is_univ_h264 = bool(
+        v_codec in ("h264", "avc", "avc1")
+        and not any(k in v_pix for k in ("10", "12", "422", "444"))
+        and "high 10" not in v_prof
+        and "4:4:4" not in v_prof
+        and not v_is_interlaced
+    )
+    # Zero-CPU instant copy for seg_0 on already-universal 8-bit H.264 (<0.5s first frame!)
+    use_instant_vcopy = bool(seg_idx == 0 and start_sec <= 0.01 and int(burn_sub) < 0 and not int(force_v) and v_is_univ_h264)
     h264_level = "5.1" if v_is_4k else "4.2"
     vbv_maxrate = "18000k" if v_is_4k else "8500k"
     vbv_bufsize = "36000k" if v_is_4k else "17000k"
@@ -384,6 +396,14 @@ async def _build_segment_file(
             f"[vref][sscaled]overlay=eof_action=pass:shortest=0,format=yuv420p[vout]"
         )
         cmd += ["-filter_complex", fc, "-map", "[vout]", "-map", f"0:a:{target_a}?", "-dn"]
+    elif use_instant_vcopy:
+        cmd += [
+            "-map", "0:V:0?",
+            "-map", f"0:a:{target_a}?",
+            "-sn", "-dn",
+            "-c:v", "copy",
+            "-bsf:v", "h264_mp4toannexb",
+        ]
     else:
         cmd += [
             "-map", "0:V:0?",
@@ -391,13 +411,16 @@ async def _build_segment_file(
             "-sn", "-dn",
             "-vf", f"{deint_prefix}scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,format=yuv420p",
         ]
+    if not use_instant_vcopy:
+        cmd += [
+            "-threads", threads_val,
+            "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-x264-params", "sliced-threads=1:rc-lookahead=0:sync-lookahead=0",
+            "-crf", "23", "-maxrate", vbv_maxrate, "-bufsize", vbv_bufsize,
+            "-pix_fmt", "yuv420p", "-profile:v", "high", "-level:v", h264_level,
+            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+            "-g", "48", "-sc_threshold", "0", "-force_key_frames", "expr:eq(n,0)",
+        ]
     cmd += [
-        "-threads", threads_val,
-        "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-x264-params", "sliced-threads=1:rc-lookahead=0:sync-lookahead=0",
-        "-crf", "23", "-maxrate", vbv_maxrate, "-bufsize", vbv_bufsize,
-        "-pix_fmt", "yuv420p", "-profile:v", "high", "-level:v", h264_level,
-        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-        "-g", "48", "-sc_threshold", "0", "-force_key_frames", "expr:eq(n,0)",
         "-c:a", "aac", "-profile:a", "aac_low", "-b:a", "160k", "-ac", "2", "-ar", "48000",
         "-af", "aformat=sample_fmts=fltp:sample_rates=48000,aresample=async=1:first_pts=0:ocl=stereo:lfe_mix_level=0.5:center_mix_level=0.85",
         "-output_ts_offset", f"{start_sec:.3f}",
