@@ -32,7 +32,6 @@ _RATE_LIMIT_EXEMPT_PREFIXES = (
     "/dl/",
     "/remux/",
     "/subtitle/",
-    "/api/hls/",
     "/range/",
     "/api/stream-token/",
     "/tv/",

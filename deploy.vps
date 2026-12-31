@@ -443,7 +443,7 @@ PY_DYN6
           fi
         fi
         if [ ! -f /etc/caddy/Caddyfile ] || ! grep -q 'conf\.d/\*\.caddy' /etc/caddy/Caddyfile 2>/dev/null; then
-          printf "import /etc/caddy/conf.d/*.caddy\n" | run_root tee /etc/caddy/Caddyfile >/dev/null
+          printf "{\n    servers {\n        timeouts {\n            read_body 0\n            read_header 30s\n            write 0\n            idle 5m\n        }\n    }\n}\n\nimport /etc/caddy/conf.d/*.caddy\n" | run_root tee /etc/caddy/Caddyfile >/dev/null
         fi
         # High-speed TCP BBR & socket buffer tuning
         if [ -w /proc/sys/net/ipv4/tcp_congestion_control ] || command -v sysctl >/dev/null 2>&1; then
@@ -462,20 +462,65 @@ fs.file-max = 2097152
 SYSCTL_EOF
           run_root sysctl --system >/dev/null 2>&1 || true
         fi
+        _build_caddy_block() {
+          local _host="$1"
+          printf "%s {\n" "$_host"
+          printf "    @media path /stream/* /dl/* /range/* /api/sub/*\n"
+          printf "    handle @media {\n"
+          printf "        header Accept-Ranges \"bytes\"\n"
+          printf "        header Access-Control-Allow-Origin \"*\"\n"
+          printf "        header Access-Control-Expose-Headers \"Content-Length, Content-Range, Accept-Ranges, Content-Type\"\n"
+          printf "        reverse_proxy 127.0.0.1:%s {\n" "${PORT_VALUE}"
+          printf "            flush_interval -1\n"
+          printf "            header_up X-Real-IP {remote_host}\n"
+          printf "            header_up X-Forwarded-Proto {scheme}\n"
+          printf "            transport http {\n"
+          printf "                read_timeout 0\n"
+          printf "                write_timeout 0\n"
+          printf "                response_header_timeout 60s\n"
+          printf "                keepalive 120s\n"
+          printf "                keepalive_idle_conns 256\n"
+          printf "                read_buffer 131072\n"
+          printf "                write_buffer 131072\n"
+          printf "                dial_timeout 10s\n"
+          printf "            }\n"
+          printf "        }\n"
+          printf "    }\n"
+          printf "    handle {\n"
+          printf "        encode zstd gzip\n"
+          printf "        reverse_proxy 127.0.0.1:%s {\n" "${PORT_VALUE}"
+          printf "            flush_interval -1\n"
+          printf "            header_up X-Real-IP {remote_host}\n"
+          printf "            header_up X-Forwarded-Proto {scheme}\n"
+          printf "            transport http {\n"
+          printf "                read_timeout 0\n"
+          printf "                write_timeout 0\n"
+          printf "                response_header_timeout 60s\n"
+          printf "                keepalive 120s\n"
+          printf "                keepalive_idle_conns 256\n"
+          printf "                read_buffer 65536\n"
+          printf "                write_buffer 65536\n"
+          printf "                dial_timeout 10s\n"
+          printf "            }\n"
+          printf "        }\n"
+          printf "    }\n"
+          printf "}\n\n"
+        }
         SITE_CONF=""
         if [ -n "$DUCK_DOM" ] && [ -n "$DUCK_TOK" ]; then
           info "Configuring Caddy (/etc/caddy/conf.d/${PROJECT_SLUG}.caddy): ${DUCK_DOM}.duckdns.org -> 127.0.0.1:${PORT_VALUE}"
-          SITE_CONF+="${DUCK_DOM}.duckdns.org {\n    reverse_proxy 127.0.0.1:${PORT_VALUE} {\n        flush_interval -1\n        transport http {\n            keepalive 120s\n            keepalive_idle_conns 256\n            read_buffer 65536\n            write_buffer 65536\n            dial_timeout 5s\n        }\n    }\n}\n\n"
+          SITE_CONF+="$(_build_caddy_block "${DUCK_DOM}.duckdns.org")"
         fi
         if [ -n "$DYNU_HOST" ]; then
           info "Configuring Caddy (/etc/caddy/conf.d/${PROJECT_SLUG}.caddy): ${DYNU_HOST} -> 127.0.0.1:${PORT_VALUE}"
-          SITE_CONF+="${DYNU_HOST} {\n    reverse_proxy 127.0.0.1:${PORT_VALUE} {\n        flush_interval -1\n        transport http {\n            keepalive 120s\n            keepalive_idle_conns 256\n            read_buffer 65536\n            write_buffer 65536\n            dial_timeout 5s\n        }\n    }\n}\n\n"
+          SITE_CONF+="$(_build_caddy_block "${DYNU_HOST}")"
         fi
         if [ -n "$DYN6_ZONE" ] && [ -n "$DYN6_TOK" ]; then
           info "Configuring Caddy (/etc/caddy/conf.d/${PROJECT_SLUG}.caddy): ${DYN6_ZONE} -> 127.0.0.1:${PORT_VALUE}"
-          SITE_CONF+="${DYN6_ZONE} {\n    reverse_proxy 127.0.0.1:${PORT_VALUE} {\n        flush_interval -1\n        transport http {\n            keepalive 120s\n            keepalive_idle_conns 256\n            read_buffer 65536\n            write_buffer 65536\n            dial_timeout 5s\n        }\n    }\n}\n\n"
+          SITE_CONF+="$(_build_caddy_block "${DYN6_ZONE}")"
         fi
-        printf "%b" "$SITE_CONF" | run_root tee "/etc/caddy/conf.d/${PROJECT_SLUG}.caddy" >/dev/null
+        printf "%s" "$SITE_CONF" | run_root tee "/etc/caddy/conf.d/${PROJECT_SLUG}.caddy" >/dev/null
+        run_root caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 || true
         run_root systemctl enable --now caddy >/dev/null 2>&1 || true
         run_root systemctl reload caddy >/dev/null 2>&1 || run_root systemctl restart caddy >/dev/null 2>&1 || true
 

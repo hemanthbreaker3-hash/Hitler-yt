@@ -7127,8 +7127,13 @@ window.__bootMoviPlayer = async function bootMoviPlayer() {
     mp.addEventListener('timeupdate', () => { if (!gotMeta && Number(mp.currentTime || 0) > 0.05) onReady(); });
     let initialSrc = STREAM_URL;
 
-    /* MOVI_V157 / V206_GUARD */
+    /* MOVI_V157 / V206_GUARD — skip Server 1 boot cleanly if Server 2 is active or WebAssembly is unsupported */
     if (typeof window.__isNativeSingleMode === 'function' && window.__isNativeSingleMode()) return;
+    try {
+      var _savedSrvBoot = localStorage.getItem('ddstream:watch_server_v1');
+      var _hasWasmBoot = (typeof WebAssembly === 'object' && typeof WebAssembly.instantiate === 'function');
+      if (_savedSrvBoot === 'server2' || !_hasWasmBoot) return;
+    } catch (_) {}
     try {
       mp.setAttribute('preload', 'auto');
       if (typeof SHORT_CODE === 'string' && SHORT_CODE) {
@@ -10349,12 +10354,20 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     }
     return (typeof PLAY_ORIGIN === 'string' && PLAY_ORIGIN) ? PLAY_ORIGIN : '';
   }
-  function getServer2HlsUrl(sc, audioIdx) {
-    return getPlayBase() + '/api/hls/' + encodeURIComponent(sc) + '/a' + Math.max(0, Number(audioIdx) || 0) + '/index.m3u8';
-  }
   function getServer2DirectUrl(sc) {
     if (typeof STREAM_URL === 'string' && STREAM_URL) return STREAM_URL;
-    return getPlayBase() + '/stream/' + encodeURIComponent(sc) + '/video.mp4';
+    return getPlayBase() + '/stream/' + encodeURIComponent(sc);
+  }
+  function getServer2SourceObj(urlOrSc) {
+    var u = /^https?:\/\//i.test(String(urlOrSc || '')) || String(urlOrSc || '').charAt(0) === '/'
+      ? String(urlOrSc)
+      : getServer2DirectUrl(urlOrSc);
+    var fn = (typeof FILE_NAME === 'string' ? FILE_NAME : u).toLowerCase();
+    if (/\.webm(\?|$)/i.test(fn)) return { src: u, type: 'video/webm' };
+    if (/\.(mp4|m4v|mov)(\?|$)/i.test(fn)) return { src: u, type: 'video/mp4' };
+    if (/\.ogg|\.ogv(\?|$)/i.test(fn)) return { src: u, type: 'video/ogg' };
+    // For .mkv or generic /stream/ URLs, let Video.js HTML5 tech use video/mp4 or native browser container sniffing cleanly
+    return { src: u, type: 'video/mp4' };
   }
   function getTechVideoEl() {
     try {
@@ -10384,16 +10397,70 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     set filter(val) { var w = document.getElementById('vjsServer2Wrap'); if (w) w.style.filter = val; }
   };
 
+  var vjsPendingSeek = -1;
+  function getServer2DurationSafe() {
+    var d = vjsPlayer ? Number(vjsPlayer.duration()) : 0;
+    if (isFinite(d) && d > 0) return d;
+    var kd = Number(window.__v206KnownDuration || 0);
+    return (isFinite(kd) && kd > 0) ? kd : 0;
+  }
+  function applyVjsPendingSeek() {
+    if (!vjsPlayer || currentServer !== 'server2' || vjsPendingSeek < 0) return;
+    var dur = getServer2DurationSafe();
+    var target = Math.max(0, dur > 0 ? Math.min(dur - 0.25, vjsPendingSeek) : vjsPendingSeek);
+    try {
+      if (vjsPlayer.readyState() >= 1) {
+        var cur = Number(vjsPlayer.currentTime() || 0);
+        if (Math.abs(cur - target) > 2.0) {
+          vjsPlayer.currentTime(target);
+          var tv = getTechVideoEl();
+          if (tv && Math.abs(Number(tv.currentTime || 0) - target) > 2.0) {
+            try { tv.currentTime = target; } catch (_) {}
+          }
+        }
+        var after = Number(vjsPlayer.currentTime() || 0);
+        if (Math.abs(after - target) <= 3.0 && vjsPlayer.readyState() >= 2) {
+          vjsPendingSeek = -1;
+        }
+      }
+    } catch (_) {}
+  }
+  function seekServer2Exact(val) {
+    if (!vjsPlayer || !isFinite(Number(val))) return;
+    var dur = getServer2DurationSafe();
+    var target = Math.max(0, dur > 0 ? Math.min(dur - 0.25, Number(val)) : Number(val));
+    vjsPendingSeek = target;
+    vjsDesiredResumeAt = target;
+    try {
+      if (vjsPlayer.readyState() >= 1) {
+        vjsPlayer.currentTime(target);
+        var tv = getTechVideoEl();
+        if (tv && Math.abs(Number(tv.currentTime || 0) - target) > 2.0) {
+          try { tv.currentTime = target; } catch (_) {}
+        }
+      }
+    } catch (_) {}
+    emitAdapterEvent('seeking');
+    setTimeout(applyVjsPendingSeek, 120);
+    setTimeout(applyVjsPendingSeek, 450);
+  }
+
   var adapter = {
     id: 'vjsServer2Adapter',
     tagName: 'VIDEO',
     style: styleProxy,
     get paused() { return vjsPlayer ? !!vjsPlayer.paused() : true; },
     get ended() { return vjsPlayer ? !!vjsPlayer.ended() : false; },
-    get currentTime() { return vjsPlayer ? (Number(vjsPlayer.currentTime()) || 0) : 0; },
+    get currentTime() {
+      if (vjsPendingSeek >= 0 && vjsPlayer && vjsPlayer.readyState() < 2) return vjsPendingSeek;
+      return vjsPlayer ? (Number(vjsPlayer.currentTime()) || 0) : 0;
+    },
     set currentTime(val) {
-      if (!vjsPlayer || !isFinite(Number(val))) return;
-      try { vjsPlayer.currentTime(Math.max(0, Number(val))); } catch (_) {}
+      seekServer2Exact(val);
+    },
+    seek: function (val) {
+      seekServer2Exact(val);
+      return Promise.resolve();
     },
     get duration() {
       var d = vjsPlayer ? Number(vjsPlayer.duration()) : 0;
@@ -10426,8 +10493,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     set src(val) {
       if (!vjsPlayer) return;
       if (!val) { try { vjsPlayer.src(''); } catch (_) {} return; }
-      var isM3u8 = /\.m3u8(\?|$)/i.test(String(val));
-      vjsPlayer.src({ src: val, type: isM3u8 ? 'application/x-mpegURL' : 'video/mp4' });
+      vjsPlayer.src(getServer2SourceObj(val));
     },
     getAttribute: function (k) { return k === 'src' ? adapter.src : null; },
     setAttribute: function () {},
@@ -10497,10 +10563,17 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     },
     selectAudioTrack: function (trackId) {
       var nextIdx = Number(trackId);
-      if (!isFinite(nextIdx) || nextIdx < 0 || nextIdx === vjsAudioIdx) return;
+      if (!isFinite(nextIdx) || nextIdx < 0) return;
       vjsAudioIdx = nextIdx;
-      var pos = vjsPlayer ? Number(vjsPlayer.currentTime() || 0) : 0;
-      loadServer2Stream(vjsCurSc || getShortCodeSafe(), pos, vjsAudioIdx);
+      try {
+        var nativeAT = vjsPlayer && typeof vjsPlayer.audioTracks === 'function' ? vjsPlayer.audioTracks() : null;
+        if (nativeAT && nativeAT.length > 0) {
+          for (var i = 0; i < nativeAT.length; i++) {
+            nativeAT[i].enabled = (i === nextIdx);
+          }
+        }
+      } catch (_) {}
+      vjsAudioTracks.forEach(function (t, i) { t.selected = (i === nextIdx); });
       if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
     },
     getSubtitleTracks: function () { return vjsSubTracks.slice(); },
@@ -10533,12 +10606,12 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
           });
           if (matchedA >= 0 && matchedA !== vjsAudioIdx) {
             vjsAudioIdx = matchedA;
-            if (currentServer === 'server2' && vjsPlayer) {
-              var liveT = Number(vjsPlayer.currentTime() || 0);
-              var curPos = (liveT > 2) ? liveT : (vjsDesiredResumeAt || 0);
-              loadServer2Stream(sc, curPos, vjsAudioIdx);
-              return;
-            }
+            try {
+              var natT = vjsPlayer && typeof vjsPlayer.audioTracks === 'function' ? vjsPlayer.audioTracks() : null;
+              if (natT && natT.length > matchedA) {
+                for (var ai = 0; ai < natT.length; ai++) natT[ai].enabled = (ai === matchedA);
+              }
+            } catch (_) {}
           }
         }
         vjsAudioTracks = aTracks.map(function (tr, idx) {
@@ -10571,7 +10644,6 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     if (vjsPlayer || !window.videojs) return vjsPlayer;
     var vidEl = document.getElementById('vjsServer2Video');
     if (!vidEl) return null;
-    var _isSafariVjs = !!(window.videojs && window.videojs.browser && window.videojs.browser.IS_SAFARI);
     vjsPlayer = window.videojs(vidEl, {
       controls: false,
       bigPlayButton: false,
@@ -10586,13 +10658,8 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       userActions: { click: false, doubleClick: false, hotkeys: false },
       html5: {
         nativeTextTracks: false,
-        vhs: {
-          overrideNative: !_isSafariVjs,
-          enableLowInitialPlaylist: false,
-          smoothQualityChange: false
-        },
-        nativeAudioTracks: false,
-        nativeVideoTracks: false
+        nativeAudioTracks: true,
+        nativeVideoTracks: true
       }
     });
 
@@ -10606,6 +10673,13 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
           if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
           if (typeof window.__syncCenterPlayState === 'function') window.__syncCenterPlayState();
         }
+        if (evName === 'loadedmetadata' || evName === 'loadeddata' || evName === 'canplay' || evName === 'durationchange' || evName === 'playing') {
+          applyVjsPendingSeek();
+        }
+        if (evName === 'seeked' && vjsPendingSeek >= 0) {
+          if (Math.abs(Number(vjsPlayer.currentTime() || 0) - vjsPendingSeek) <= 3.0) vjsPendingSeek = -1;
+          else applyVjsPendingSeek();
+        }
         if (typeof window.__setPlayerBuffering === 'function') {
           if (evName === 'waiting' || evName === 'stalled' || evName === 'seeking') window.__setPlayerBuffering(true);
           else if (evName === 'playing' || evName === 'canplay' || evName === 'seeked' || evName === 'loadeddata' || evName === 'pause' || evName === 'ended') window.__setPlayerBuffering(false);
@@ -10613,38 +10687,27 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       });
     });
 
-    function isBrowserNativeMp4File() {
-      var fn = (typeof FILE_NAME === 'string' ? FILE_NAME : '').toLowerCase();
-      return /\.(mp4|m4v|webm|mov)(\?|$)/i.test(fn);
-    }
-    var vjsHlsRetryCount = 0;
+    vjsPlayer.on('playing', function () { vjsRetryCount = 0; });
     vjsPlayer.on('error', function () {
       if (currentServer !== 'server2') return;
       try {
-        var cur = vjsPlayer.currentSrc() || '';
-        var tErr = Math.max(Number(vjsPlayer.currentTime() || 0), vjsDesiredResumeAt || 0);
-        if (cur.indexOf('/api/hls/') !== -1) {
+        var tErr = Math.max(Number(vjsPlayer.currentTime() || 0), vjsPendingSeek >= 0 ? vjsPendingSeek : 0, vjsDesiredResumeAt || 0);
+        if (vjsRetryCount < 2 && vjsCurSc) {
+          vjsRetryCount += 1;
           vjsPlayer.error(null);
-          if (isBrowserNativeMp4File()) {
-            vjsPlayer.src({ src: getServer2DirectUrl(vjsCurSc), type: 'video/mp4' });
+          vjsPendingSeek = tErr > 2 ? tErr : -1;
+          var base = getServer2DirectUrl(vjsCurSc).replace(/([?&])_r=\d+/g, '').replace(/[?&]$/, '');
+          var sep = base.indexOf('?') !== -1 ? '&' : '?';
+          var retryUrl = base + sep + '_r=' + Date.now();
+          setTimeout(function () {
+            if (currentServer !== 'server2') return;
+            vjsPlayer.src(getServer2SourceObj(retryUrl));
             vjsPlayer.one('loadedmetadata', function () {
-              if (tErr > 2) { try { vjsPlayer.currentTime(tErr); } catch (_) {} }
+              applyVjsPendingSeek();
               vjsPlayer.play().catch(function () {});
             });
-            return;
-          } else if (vjsHlsRetryCount < 2) {
-            vjsHlsRetryCount += 1;
-            var retryUrl = getServer2HlsUrl(vjsCurSc, vjsAudioIdx) + '&_r=' + Date.now();
-            setTimeout(function () {
-              if (currentServer !== 'server2') return;
-              vjsPlayer.src({ src: retryUrl, type: 'application/x-mpegURL' });
-              vjsPlayer.one('loadedmetadata', function () {
-                if (tErr > 2) { try { vjsPlayer.currentTime(tErr); } catch (_) {} }
-                vjsPlayer.play().catch(function () {});
-              });
-            }, 900);
-            return;
-          }
+          }, 900);
+          return;
         }
       } catch (_) {}
       emitAdapterEvent('error');
@@ -10655,18 +10718,20 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
   }
 
   function destroyServer2Player() {
+    vjsPendingSeek = -1;
+    vjsDesiredResumeAt = 0;
     if (vjsPlayer) {
       try { vjsPlayer.pause(); } catch (_) {}
       try { vjsPlayer.src(''); } catch (_) {}
     }
   }
 
-  var vjsHlsWatchdog = null;
   var vjsDesiredResumeAt = 0;
+  var vjsRetryCount = 0;
   function loadServer2Stream(sc, resumeAt, audioIdx) {
     if (!sc) return;
-    clearTimeout(vjsHlsWatchdog);
     vjsCurSc = sc;
+    vjsRetryCount = 0;
     vjsDesiredResumeAt = (isFinite(resumeAt) && resumeAt > 2) ? Number(resumeAt) : 0;
     if (typeof audioIdx === 'number' && audioIdx >= 0) vjsAudioIdx = audioIdx;
     try { fetch('/api/prewarm/' + encodeURIComponent(sc), { method: 'POST', keepalive: true }).catch(function () {}); } catch (_) {}
@@ -10674,12 +10739,9 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     if (!p) return;
 
     var targetSeek = (isFinite(resumeAt) && resumeAt > 2) ? Number(resumeAt) : 0;
-    var hlsUrl = getServer2HlsUrl(sc, vjsAudioIdx);
+    vjsPendingSeek = targetSeek > 2 ? targetSeek : -1;
     p.error(null);
-    p.src({ src: hlsUrl, type: 'application/x-mpegURL' });
-    var progressed = false;
-    var onProg = function () { progressed = true; clearTimeout(vjsHlsWatchdog); };
-    p.one('playing', onProg);
+    p.src(getServer2SourceObj(sc));
     function safeVjsPlay() {
       if (!p || currentServer !== 'server2') return;
       var pr = p.play();
@@ -10688,46 +10750,40 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
           try {
             p.muted(true);
             var pr2 = p.play();
-            if (pr2 && typeof pr2.catch === 'function') pr2.catch(function () {});
+            if (pr2 && typeof pr2.then === 'function') {
+              pr2.then(function () {
+                var upill = document.getElementById('p4uUnmutePill');
+                var stg = document.getElementById('playerWrapper');
+                var doUnmute = function () {
+                  try { p.muted(false); p.volume(1); } catch (_) {}
+                  if (upill) upill.classList.remove('open');
+                };
+                if (upill) {
+                  upill.classList.add('open');
+                  upill.onclick = function (ev) { ev.stopPropagation(); doUnmute(); };
+                }
+                if (stg) stg.addEventListener('pointerdown', doUnmute, { once: true, capture: true });
+                if (typeof showToast === 'function') showToast('Playing muted — tap for 100% sound');
+              }).catch(function () {});
+            }
           } catch (_) {}
         });
       }
     }
     p.one('loadedmetadata', function () {
-      if (targetSeek > 2) {
-        try { p.currentTime(targetSeek); } catch (_) {}
-      }
+      applyVjsPendingSeek();
       if (vjsSubIdx >= 0) applyServer2Subtitle(sc, vjsSubIdx);
       safeVjsPlay();
       if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
     });
     p.one('canplay', function () {
+      applyVjsPendingSeek();
       if (currentServer === 'server2' && p.paused()) {
         safeVjsPlay();
       }
       if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
     });
     safeVjsPlay();
-    // 18s Server 2 HLS stall watchdog: ONLY falls back to direct range MP4 for browser-native MP4/WebM files (never destroys MKV HLS!)
-    vjsHlsWatchdog = setTimeout(function () {
-      if (currentServer !== 'server2' || progressed || sc !== vjsCurSc) return;
-      try {
-        var fn = (typeof FILE_NAME === 'string' ? FILE_NAME : '').toLowerCase();
-        var isNativeMp4 = /\.(mp4|m4v|webm|mov)(\?|$)/i.test(fn);
-        var cur = p.currentSrc() || '';
-        if (isNativeMp4 && cur.indexOf('/api/hls/') !== -1 && (p.readyState() < 2 || p.paused())) {
-          p.error(null);
-          p.src({ src: getServer2DirectUrl(sc), type: 'video/mp4' });
-          p.one('loadedmetadata', function () {
-            if (targetSeek > 2) { try { p.currentTime(targetSeek); } catch (_) {} }
-            if (vjsSubIdx >= 0) applyServer2Subtitle(sc, vjsSubIdx);
-            safeVjsPlay();
-            if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
-          });
-          safeVjsPlay();
-        }
-      } catch (_) {}
-    }, 18000);
     loadServer2Tracks(sc);
   }
 
@@ -10807,6 +10863,8 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
             }
           }
           if (typeof mp1.pause === 'function') mp1.pause();
+          if (mp1.player && typeof mp1.player.pause === 'function') mp1.player.pause();
+          try { mp1.src = ''; } catch (_) {}
           mp1.removeAttribute('src');
         }
       } catch (_) {}

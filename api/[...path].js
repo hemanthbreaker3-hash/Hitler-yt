@@ -8203,7 +8203,6 @@ export default async function handler(req, res) {
       pathname.startsWith('/audio-aac/') ||
       pathname.startsWith('/subtitle/') ||
       pathname.startsWith('/range/') ||
-      pathname.startsWith('/api/hls/') ||
       pathname.startsWith('/api/sub/') ||
       pathname.startsWith('/api/main-stream/') ||
       pathname.startsWith('/api/stream-token/') ||
@@ -8330,9 +8329,9 @@ export default async function handler(req, res) {
             responseHeaders['access-control-allow-origin'] = '*';
             responseHeaders['access-control-expose-headers'] = 'Content-Length, Content-Range, Accept-Ranges, Content-Disposition, Content-Type';
             responseHeaders['access-control-allow-methods'] = 'GET, HEAD, OPTIONS';
-            if ((pathname.startsWith('/api/hls/') && pathname.endsWith('.ts')) || pathname.startsWith('/range/')) {
+            if (pathname.startsWith('/range/')) {
               responseHeaders['cache-control'] = 'public, max-age=2592000, s-maxage=2592000, immutable';
-            } else if (pathname.startsWith('/api/hls/') || pathname.startsWith('/api/sub/') || pathname.startsWith('/api/tracks/') || pathname.startsWith('/subtitle/')) {
+            } else if (pathname.startsWith('/api/sub/') || pathname.startsWith('/api/tracks/') || pathname.startsWith('/subtitle/')) {
               responseHeaders['cache-control'] = 'public, max-age=3600, s-maxage=3600';
             } else if (pathname.startsWith('/dl/') && (status === 200 || status === 206)) {
               responseHeaders['vary'] = 'Range';
