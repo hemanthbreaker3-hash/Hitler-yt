@@ -2,7 +2,12 @@
 {% block title %}{{ title_page.title if title_page else file.filename }} · {{ BRANDING }}{% endblock %}
 {% block head %}
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+{% set _is_ext_media = (is_external_media if is_external_media is defined else false) or (file.short_code|string).startswith('ext_') %}
+{% if _is_ext_media %}
+<script src="https://cdn.jsdelivr.net/npm/movi-player@0.4.1/dist/element.global.js" crossorigin="anonymous"></script>
+{% else %}
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js" crossorigin="anonymous"></script>
+{% endif %}
 <style>
   /* === Built-In OTT HLS Player (Obsidian & Amber, Zero External Servers) === */
   .ott-stage-outer {
@@ -620,6 +625,10 @@
   }
 
   .ott-ghud-fill.is-boost{background:linear-gradient(90deg,#ff7a00,#ef4444)}
+
+  movi-player#ottVideo{width:100%;height:100%;display:block;background:#000;position:relative;z-index:2}
+  movi-player#ottVideo::part(controls){display:none!important;opacity:0!important;pointer-events:none!important}
+
 </style>
 {% endblock %}
 
@@ -643,7 +652,12 @@
 <div class="ott-stage-outer">
   <div class="ott-stage" id="playerWrapper">
     {% if _bg %}<div class="ott-backdrop" style="background-image:url('{{ _bg }}')"></div>{% endif %}
+    {% set _is_ext_media = (is_external_media if is_external_media is defined else false) or (file.short_code|string).startswith('ext_') %}
+    {% if _is_ext_media %}
+    <movi-player id="ottVideo" playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" noerrorscreen nohotkeys theme="dark" themecolor="#ff7a00"></movi-player>
+    {% else %}
     <video id="ottVideo" playsinline webkit-playsinline x5-playsinline crossorigin="anonymous" preload="auto"></video>
+    {% endif %}
     <div class="ott-buf" id="ottBuf" role="status" aria-label="Loading"></div>
     <div class="ott-gesture-hud" id="ottGestureHud" aria-hidden="true">
       <div class="ott-ghud-icon" id="ottGhudIcon">🔊</div>
@@ -809,7 +823,9 @@
   const BUTTON_INDEX = Number({{ _bi|tojson }} || 0);
   const KNOWN_DURATION = Number({{ (tracks_info.duration if (tracks_info is defined and tracks_info and tracks_info.duration) else (file.duration or 0))|tojson }} || 0);
   const HLS_TOKEN_QS = String({{ (hls_token_qs if hls_token_qs is defined else '')|tojson }} || '');
+  const IS_EXT_DOWNLOAD = Boolean({{ ((is_external_media if is_external_media is defined else false) or (file.short_code|string).startswith('ext_'))|tojson }});
   const HLS_MASTER_URL = window.location.origin + '/api/hls/' + encodeURIComponent(SHORT_CODE) + '/master.m3u8' + HLS_TOKEN_QS;
+  const EXT_STREAM_URL = window.location.origin + '/stream/' + encodeURIComponent(SHORT_CODE) + HLS_TOKEN_QS;
 
   const stage = document.getElementById('playerWrapper');
   const video = document.getElementById('ottVideo');
@@ -983,7 +999,43 @@
   }
 
   /* === Native Built-In HLS Audio & Subtitle Track Controllers === */
+  function cleanTrackLabel(raw, fallback) {
+    const code = langCodeFromLabel(raw);
+    if (code) {
+      const hit = APP_AUDIO_LANGS.find((x) => x[0] === code) || APP_SUB_LANGS.find((x) => x[0] === code);
+      if (hit) return hit[1];
+    }
+    const stripped = String(raw || '').replace(/\b(aac|ac3|eac3|dts|opus|mp3|flac|pcm|5\.1|7\.1|2\.0|stereo|mono|kbps|\d+k|\d+ch|ddp|dolby|atmos|subrip|srt|ass|ssa|webvtt|vtt|pgs)\b/gi, '').replace(/[\[\](){}|•·_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    return stripped || fallback;
+  }
+
+  let moviActiveAudioId = null;
+  let moviActiveSubId = null;
+
   function getAudioTracks() {
+    if (IS_EXT_DOWNLOAD) {
+      const mp = video.player;
+      const raw = (mp && typeof mp.getAudioTracks === 'function')
+        ? mp.getAudioTracks()
+        : (Array.isArray(video.audioTracks) ? video.audioTracks : []);
+      const arr = Array.from(raw || []);
+      const curId = moviActiveAudioId !== null
+        ? moviActiveAudioId
+        : (video.audioTracks && video.audioTracks.trackId !== undefined ? video.audioTracks.trackId : null);
+      return arr.map((t, i) => {
+        const tid = (t && t.id !== undefined && t.id !== null) ? t.id : i;
+        const active = curId !== null
+          ? String(curId) === String(tid)
+          : (typeof t.selected === 'boolean' ? t.selected : (typeof t.enabled === 'boolean' ? t.enabled : i === 0));
+        return {
+          id: tid,
+          idx: i,
+          label: cleanTrackLabel((t && (t.language || t.lang || t.label || t.name || t.title)) || '', 'Audio ' + (i + 1)),
+          lang: (t && (t.language || t.lang)) || '',
+          active: !!active
+        };
+      });
+    }
     if (hls && Array.isArray(hls.audioTracks) && hls.audioTracks.length) {
       return hls.audioTracks.map((t, i) => ({
         id: i,
@@ -996,7 +1048,7 @@
       const out = [];
       for (let i = 0; i < video.audioTracks.length; i++) {
         const t = video.audioTracks[i];
-        out.push({ id: i, label: t.label || t.language || ('Audio ' + (i + 1)), lang: t.language || '', active: !!t.enabled });
+        out.push({ id: i, label: cleanTrackLabel(t.label || t.language, 'Audio ' + (i + 1)), lang: t.language || '', active: !!t.enabled });
       }
       return out;
     }
@@ -1005,13 +1057,23 @@
 
   function selectAudioTrack(idx, userInitiated) {
     const tracks = getAudioTracks();
-    if (idx < 0 || idx >= tracks.length) return;
-    if (hls && hls.audioTracks && hls.audioTracks.length) {
-      hls.audioTrack = idx;
+    const chosen = tracks.find((t) => String(t.id) === String(idx)) || tracks[idx];
+    if (!chosen) return;
+    if (IS_EXT_DOWNLOAD) {
+      try {
+        moviActiveAudioId = chosen.id;
+        const mp = video.player;
+        if (mp && typeof mp.selectAudioTrack === 'function') {
+          mp.selectAudioTrack(Number(chosen.id));
+        } else if (typeof video.selectAudioLang === 'function' && chosen.lang) {
+          video.selectAudioLang(chosen.lang);
+        }
+      } catch (_) {}
+    } else if (hls && hls.audioTracks && hls.audioTracks.length) {
+      hls.audioTrack = chosen.id;
     } else if (video.audioTracks && video.audioTracks.length) {
-      for (let i = 0; i < video.audioTracks.length; i++) video.audioTracks[i].enabled = (i === idx);
+      for (let i = 0; i < video.audioTracks.length; i++) video.audioTracks[i].enabled = (i === chosen.id);
     }
-    const chosen = tracks[idx];
     if (userInitiated && chosen) {
       const code = langCodeFromLabel(chosen.lang || chosen.label);
       if (code) writePrefs({ defaultLang: code });
@@ -1046,6 +1108,26 @@
   }
 
   function getSubTracks() {
+    if (IS_EXT_DOWNLOAD) {
+      const mp = video.player;
+      const raw = (mp && typeof mp.getSubtitleTracks === 'function')
+        ? mp.getSubtitleTracks()
+        : (video.textTracks || []);
+      const arr = Array.from(raw || []);
+      return arr.map((t, i) => {
+        const tid = (t && t.id !== undefined && t.id !== null) ? t.id : i;
+        const active = moviActiveSubId !== null
+          ? String(moviActiveSubId) === String(tid)
+          : ((t && t.mode === 'showing') || (typeof t.selected === 'boolean' && t.selected));
+        return {
+          id: tid,
+          idx: i,
+          label: cleanTrackLabel((t && (t.language || t.lang || t.label || t.name || t.title)) || '', 'Subtitle ' + (i + 1)),
+          lang: (t && (t.language || t.lang)) || '',
+          active: !!active
+        };
+      });
+    }
     if (hls && Array.isArray(hls.subtitleTracks) && hls.subtitleTracks.length) {
       return hls.subtitleTracks.map((t, i) => ({
         id: i,
@@ -1059,7 +1141,7 @@
       for (let i = 0; i < video.textTracks.length; i++) {
         const t = video.textTracks[i];
         if (t.kind !== 'subtitles' && t.kind !== 'captions') continue;
-        out.push({ id: i, label: t.label || t.language || ('Subtitle ' + (i + 1)), lang: t.language || '', active: t.mode === 'showing' });
+        out.push({ id: i, label: cleanTrackLabel(t.label || t.language, 'Subtitle ' + (i + 1)), lang: t.language || '', active: t.mode === 'showing' });
       }
       return out;
     }
@@ -1068,12 +1150,24 @@
 
   function selectSubTrack(idx, userInitiated) {
     const tracks = getSubTracks();
-    if (hls) {
-      hls.subtitleTrack = (idx == null || idx < 0) ? -1 : idx;
-      hls.subtitleDisplay = (idx != null && idx >= 0);
+    const isOff = (idx === null || idx === undefined || idx === -1 || String(idx) === '-1');
+    const chosen = isOff ? null : (tracks.find((t) => String(t.id) === String(idx)) || tracks[idx]);
+    if (IS_EXT_DOWNLOAD) {
+      try {
+        moviActiveSubId = chosen ? chosen.id : null;
+        const mp = video.player;
+        if (mp && typeof mp.selectSubtitleTrack === 'function') {
+          mp.selectSubtitleTrack(chosen ? Number(chosen.id) : null);
+        } else if (typeof video.selectSubtitleLang === 'function') {
+          video.selectSubtitleLang(chosen ? (chosen.lang || null) : null);
+        }
+      } catch (_) {}
+    } else if (hls) {
+      hls.subtitleTrack = isOff ? -1 : chosen.id;
+      hls.subtitleDisplay = !isOff;
     } else if (video.textTracks && video.textTracks.length) {
       for (let i = 0; i < video.textTracks.length; i++) {
-        video.textTracks[i].mode = (idx != null && idx >= 0 && i === idx) ? 'showing' : 'disabled';
+        video.textTracks[i].mode = (!isOff && i === chosen.id) ? 'showing' : 'disabled';
       }
     }
     if (userInitiated) {
@@ -1227,8 +1321,51 @@
     } catch (_) {}
   }
 
-  function bootHlsPlayer() {
+  async function bootHlsPlayer() {
     bufEl.classList.add('on');
+    if (IS_EXT_DOWNLOAD) {
+      try {
+        if (window.customElements && window.customElements.whenDefined) {
+          await window.customElements.whenDefined('movi-player');
+        }
+      } catch (_) {}
+      const syncMoviTracks = () => {
+        renderAudioMenu();
+        renderSubMenu();
+        if (!prefsApplied && (getAudioTracks().length || getSubTracks().length)) {
+          prefsApplied = true;
+          applyPrefsToPlayer(false);
+        }
+      };
+      ['loadedmetadata', 'canplay', 'playing', 'trackschange', 'audiotrackschange', 'subtitletrackschange'].forEach((evName) => {
+        video.addEventListener(evName, syncMoviTracks);
+      });
+      try {
+        video.setAttribute('src', EXT_STREAM_URL);
+        video.src = EXT_STREAM_URL;
+        if (typeof video.load === 'function') {
+          await video.load();
+        }
+      } catch (_) {
+        // Retry once with software decoding if hardware WebCodecs rejected codec
+        try {
+          video.setAttribute('decoder', 'software');
+          if (typeof video.load === 'function') await video.load();
+        } catch (__) {}
+      }
+      restoreResumePos();
+      syncMoviTracks();
+      safeAutoPlay();
+      // Keep progress/menus synced smoothly while Movi plays
+      let polls = 0;
+      const pollT = setInterval(() => {
+        polls += 1;
+        syncMoviTracks();
+        updateProgressUI();
+        if (polls >= 15 && getAudioTracks().length) clearInterval(pollT);
+      }, 500);
+      return;
+    }
     if (window.Hls && window.Hls.isSupported()) {
       hls = new window.Hls({
         enableWorker: true,
@@ -1363,7 +1500,9 @@
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return false;
       audioCtx = new AC();
-      const src = audioCtx.createMediaElementSource(video);
+      const mediaEl = (video.tagName === 'VIDEO' || video.tagName === 'AUDIO') ? video : (video.shadowRoot && video.shadowRoot.querySelector('video,audio'));
+      if (!mediaEl) return false;
+      const src = audioCtx.createMediaElementSource(mediaEl);
       gainNode = audioCtx.createGain();
       gainNode.gain.value = 1.0;
       src.connect(gainNode);
@@ -1936,10 +2075,12 @@ if (copyWatchBtn) copyWatchBtn.onclick = () => { navigator.clipboard?.writeText(
   function initExternalPlayers() {
     const isAndroid = /android/i.test(navigator.userAgent || '');
     const titleStr = String({{ (_base_disp_title or file.filename or 'Video')|tojson }});
+    const TARGET_EXT_URL = IS_EXT_DOWNLOAD ? EXT_STREAM_URL : HLS_MASTER_URL;
+    const TARGET_EXT_MIME = IS_EXT_DOWNLOAD ? 'video/*' : 'application/vnd.apple.mpegurl';
     let scheme = 'https';
-    let hostPath = HLS_MASTER_URL.replace(/^https?:\/\//i, '');
+    let hostPath = TARGET_EXT_URL.replace(/^https?:\/\//i, '');
     try {
-      const u = new URL(HLS_MASTER_URL);
+      const u = new URL(TARGET_EXT_URL);
       scheme = u.protocol.replace(':', '') || 'https';
       hostPath = u.host + u.pathname + u.search;
     } catch (_) {}
@@ -1948,7 +2089,7 @@ if (copyWatchBtn) copyWatchBtn.onclick = () => { navigator.clipboard?.writeText(
       return 'intent://' + hostPath +
         '#Intent;scheme=' + scheme +
         ';package=' + pkg +
-        ';type=application/vnd.apple.mpegurl' +
+        ';type=' + TARGET_EXT_MIME +
         ';S.title=' + encodeURIComponent(titleStr) +
         ';end';
     }
@@ -1962,14 +2103,14 @@ if (copyWatchBtn) copyWatchBtn.onclick = () => { navigator.clipboard?.writeText(
       });
     };
 
-    bind('extVlcBtn', isAndroid ? mkAndroidIntent('org.videolan.vlc') : ('vlc://' + HLS_MASTER_URL), 'VLC');
+    bind('extVlcBtn', isAndroid ? mkAndroidIntent('org.videolan.vlc') : ('vlc://' + TARGET_EXT_URL), 'VLC');
     bind('extMxBtn', mkAndroidIntent('com.mxtech.videoplayer.ad'), 'MX Player');
     bind('extMxProBtn', mkAndroidIntent('com.mxtech.videoplayer.pro'), 'MX Player Pro');
     bind('extPlayitBtn', mkAndroidIntent('com.playit.videoplayer'), 'PLAYit');
     bind('extKmBtn', mkAndroidIntent('com.kmplayer'), 'KMPlayer');
     bind('extSplayerBtn', mkAndroidIntent('com.young.simple.player'), 'SPlayer');
     bind('extNplayerBtn', 'nplayer-' + scheme + '://' + hostPath, 'nPlayer');
-    bind('extInfuseBtn', 'infuse://x-callback-url/play?url=' + encodeURIComponent(HLS_MASTER_URL), 'Infuse');
+    bind('extInfuseBtn', 'infuse://x-callback-url/play?url=' + encodeURIComponent(TARGET_EXT_URL), 'Infuse');
     bind('extMpvBtn', 'mpv://' + HLS_MASTER_URL, 'MPV');
   }
   initExternalPlayers();
