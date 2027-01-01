@@ -46,13 +46,14 @@
     inset: 0;
     background-size: cover;
     background-position: center;
-    filter: blur(16px) brightness(.34) saturate(1.15);
-    transform: scale(1.02);
+    filter: blur(14px) brightness(.32) saturate(1.1);
+    transform: none;
     z-index: 1;
     pointer-events: none;
-    transition: opacity .35s ease;
+    transition: opacity .3s ease;
   }
-  .ott-stage.is-playing .ott-backdrop { opacity: 0; }
+  .ott-stage.is-playing .ott-backdrop,
+  .ott-stage.has-media .ott-backdrop { opacity: 0; }
 
   #ottVideo {
     position: absolute;
@@ -990,13 +991,51 @@
     }
     return Number(video.currentTime || 0);
   }
-  function seekToSafe(sec) {
+  let moviSeekLockUntil = 0;
+  let moviSeekTarget = 0;
+  function seekToSafe(sec, resumeAfter) {
     const dur = getDurationSafe();
     const target = Math.max(0, dur > 0 ? Math.min(dur, sec) : sec);
-    if (IS_EXT_DOWNLOAD && video.player && typeof video.player.seek === 'function') {
-      try { video.player.seek(target); return; } catch (_) {}
+    if (IS_EXT_DOWNLOAD) {
+      moviSeekTarget = target;
+      moviSeekLockUntil = Date.now() + 2500;
+      if (dur > 0) {
+        const pct = Math.max(0, Math.min(100, (target / dur) * 100));
+        seekFill.style.width = pct + '%';
+        seekThumb.style.left = pct + '%';
+        timeDisp.textContent = fmtTime(target) + ' / ' + fmtTime(dur);
+      }
+      showBufDelayed();
+      const finishSeek = () => {
+        moviSeekLockUntil = 0;
+        hideBufNow();
+        if (resumeAfter) {
+          const pr = video.play();
+          if (pr && typeof pr.catch === 'function') pr.catch(() => {});
+        }
+        updateProgressUI();
+        syncPlayUI();
+      };
+      if (video.player && typeof video.player.seek === 'function') {
+        try {
+          const sp = video.player.seek(target);
+          if (sp && typeof sp.then === 'function') {
+            sp.then(finishSeek).catch(finishSeek);
+            return;
+          }
+          finishSeek();
+          return;
+        } catch (_) {}
+      }
+      try { video.currentTime = target; } catch (_) {}
+      setTimeout(finishSeek, 350);
+      return;
     }
     try { video.currentTime = target; } catch (_) {}
+    if (resumeAfter && video.paused) {
+      const pr = video.play();
+      if (pr && typeof pr.catch === 'function') pr.catch(() => {});
+    }
   }
   function getDurationSafe() {
     if (IS_EXT_DOWNLOAD && video.player && typeof video.player.getDuration === 'function') {
@@ -1024,7 +1063,8 @@
 
   function updateProgressUI() {
     const dur = getDurationSafe();
-    const cur = getCurrentTimeSafe();
+    const rawCur = getCurrentTimeSafe();
+    const cur = (IS_EXT_DOWNLOAD && Date.now() < moviSeekLockUntil) ? moviSeekTarget : rawCur;
     if (!isScrubbing && dur > 0) {
       const pct = Math.max(0, Math.min(100, (cur / dur) * 100));
       seekFill.style.width = pct + '%';
@@ -1525,6 +1565,7 @@
       };
 
       const onMoviReady = () => {
+        stage.classList.add('has-media');
         bindMoviPlayerInstance();
         syncMoviTracks();
         updateProgressUI();
@@ -1847,11 +1888,7 @@
       timeDisp.textContent = fmtTime(target) + ' / ' + fmtTime(dur);
     }
     if (commit && dur > 0) {
-      seekToSafe(target);
-      if (wasPlayingBeforeScrub && video.paused) {
-        const pr = video.play();
-        if (pr && typeof pr.catch === 'function') pr.catch(() => {});
-      }
+      seekToSafe(target, wasPlayingBeforeScrub);
       syncPlayUI();
     }
   }
