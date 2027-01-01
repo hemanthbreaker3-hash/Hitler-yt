@@ -6425,7 +6425,7 @@ function loadScript(src) { return new Promise((res, rej) => { const s = document
     }
 
     async _probeTracks(shortCode, baseOrigin) {
-      if (!shortCode || shortCode.startsWith('ext_') || this._probedFor === shortCode) return;
+      if (!shortCode || this._probedFor === shortCode) return;
       this._probedFor = shortCode;
       try {
         const cache = (window.__serverTracksCache = window.__serverTracksCache || {});

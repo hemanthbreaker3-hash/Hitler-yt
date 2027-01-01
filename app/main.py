@@ -1457,6 +1457,10 @@ async def get_tracks(short_code: str, request: Request):
         if _probed and not _probed.get("error"):
             _probed["external"] = True
             _dur_p = float(_probed.get("duration") or 0.0)
+            file_data["tracks_info"] = _probed
+            if _dur_p > 0.5:
+                file_data["duration"] = _dur_p
+            _FILE_META_CACHE[short_code] = (file_data, time.monotonic())
             try:
                 await files_col.update_one(
                     {"short_code": short_code},
@@ -2132,13 +2136,16 @@ async def api_main_stream(
         return RedirectResponse(url=f"/stream/{short_code}", status_code=307)
 
     src_url = f"{_get_local_loopback_origin(request)}/stream/{short_code}"
-    # Zero-delay seek & startup flags: fast keyframe jump (-noaccurate_seek), 256KB seek probe, HTTP range seekable
+    _is_ext_src = bool((fdoc or {}).get("external_url") and not ((fdoc or {}).get("chat_id") or (fdoc or {}).get("storage_chat_id")))
+    # Zero-delay seek & startup flags; external download-link MKVs need a larger probe window to see all audio streams
     _is_seek = start > 0.5
+    _probe_sz = "5000000" if (_is_ext_src or a >= 0) else ("262144" if _is_seek else "524288")
+    _analyze_dur = "4000000" if (_is_ext_src or a >= 0) else ("300000" if _is_seek else "600000")
     cmd = [
         "ffmpeg", "-nostdin", "-loglevel", "error",
         "-threads", "2" if needs_video_transcode else "1",
-        "-probesize", "262144" if _is_seek else "524288",
-        "-analyzeduration", "300000" if _is_seek else "600000",
+        "-probesize", _probe_sz,
+        "-analyzeduration", _analyze_dur,
         "-fflags", "+genpts+discardcorrupt+nobuffer+fastseek",
         "-user_agent", "Mozilla/5.0",
         "-seekable", "1",
