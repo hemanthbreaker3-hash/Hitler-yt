@@ -627,8 +627,8 @@
   .ott-ghud-fill.is-boost{background:linear-gradient(90deg,#ff7a00,#ef4444)}
 
   movi-player#ottVideo{width:100%;height:100%;display:block;background:#000;position:relative;z-index:2}
+  movi-player#ottVideo::part(controls){display:none!important;opacity:0!important;pointer-events:none!important}
 
-  .ott-stage.is-native-movi{touch-action:auto}
 </style>
 {% endblock %}
 
@@ -651,12 +651,13 @@
 
 <div class="ott-stage-outer">
   {% set _is_ext_media = (is_external_media if is_external_media is defined else false) or (file.short_code|string).startswith('ext_') %}
-  <div class="ott-stage{% if _is_ext_media %} is-native-movi{% endif %}" id="playerWrapper">
-    {% if _is_ext_media %}
-    <movi-player id="ottVideo" controls autoplay playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" theme="dark" themecolor="#ff7a00"></movi-player>
-    {% else %}
+  <div class="ott-stage" id="playerWrapper">
     {% if _bg %}<div class="ott-backdrop" style="background-image:url('{{ _bg }}')"></div>{% endif %}
+    {% if _is_ext_media %}
+    <movi-player id="ottVideo" playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" objectfit="contain" stablevolume subtitleedge="outline" subtitlebg="0.6" noerrorscreen nohotkeys theme="dark" themecolor="#ff7a00"></movi-player>
+    {% else %}
     <video id="ottVideo" playsinline webkit-playsinline x5-playsinline crossorigin="anonymous" preload="auto"></video>
+    {% endif %}
     <div class="ott-buf" id="ottBuf" role="status" aria-label="Loading"></div>
     <div class="ott-gesture-hud" id="ottGestureHud" aria-hidden="true">
       <div class="ott-ghud-icon" id="ottGhudIcon">🔊</div>
@@ -725,7 +726,6 @@
     <div class="ott-pop" id="ottSubPop"><div class="ott-pop-head">Subtitles</div><div id="ottSubList"></div></div>
     <div class="ott-pop" id="ottSettingsPop"><div class="ott-pop-head">App Settings</div><div id="ottSettingsBody"></div></div>
     <div class="ott-pop" id="ottSwitchPop"><div class="ott-pop-head">Switch Quality / Source</div><div id="ottSwitchList"></div></div>
-    {% endif %}
   </div>
 </div>
 
@@ -829,322 +829,6 @@
 
   const stage = document.getElementById('playerWrapper');
   const video = document.getElementById('ottVideo');
-
-  if (IS_EXT_DOWNLOAD) {
-    (async function bootNativeMoviSynced() {
-      const toastEl = document.getElementById('ottToast');
-      const RESUME_KEY = 'ott_resume_v1_' + SHORT_CODE;
-      const showToast = (msg) => {
-        if (!toastEl) return;
-        toastEl.textContent = msg;
-        toastEl.classList.add('active');
-        clearTimeout(showToast._t);
-        showToast._t = setTimeout(() => toastEl.classList.remove('active'), 2300);
-      };
-      const readPrefs = () => {
-        let cp = {};
-        try { cp = JSON.parse(localStorage.getItem('cp_prefs_v1') || '{}') || {}; } catch (_) {}
-        let autoNext = true;
-        try { const an = localStorage.getItem('p4u_autonext'); if (an === '0' || an === 'false') autoNext = false; } catch (_) {}
-        return {
-          defaultLang: String(cp.defaultLang || 'auto').toLowerCase(),
-          defaultSub: String(cp.defaultSub || 'off').toLowerCase(),
-          speed: Number(cp.speed || 1) || 1,
-          skipSec: Number(cp.skipSec || 10) || 10,
-          autoNext: autoNext
-        };
-      };
-      const writePrefs = (patch) => {
-        let cp = {};
-        try { cp = JSON.parse(localStorage.getItem('cp_prefs_v1') || '{}') || {}; } catch (_) {}
-        const next = Object.assign({}, cp, patch || {});
-        delete next.defaultServer;
-        try { localStorage.setItem('cp_prefs_v1', JSON.stringify(next)); } catch (_) {}
-        if (patch && patch.autoNext !== undefined) {
-          try { localStorage.setItem('p4u_autonext', patch.autoNext ? '1' : '0'); } catch (_) {}
-          const anBtn = document.getElementById('pcAutoNextBtn');
-          if (anBtn) {
-            anBtn.classList.toggle('is-on', !!patch.autoNext);
-            anBtn.textContent = 'Auto-Next: ' + (patch.autoNext ? 'ON' : 'OFF');
-          }
-        }
-      };
-      const extractCode = (u) => {
-        const m = String(u || '').match(/\/(?:watch|stream|dl)\/([A-Za-z0-9_-]{3,64})/i);
-        return m ? m[1] : '';
-      };
-      const buildWatchHref = (gIdx, bIdx) => {
-        const grp = WATCH_GROUPS[gIdx];
-        const btn = grp && grp.buttons && grp.buttons[bIdx];
-        if (!btn || !btn.url) return '#';
-        const sc = extractCode(btn.url);
-        const params = new URLSearchParams();
-        if (TITLE_SLUG) params.set('title', TITLE_SLUG);
-        params.set('g', String(gIdx));
-        params.set('b', String(bIdx));
-        if (sc) return '/watch/' + encodeURIComponent(sc) + '?' + params.toString();
-        params.set('url', btn.url);
-        return '/watch/ext?' + params.toString();
-      };
-      const goNextEpisode = () => {
-        if (GROUP_INDEX + 1 < WATCH_GROUPS.length) {
-          const nextBtns = (WATCH_GROUPS[GROUP_INDEX + 1].buttons || []);
-          window.location.href = buildWatchHref(GROUP_INDEX + 1, Math.min(BUTTON_INDEX, Math.max(0, nextBtns.length - 1)));
-        }
-      };
-
-      // Boot Native Movi Player
-      try {
-        if (window.customElements && window.customElements.whenDefined) {
-          await window.customElements.whenDefined('movi-player');
-        }
-      } catch (_) {}
-
-      const applyMoviPrefs = () => {
-        if (!video) return;
-        const p = readPrefs();
-        try { video.playbackRate = p.speed; } catch (_) {}
-        try {
-          if (p.defaultLang && p.defaultLang !== 'auto' && typeof video.selectAudioLang === 'function') {
-            video.selectAudioLang(p.defaultLang);
-          }
-        } catch (_) {}
-        try {
-          if (typeof video.selectSubtitleLang === 'function') {
-            if (p.defaultSub === 'off') video.selectSubtitleLang(null);
-            else if (p.defaultSub && p.defaultSub !== 'auto') video.selectSubtitleLang(p.defaultSub);
-          }
-        } catch (_) {}
-      };
-
-      const restoreResume = () => {
-        if (!video) return;
-        try {
-          const saved = Number(localStorage.getItem(RESUME_KEY) || 0);
-          const dur = Number(video.duration || KNOWN_DURATION || 0);
-          if (isFinite(saved) && saved > 8 && (!dur || saved < dur - 20)) {
-            video.currentTime = saved;
-          }
-        } catch (_) {}
-      };
-
-      if (video) {
-        video.addEventListener('loadedmetadata', () => {
-          restoreResume();
-          applyMoviPrefs();
-        }, { once: true });
-        video.addEventListener('timeupdate', () => {
-          const ct = Number(video.currentTime || 0);
-          if (ct > 5 && Math.floor(ct) % 5 === 0) {
-            try { localStorage.setItem(RESUME_KEY, String(Math.floor(ct))); } catch (_) {}
-          }
-        });
-        video.addEventListener('ended', () => {
-          try { localStorage.removeItem(RESUME_KEY); } catch (_) {}
-          if (readPrefs().autoNext) goNextEpisode();
-        });
-
-        try {
-          video.setAttribute('src', EXT_STREAM_URL);
-          video.src = EXT_STREAM_URL;
-          if (typeof video.load === 'function') await video.load();
-          restoreResume();
-          applyMoviPrefs();
-          const pr = video.play && video.play();
-          if (pr && typeof pr.catch === 'function') pr.catch(() => {});
-        } catch (_) {
-          try {
-            video.setAttribute('decoder', 'software');
-            if (typeof video.load === 'function') await video.load();
-            restoreResume();
-            applyMoviPrefs();
-            const pr2 = video.play && video.play();
-            if (pr2 && typeof pr2.catch === 'function') pr2.catch(() => {});
-          } catch (__) {}
-        }
-
-        // MediaSession lock-screen & headset sync
-        try {
-          if ('mediaSession' in navigator) {
-            const msTitle = String({{ (_base_disp_title or file.filename or 'Video')|tojson }});
-            const msArt = String({{ (_bg or '')|tojson }});
-            navigator.mediaSession.metadata = new MediaMetadata({
-              title: msTitle,
-              artist: document.title || 'Stream',
-              artwork: msArt ? [{ src: msArt, sizes: '512x512', type: 'image/jpeg' }] : []
-            });
-            navigator.mediaSession.setActionHandler('play', () => { try { video.play(); } catch (_) {} });
-            navigator.mediaSession.setActionHandler('pause', () => { try { video.pause(); } catch (_) {} });
-            navigator.mediaSession.setActionHandler('seekbackward', () => { try { video.currentTime = Math.max(0, Number(video.currentTime || 0) - readPrefs().skipSec); } catch (_) {} });
-            navigator.mediaSession.setActionHandler('seekforward', () => { try { video.currentTime = Number(video.currentTime || 0) + readPrefs().skipSec; } catch (_) {} });
-            if (GROUP_INDEX > 0) navigator.mediaSession.setActionHandler('previoustrack', () => { window.location.href = buildWatchHref(GROUP_INDEX - 1, 0); });
-            if (GROUP_INDEX + 1 < WATCH_GROUPS.length) navigator.mediaSession.setActionHandler('nexttrack', goNextEpisode);
-          }
-        } catch (_) {}
-
-        // Keyboard shortcuts synced with Movi Player
-        document.addEventListener('keydown', (e) => {
-          if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
-          const k = e.key.toLowerCase();
-          if (k === ' ' || k === 'k') { e.preventDefault(); if (video.paused) { try { video.play(); } catch (_) {} } else { try { video.pause(); } catch (_) {} } }
-          else if (k === 'arrowleft' || k === 'j') { e.preventDefault(); try { video.currentTime = Math.max(0, Number(video.currentTime || 0) - readPrefs().skipSec); } catch (_) {} }
-          else if (k === 'arrowright' || k === 'l') { e.preventDefault(); try { video.currentTime = Number(video.currentTime || 0) + readPrefs().skipSec; } catch (_) {} }
-          else if (k === 'm') { try { video.muted = !video.muted; } catch (_) {} }
-          else if (k === 'f') {
-            try {
-              if (document.fullscreenElement) document.exitFullscreen();
-              else if (stage && stage.requestFullscreen) stage.requestFullscreen();
-            } catch (_) {}
-          }
-        });
-      }
-
-      // Synced Below-Player Controls: Prev / Next, Auto-Next, Switch Quality/Source, Episodes List
-      const prevBtn = document.getElementById('prevGroupBtn');
-      const nextBtn = document.getElementById('nextGroupBtn');
-      const pcSwitchBtn = document.getElementById('pcSwitchBtn');
-      const pcAutoNextBtn = document.getElementById('pcAutoNextBtn');
-      if (prevBtn && GROUP_INDEX > 0) {
-        prevBtn.disabled = false;
-        prevBtn.onclick = () => { window.location.href = buildWatchHref(GROUP_INDEX - 1, 0); };
-      }
-      if (nextBtn && GROUP_INDEX + 1 < WATCH_GROUPS.length) {
-        nextBtn.disabled = false;
-        nextBtn.onclick = goNextEpisode;
-      }
-      if (pcAutoNextBtn) {
-        const an = readPrefs().autoNext;
-        pcAutoNextBtn.classList.toggle('is-on', an);
-        pcAutoNextBtn.textContent = 'Auto-Next: ' + (an ? 'ON' : 'OFF');
-        pcAutoNextBtn.onclick = () => {
-          const nextVal = !readPrefs().autoNext;
-          writePrefs({ autoNext: nextVal });
-          showToast('Auto-Next: ' + (nextVal ? 'ON' : 'OFF'));
-        };
-      }
-      if (pcSwitchBtn) {
-        let extSwitchPop = document.getElementById('ottSwitchPop');
-        if (!extSwitchPop && stage) {
-          extSwitchPop = document.createElement('div');
-          extSwitchPop.className = 'ott-pop';
-          extSwitchPop.id = 'ottSwitchPop';
-          extSwitchPop.innerHTML = '<div class="ott-pop-head">Switch Quality / Source</div><div id="ottSwitchList"></div>';
-          stage.appendChild(extSwitchPop);
-        }
-        const extSwitchList = extSwitchPop && extSwitchPop.querySelector('#ottSwitchList');
-        pcSwitchBtn.onclick = (e) => {
-          e.stopPropagation();
-          if (!extSwitchPop || !extSwitchList) return;
-          const grp = WATCH_GROUPS[GROUP_INDEX];
-          const btns = (grp && grp.buttons) || [];
-          extSwitchList.innerHTML = '';
-          btns.forEach((b, i) => {
-            const el = document.createElement('button');
-            el.type = 'button';
-            el.className = 'ott-pop-item' + (i === BUTTON_INDEX ? ' is-active' : '');
-            el.innerHTML = '<span>' + (b.name || ('Source ' + (i + 1))) + '</span>' + (i === BUTTON_INDEX ? '<span>✓</span>' : '');
-            el.onclick = () => { window.location.href = buildWatchHref(GROUP_INDEX, i); };
-            extSwitchList.appendChild(el);
-          });
-          extSwitchPop.classList.toggle('open');
-        };
-        document.addEventListener('click', (e) => {
-          if (extSwitchPop && extSwitchPop.classList.contains('open') && !e.target.closest('#ottSwitchPop, #pcSwitchBtn')) {
-            extSwitchPop.classList.remove('open');
-          }
-        });
-      }
-
-      const epListEl = document.getElementById('sideEpList');
-      const epSearchEl = document.getElementById('episodeSearch');
-      const epExpandBtn = document.getElementById('sideEpsExpandBtn');
-      if (epListEl && WATCH_GROUPS.length) {
-        const renderEpList = (q) => {
-          const needle = String(q || '').trim().toLowerCase();
-          epListEl.innerHTML = '';
-          WATCH_GROUPS.forEach((g, idx) => {
-            const nm = g.name || ('Part ' + (idx + 1));
-            if (needle && !nm.toLowerCase().includes(needle)) return;
-            const a = document.createElement('a');
-            a.className = 'side-ep-item' + (idx === GROUP_INDEX ? ' is-cur' : '');
-            a.href = buildWatchHref(idx, 0);
-            a.textContent = nm;
-            epListEl.appendChild(a);
-          });
-        };
-        renderEpList('');
-        if (epSearchEl) epSearchEl.oninput = () => renderEpList(epSearchEl.value);
-        if (epExpandBtn) epExpandBtn.onclick = () => { epListEl.classList.toggle('expanded'); epExpandBtn.textContent = epListEl.classList.contains('expanded') ? 'Collapse' : 'Expand'; };
-      }
-
-      // Copy Watch Link, Smart TV Pairing, External Players, View Counter
-      const copyWatchBtn = document.getElementById('copyWatchLinkBtn');
-      if (copyWatchBtn) copyWatchBtn.onclick = () => { navigator.clipboard?.writeText(window.location.href).then(() => showToast('Watch link copied')); };
-      const tvModal = document.getElementById('tvModal');
-      const tvPairBtn = document.getElementById('tvPairBtn');
-      const tvCloseBtn = document.getElementById('tvPairCloseBtn');
-      const tvSubmitBtn = document.getElementById('tvPairSubmitBtn');
-      const tvCodeInput = document.getElementById('tvCodeInput');
-      const tvPairMsg = document.getElementById('tvPairMsg');
-      if (tvPairBtn && tvModal) tvPairBtn.onclick = () => { tvModal.classList.add('active'); tvCodeInput?.focus(); };
-      if (tvCloseBtn && tvModal) tvCloseBtn.onclick = () => tvModal.classList.remove('active');
-      if (tvModal) tvModal.onclick = (e) => { if (e.target === tvModal) tvModal.classList.remove('active'); };
-      if (tvSubmitBtn) {
-        tvSubmitBtn.onclick = async () => {
-          const code = String(tvCodeInput?.value || '').trim();
-          if (!/^\d{4}$/.test(code)) { tvPairMsg.textContent = 'Enter a valid 4-digit TV code.'; return; }
-          tvPairMsg.textContent = 'Connecting…';
-          try {
-            const r = await fetch('/tv/pair', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ code: code, watch_url: window.location.pathname + window.location.search })
-            });
-            const d = await r.json();
-            tvPairMsg.textContent = (r.ok && d.ok) ? '✅ Connected! Playing on your Smart TV.' : (d.detail || 'Pairing failed.');
-          } catch (_) { tvPairMsg.textContent = 'Network error. Try again.'; }
-        };
-      }
-      const isAndroid = /android/i.test(navigator.userAgent || '');
-      const titleStr = String({{ (_base_disp_title or file.filename or 'Video')|tojson }});
-      let scheme = 'https';
-      let hostPath = EXT_STREAM_URL.replace(/^https?:\/\//i, '');
-      try {
-        const u = new URL(EXT_STREAM_URL);
-        scheme = u.protocol.replace(':', '') || 'https';
-        hostPath = u.host + u.pathname + u.search;
-      } catch (_) {}
-      const mkAndroidIntent = (pkg) => 'intent://' + hostPath + '#Intent;scheme=' + scheme + ';package=' + pkg + ';type=video/*;S.title=' + encodeURIComponent(titleStr) + ';end';
-      const bindExt = (id, href, label) => {
-        const el = document.getElementById(id);
-        if (!el) return;
-        el.setAttribute('href', href);
-        el.addEventListener('click', () => showToast('Opening in ' + label + '...'));
-      };
-      bindExt('extVlcBtn', isAndroid ? mkAndroidIntent('org.videolan.vlc') : ('vlc://' + EXT_STREAM_URL), 'VLC');
-      bindExt('extMxBtn', mkAndroidIntent('com.mxtech.videoplayer.ad'), 'MX Player');
-      bindExt('extMxProBtn', mkAndroidIntent('com.mxtech.videoplayer.pro'), 'MX Player Pro');
-      bindExt('extPlayitBtn', mkAndroidIntent('com.playit.videoplayer'), 'PLAYit');
-      bindExt('extKmBtn', mkAndroidIntent('com.kmplayer'), 'KMPlayer');
-      bindExt('extSplayerBtn', mkAndroidIntent('com.young.simple.player'), 'SPlayer');
-      bindExt('extNplayerBtn', 'nplayer-' + scheme + '://' + hostPath, 'nPlayer');
-      bindExt('extInfuseBtn', 'infuse://x-callback-url/play?url=' + encodeURIComponent(EXT_STREAM_URL), 'Infuse');
-      bindExt('extMpvBtn', 'mpv://' + EXT_STREAM_URL, 'MPV');
-      try {
-        let tok = localStorage.getItem('ott_visitor_tok');
-        if (!tok || tok.length < 24) {
-          tok = 'v_' + Math.random().toString(36).slice(2) + Date.now().toString(36) + Math.random().toString(36).slice(2);
-          localStorage.setItem('ott_visitor_tok', tok);
-        }
-        fetch('/api/views/' + encodeURIComponent(SHORT_CODE), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ visitor_token: tok })
-        }).catch(() => {});
-      } catch (_) {}
-    })();
-    return;
-  }
 
   const bufEl = document.getElementById('ottBuf');
   const unmutePill = document.getElementById('ottUnmutePill');
@@ -1280,7 +964,26 @@
     }
   }
 
+  function getCurrentTimeSafe() {
+    if (IS_EXT_DOWNLOAD && video.player && typeof video.player.getCurrentTime === 'function') {
+      const mt = Number(video.player.getCurrentTime());
+      if (isFinite(mt) && mt >= 0) return mt;
+    }
+    return Number(video.currentTime || 0);
+  }
+  function seekToSafe(sec) {
+    const dur = getDurationSafe();
+    const target = Math.max(0, dur > 0 ? Math.min(dur, sec) : sec);
+    if (IS_EXT_DOWNLOAD && video.player && typeof video.player.seek === 'function') {
+      try { video.player.seek(target); return; } catch (_) {}
+    }
+    try { video.currentTime = target; } catch (_) {}
+  }
   function getDurationSafe() {
+    if (IS_EXT_DOWNLOAD && video.player && typeof video.player.getDuration === 'function') {
+      const md = Number(video.player.getDuration());
+      if (isFinite(md) && md > 0) return md;
+    }
     const d = Number(video.duration || 0);
     if (isFinite(d) && d > 0) return d;
     return KNOWN_DURATION > 0 ? KNOWN_DURATION : 0;
@@ -1300,7 +1003,7 @@
 
   function updateProgressUI() {
     const dur = getDurationSafe();
-    const cur = Number(video.currentTime || 0);
+    const cur = getCurrentTimeSafe();
     if (!isScrubbing && dur > 0) {
       const pct = Math.max(0, Math.min(100, (cur / dur) * 100));
       seekFill.style.width = pct + '%';
@@ -1474,7 +1177,8 @@
         moviActiveSubId = chosen ? chosen.id : null;
         const mp = video.player;
         if (mp && typeof mp.selectSubtitleTrack === 'function') {
-          mp.selectSubtitleTrack(chosen ? Number(chosen.id) : null);
+          const pSub = mp.selectSubtitleTrack(chosen ? Number(chosen.id) : null);
+          if (pSub && typeof pSub.then === 'function') pSub.then(() => renderSubMenu()).catch(() => {});
         } else if (typeof video.selectSubtitleLang === 'function') {
           video.selectSubtitleLang(chosen ? (chosen.lang || null) : null);
         }
@@ -1488,14 +1192,13 @@
       }
     }
     if (userInitiated) {
-      if (idx == null || idx < 0) {
+      if (isOff || !chosen) {
         writePrefs({ defaultSub: 'off' });
         showToast('Subtitles: Off');
       } else {
-        const chosen = tracks.find((t) => t.id === idx);
-        const code = chosen ? langCodeFromLabel(chosen.lang || chosen.label) : '';
+        const code = langCodeFromLabel(chosen.lang || chosen.label);
         if (code) writePrefs({ defaultSub: code });
-        showToast('Subtitles: ' + (chosen ? chosen.label : 'On'));
+        showToast('Subtitles: ' + chosen.label);
       }
     }
     renderSubMenu();
@@ -1544,6 +1247,13 @@
   function applyPrefsToPlayer(force) {
     const p = readPrefs();
     video.playbackRate = p.speed;
+    if (IS_EXT_DOWNLOAD) {
+      try {
+        video.setAttribute('objectfit', p.fit);
+        if (video.player && typeof video.player.setFitMode === 'function') video.player.setFitMode(p.fit);
+        if (video.player && typeof video.player.setPlaybackRate === 'function') video.player.setPlaybackRate(p.speed);
+      } catch (_) {}
+    }
     video.classList.remove('fit-cover', 'fit-fill');
     if (p.fit === 'cover') video.classList.add('fit-cover');
     else if (p.fit === 'fill') video.classList.add('fit-fill');
@@ -1633,7 +1343,7 @@
       const saved = Number(localStorage.getItem(RESUME_KEY) || 0);
       const dur = getDurationSafe();
       if (isFinite(saved) && saved > 8 && (!dur || saved < dur - 20)) {
-        video.currentTime = saved;
+        seekToSafe(saved);
       }
     } catch (_) {}
   }
@@ -1673,14 +1383,55 @@
       restoreResumePos();
       syncMoviTracks();
       safeAutoPlay();
-      // Keep progress/menus synced smoothly while Movi plays
+      // Bind EXACT movi-player@0.4.1 PlayerEventMap events (camelCase) & official player config
+      try {
+        const mp = video.player;
+        if (mp) {
+          if (typeof mp.setSubtitleControlsPadding === 'function') mp.setSubtitleControlsPadding(76);
+          if (typeof mp.setMaxBufferSize === 'function') mp.setMaxBufferSize(64);
+          if (typeof mp.setStableAudio === 'function') mp.setStableAudio(true);
+        }
+        if (mp && typeof mp.on === 'function') {
+          mp.on('loadEnd', () => { hideBufNow(); syncMoviTracks(); updateProgressUI(); });
+          mp.on('tracksChange', () => { syncMoviTracks(); });
+          mp.on('durationChange', () => { updateProgressUI(); });
+          mp.on('timeUpdate', () => { updateProgressUI(); });
+          mp.on('bufferUpdate', (ranges) => {
+            const dur = getDurationSafe();
+            if (dur > 0 && Array.isArray(ranges) && ranges.length) {
+              const endB = Number(ranges[ranges.length - 1].end || 0);
+              seekBuf.style.width = Math.max(0, Math.min(100, (endB / dur) * 100)) + '%';
+            }
+          });
+          mp.on('stateChange', (st) => {
+            const s = String(st || '').toLowerCase();
+            if (s === 'buffering' || s === 'loading') showBufDelayed();
+            else hideBufNow();
+            if (s === 'playing') stage.classList.add('is-playing');
+            if (s === 'ready' || s === 'playing') syncMoviTracks();
+            syncPlayUI();
+          });
+          mp.on('ended', () => {
+            hideBufNow();
+            syncPlayUI();
+            try { localStorage.removeItem(RESUME_KEY); } catch (_) {}
+            if (readPrefs().autoNext) goNextEpisode();
+          });
+        }
+      } catch (_) {}
+      // Keep progress bar, timer, and tracks silky-smooth while Movi plays
       let polls = 0;
-      const pollT = setInterval(() => {
-        polls += 1;
-        syncMoviTracks();
+      setInterval(() => {
         updateProgressUI();
-        if (polls >= 15 && getAudioTracks().length) clearInterval(pollT);
-      }, 500);
+        if (!video.paused) {
+          hideBufNow();
+          stage.classList.add('is-playing');
+        }
+        if (polls < 20) {
+          polls += 1;
+          syncMoviTracks();
+        }
+      }, 300);
       return;
     }
     if (window.Hls && window.Hls.isSupported()) {
@@ -1799,8 +1550,8 @@
   }
   playBtn.onclick = (e) => { e.stopPropagation(); togglePlay(); };
   centerPlayBtn.onclick = (e) => { e.stopPropagation(); togglePlay(); };
-  back10Btn.onclick = (e) => { e.stopPropagation(); video.currentTime = Math.max(0, video.currentTime - readPrefs().skipSec); pokeControls(); };
-  fwd10Btn.onclick = (e) => { e.stopPropagation(); video.currentTime = Math.min(getDurationSafe() || (video.currentTime + 10), video.currentTime + readPrefs().skipSec); pokeControls(); };
+  back10Btn.onclick = (e) => { e.stopPropagation(); seekToSafe(getCurrentTimeSafe() - readPrefs().skipSec); pokeControls(); };
+  fwd10Btn.onclick = (e) => { e.stopPropagation(); seekToSafe(getCurrentTimeSafe() + readPrefs().skipSec); pokeControls(); };
 
   /* === 0%-300% True Volume Amplification (Web Audio GainNode) === */
   let masterVol = 1.0; // 0.0 to 3.0 (0% to 300%)
@@ -1817,6 +1568,12 @@
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return false;
       audioCtx = new AC();
+      if (IS_EXT_DOWNLOAD && video.player && video.player.audioRenderer && video.player.audioRenderer.gainNode) {
+        gainNode = video.player.audioRenderer.gainNode;
+        audioCtx = video.player.audioRenderer.context || video.player.audioRenderer.audioContext || null;
+        if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+        return true;
+      }
       const mediaEl = (video.tagName === 'VIDEO' || video.tagName === 'AUDIO') ? video : (video.shadowRoot && video.shadowRoot.querySelector('video,audio'));
       if (!mediaEl) return false;
       const src = audioCtx.createMediaElementSource(mediaEl);
@@ -1914,7 +1671,7 @@
     if (commit && dur > 0) {
       seekFill.style.width = (ratio * 100) + '%';
       seekThumb.style.left = (ratio * 100) + '%';
-      video.currentTime = target;
+      seekToSafe(target);
     }
   }
   seekWrap.addEventListener('pointerdown', (e) => {
@@ -1945,7 +1702,7 @@
       const rect = stage.getBoundingClientRect();
       const leftSide = (e.clientX - rect.left) < rect.width / 2;
       const delta = readPrefs().skipSec;
-      video.currentTime = leftSide ? Math.max(0, video.currentTime - delta) : Math.min(getDurationSafe() || (video.currentTime + delta), video.currentTime + delta);
+      seekToSafe(leftSide ? (getCurrentTimeSafe() - delta) : (getCurrentTimeSafe() + delta));
       triggerSeekRipple(leftSide, delta);
       lastTapAt = 0;
     } else {
@@ -1964,12 +1721,12 @@
     else if (k === 'arrowleft' || k === 'j') {
       e.preventDefault();
       const d = readPrefs().skipSec;
-      video.currentTime = Math.max(0, video.currentTime - d);
+      seekToSafe(getCurrentTimeSafe() - d);
       triggerSeekRipple(true, d); pokeControls();
     } else if (k === 'arrowright' || k === 'l') {
       e.preventDefault();
       const d = readPrefs().skipSec;
-      video.currentTime = Math.min(getDurationSafe() || (video.currentTime + d), video.currentTime + d);
+      seekToSafe(getCurrentTimeSafe() + d);
       triggerSeekRipple(false, d); pokeControls();
     } else if (k === 'arrowup') {
       e.preventDefault();
@@ -2003,7 +1760,7 @@
       }
     } else if (/^[0-9]$/.test(k)) {
       const dur = getDurationSafe();
-      if (dur > 0) { video.currentTime = dur * (Number(k) / 10); pokeControls(); }
+      if (dur > 0) { seekToSafe(dur * (Number(k) / 10)); pokeControls(); }
     }
   });
 
@@ -2340,7 +2097,7 @@ if (copyWatchBtn) copyWatchBtn.onclick = () => { navigator.clipboard?.writeText(
 
     if (st.mode === 'scrub') {
       const dur = getDurationSafe();
-      if (dur > 0) video.currentTime = st.targetTime;
+      if (dur > 0) seekToSafe(st.targetTime);
       return;
     }
     if (st.mode === 'brightness' || st.mode === 'volume' || wasBoost) return;
@@ -2351,9 +2108,7 @@ if (copyWatchBtn) copyWatchBtn.onclick = () => { navigator.clipboard?.writeText(
       suppressNextClick = true;
       const delta = readPrefs().skipSec;
       const leftSide = st.side === 'left';
-      video.currentTime = leftSide
-        ? Math.max(0, video.currentTime - delta)
-        : Math.min(getDurationSafe() || (video.currentTime + delta), video.currentTime + delta);
+      seekToSafe(leftSide ? (getCurrentTimeSafe() - delta) : (getCurrentTimeSafe() + delta));
       triggerSeekRipple(leftSide, delta);
       lastTouchEndAt = 0;
     } else {
