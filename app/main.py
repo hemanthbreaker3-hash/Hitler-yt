@@ -104,6 +104,11 @@ async def lifespan(app: FastAPI):
                         await cleanup_streamer_caches()
                     except Exception:
                         pass
+                    try:
+                        from app.streamer.hls import cleanup_hls_cache
+                        cleanup_hls_cache()
+                    except Exception:
+                        pass
                     # Prune /tmp/hitler_sub_cache (remove >24h old or keep max 200 newest)
                     _sub_dir = "/tmp/hitler_sub_cache"
                     if os.path.isdir(_sub_dir):
@@ -894,7 +899,7 @@ async def watch_page(request: Request, short_code: str):
 
     fs_user = (player_settings.get("filestore_bot_username") or "").strip().lstrip("@")
 
-    # Instant-play prewarm: fetch first 6 MiB + last 2 MiB into RAM while browser downloads watch.html & movi-player JS
+    # Instant-play prewarm: fetch first 6 MiB + last 2 MiB into RAM while browser downloads watch.html & built-in HLS player JS
     try:
         if file_data and player_settings.get("streaming_enabled", True) and player_settings.get("built_in_player_enabled", True):
             _pw_sc = str(file_data.get("short_code") or short_code)
@@ -939,6 +944,11 @@ async def watch_page(request: Request, short_code: str):
             "is_external_media": bool(file_data.get("external_url") and not (file_data.get("chat_id") or file_data.get("storage_chat_id"))),
             "external_direct_fallback": (str(file_data.get("external_url") or "") if (file_data.get("external_url") and file_data.get("source_type") != "gofile") else ""),
             "tracks_info": (file_data.get("tracks_info") if isinstance(file_data.get("tracks_info"), dict) else {}),
+            "hls_token_qs": (
+                (lambda _sec: (lambda _t: f"?exp={_t[0]}&sig={_t[1]}")(_sec.sign_stream_token(str(file_data.get("short_code") or short_code))) if _sec.is_signing_required() else "")(
+                    __import__("app.streamer.security", fromlist=["is_signing_required", "sign_stream_token"])
+                )
+            ),
         },
     )
 
@@ -1928,7 +1938,7 @@ async def api_subtitle_vtt(short_code: str, track_idx: int, request: Request, of
     if not shutil.which("ffmpeg"):
         raise HTTPException(status_code=503, detail="ffmpeg not installed on server")
 
-    src_url = f"{_get_local_loopback_origin(request)}/stream/{short_code}"
+    src_url = f"{_get_local_loopback_origin(request)}/stream/{short_code}{qs}"
     _sub_urls = [src_url]
     try:
         _fdoc_sub = await _get_file_cached(short_code)
@@ -2349,6 +2359,185 @@ async def tv_pair_device(request: Request):
     except Exception:
         pass
     return JSONResponse({"ok": True, "code": code, "watch_url": watch_url})
+
+
+
+
+# =============================================================================
+# BUILT-IN VIRTUAL-VOD HLS STREAMING INFRASTRUCTURE (Telegram + Download Links)
+# =============================================================================
+_HLS_CORS_HEADERS = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+    "Access-Control-Allow-Headers": "Range, Content-Type, Accept, Origin",
+    "Access-Control-Max-Age": "86400",
+}
+
+
+async def _hls_resolve_media(short_code: str, request: Request):
+    """Validate token/settings and return (file_data, tracks_info, duration, src_urls, qs)."""
+    from app.streamer.security import verify_stream_token, is_signing_required
+
+    runtime = await get_settings()
+    if runtime.get("streaming_enabled") is False:
+        raise HTTPException(status_code=403, detail="Streaming is currently disabled")
+
+    exp = request.query_params.get("exp")
+    sig = request.query_params.get("sig")
+    if is_signing_required() and not verify_stream_token(short_code, exp, sig):
+        raise HTTPException(status_code=403, detail="Invalid or expired stream token")
+    qs = f"?exp={exp}&sig={sig}" if (exp and sig) else ""
+
+    file_data = await _get_file_cached(short_code)
+    if not file_data:
+        raise HTTPException(status_code=404, detail="Media not found")
+
+    tinfo = file_data.get("tracks_info") if isinstance(file_data.get("tracks_info"), dict) else {}
+    # Ensure tracks_info is probed for both Telegram files and external download links
+    if not tinfo or float(tinfo.get("duration") or 0) <= 0.5 or (not tinfo.get("video_tracks") and not tinfo.get("audio_tracks")):
+        try:
+            resp_t = await api_tracks(short_code, request)
+            if hasattr(resp_t, "body") and resp_t.body:
+                import json as _hls_json
+                parsed_t = _hls_json.loads(resp_t.body.decode("utf-8", errors="replace"))
+                if isinstance(parsed_t, dict) and not parsed_t.get("error"):
+                    tinfo = parsed_t
+        except Exception:
+            pass
+
+    duration = float((tinfo or {}).get("duration") or file_data.get("duration") or 0.0)
+    if duration <= 0.5:
+        duration = 7200.0  # Safe 2h fallback if upstream server omits duration
+
+    src_url = f"{_get_local_loopback_origin(request)}/stream/{short_code}"
+    src_urls = [src_url]
+    if file_data.get("external_url") and file_data.get("source_type") != "gofile":
+        d_ext = str(file_data["external_url"]).strip()
+        if d_ext.startswith(("http://", "https://")):
+            src_urls.append(d_ext)
+
+    return file_data, (tinfo or {}), duration, src_urls, qs
+
+
+@app.api_route("/api/hls/{short_code}/master.m3u8", methods=["GET", "HEAD", "OPTIONS"])
+async def api_hls_master(short_code: str, request: Request):
+    if request.method == "OPTIONS":
+        return Response(status_code=204, headers=_HLS_CORS_HEADERS)
+    from app.streamer.hls import build_master_playlist
+    _, tinfo, _, _, qs = await _hls_resolve_media(short_code, request)
+    body = build_master_playlist(short_code, tinfo, qs=qs)
+    return Response(
+        content=body,
+        media_type="application/vnd.apple.mpegurl; charset=utf-8",
+        headers={**_HLS_CORS_HEADERS, "Cache-Control": "no-store, no-transform"},
+    )
+
+
+@app.api_route("/api/hls/{short_code}/video.m3u8", methods=["GET", "HEAD", "OPTIONS"])
+async def api_hls_video_playlist(short_code: str, request: Request):
+    if request.method == "OPTIONS":
+        return Response(status_code=204, headers=_HLS_CORS_HEADERS)
+    from app.streamer.hls import build_media_playlist
+    _, _, duration, _, qs = await _hls_resolve_media(short_code, request)
+    body = build_media_playlist(short_code, duration, f"/api/hls/{{short_code}}/v/{{seg_idx}}.ts{qs}")
+    return Response(
+        content=body,
+        media_type="application/vnd.apple.mpegurl; charset=utf-8",
+        headers={**_HLS_CORS_HEADERS, "Cache-Control": "no-store, no-transform"},
+    )
+
+
+@app.api_route("/api/hls/{short_code}/audio/{a_idx}.m3u8", methods=["GET", "HEAD", "OPTIONS"])
+async def api_hls_audio_playlist(short_code: str, a_idx: int, request: Request):
+    if request.method == "OPTIONS":
+        return Response(status_code=204, headers=_HLS_CORS_HEADERS)
+    if a_idx < 0 or a_idx > 32:
+        raise HTTPException(status_code=400, detail="Invalid audio track index")
+    from app.streamer.hls import build_media_playlist
+    _, _, duration, _, qs = await _hls_resolve_media(short_code, request)
+    body = build_media_playlist(short_code, duration, f"/api/hls/{{short_code}}/a/{a_idx}/{{seg_idx}}.ts{qs}")
+    return Response(
+        content=body,
+        media_type="application/vnd.apple.mpegurl; charset=utf-8",
+        headers={**_HLS_CORS_HEADERS, "Cache-Control": "no-store, no-transform"},
+    )
+
+
+@app.api_route("/api/hls/{short_code}/sub/{s_idx}.m3u8", methods=["GET", "HEAD", "OPTIONS"])
+async def api_hls_sub_playlist(short_code: str, s_idx: int, request: Request):
+    if request.method == "OPTIONS":
+        return Response(status_code=204, headers=_HLS_CORS_HEADERS)
+    if s_idx < 0 or s_idx > 64:
+        raise HTTPException(status_code=400, detail="Invalid subtitle track index")
+    from app.streamer.hls import build_subtitle_playlist
+    _, _, duration, _, qs = await _hls_resolve_media(short_code, request)
+    body = build_subtitle_playlist(short_code, s_idx, duration, qs=qs)
+    return Response(
+        content=body,
+        media_type="application/vnd.apple.mpegurl; charset=utf-8",
+        headers={**_HLS_CORS_HEADERS, "Cache-Control": "no-store, no-transform"},
+    )
+
+
+@app.api_route("/api/hls/{short_code}/v/{seg_idx}.ts", methods=["GET", "HEAD", "OPTIONS"])
+async def api_hls_video_seg(short_code: str, seg_idx: int, request: Request):
+    if request.method == "OPTIONS":
+        return Response(status_code=204, headers=_HLS_CORS_HEADERS)
+    if seg_idx < 0 or seg_idx > 20000:
+        raise HTTPException(status_code=400, detail="Invalid segment index")
+    from app.streamer.hls import generate_ts_segment, schedule_next_segment_prefetch
+    _, tinfo, duration, src_urls, _ = await _hls_resolve_media(short_code, request)
+    vtracks = (tinfo or {}).get("video_tracks") or []
+    v0 = (vtracks[0] if vtracks else {}) or {}
+    try:
+        data = await generate_ts_segment(short_code, "v", 0, seg_idx, duration, src_urls, vtrack=v0)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Video segment error: {exc}")
+    schedule_next_segment_prefetch(short_code, "v", 0, seg_idx, duration, src_urls, vtrack=v0)
+    return Response(
+        content=data,
+        media_type="video/mp2t",
+        headers={**_HLS_CORS_HEADERS, "Cache-Control": "public, max-age=1800"},
+    )
+
+
+@app.api_route("/api/hls/{short_code}/a/{a_idx}/{seg_idx}.ts", methods=["GET", "HEAD", "OPTIONS"])
+async def api_hls_audio_seg(short_code: str, a_idx: int, seg_idx: int, request: Request):
+    if request.method == "OPTIONS":
+        return Response(status_code=204, headers=_HLS_CORS_HEADERS)
+    if a_idx < 0 or a_idx > 32 or seg_idx < 0 or seg_idx > 20000:
+        raise HTTPException(status_code=400, detail="Invalid audio segment index")
+    from app.streamer.hls import generate_ts_segment, schedule_next_segment_prefetch
+    _, _, duration, src_urls, _ = await _hls_resolve_media(short_code, request)
+    try:
+        data = await generate_ts_segment(short_code, "a", a_idx, seg_idx, duration, src_urls)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Audio segment error: {exc}")
+    schedule_next_segment_prefetch(short_code, "a", a_idx, seg_idx, duration, src_urls)
+    return Response(
+        content=data,
+        media_type="video/mp2t",
+        headers={**_HLS_CORS_HEADERS, "Cache-Control": "public, max-age=1800"},
+    )
+
+
+@app.api_route("/api/hls/{short_code}/s/{s_idx}/sub.vtt", methods=["GET", "HEAD", "OPTIONS"])
+async def api_hls_sub_vtt(short_code: str, s_idx: int, request: Request):
+    if request.method == "OPTIONS":
+        return Response(status_code=204, headers=_HLS_CORS_HEADERS)
+    resp = await api_subtitle_vtt(short_code, s_idx, request, offset=0.0)
+    raw = resp.body.decode("utf-8", errors="replace") if getattr(resp, "body", None) else "WEBVTT\n\n"
+    if "X-TIMESTAMP-MAP" not in raw[:120]:
+        if raw.lstrip("\ufeff").startswith("WEBVTT"):
+            parts = raw.split("\n", 1)
+            raw = parts[0] + "\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n" + (parts[1] if len(parts) > 1 else "\n")
+        else:
+            raw = "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n\n" + raw
+    return Response(
+        content=raw,
+        media_type="text/vtt; charset=utf-8",
+        headers={**_HLS_CORS_HEADERS, "Cache-Control": "public, max-age=3600"},
+    )
 
 
 if __name__ == "__main__":
