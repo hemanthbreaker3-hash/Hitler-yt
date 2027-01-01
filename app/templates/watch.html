@@ -15,7 +15,7 @@
     background: #000;
     position: relative;
     z-index: 4;
-    overflow-x: clip;
+    overflow: hidden;
   }
   .ott-stage {
     position: relative;
@@ -46,8 +46,8 @@
     inset: 0;
     background-size: cover;
     background-position: center;
-    filter: blur(18px) brightness(.38) saturate(1.2);
-    transform: scale(1.08);
+    filter: blur(16px) brightness(.34) saturate(1.15);
+    transform: scale(1.02);
     z-index: 1;
     pointer-events: none;
     transition: opacity .35s ease;
@@ -78,18 +78,21 @@
     text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
   }
 
-  /* Buffering Spinner Pill */
+  /* Buffering Spinner Pill (matches center play footprint, never overlaps center cluster) */
   .ott-buf {
     position: absolute;
     top: 50%;
     left: 50%;
     transform: translate(-50%, -50%);
     z-index: 22;
-    width: 52px;
-    height: 52px;
+    width: 64px;
+    height: 64px;
     border-radius: 50%;
-    background: rgba(9, 12, 18, 0.72);
-    border: 2px solid rgba(255, 255, 255, 0.14);
+    background: rgba(9, 12, 18, 0.78);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border: 1.5px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
     display: none;
     align-items: center;
     justify-content: center;
@@ -98,12 +101,13 @@
   .ott-buf.on { display: flex; }
   .ott-buf::after {
     content: "";
-    width: 26px;
-    height: 26px;
+    width: 30px;
+    height: 30px;
     border-radius: 50%;
-    border: 3px solid rgba(255, 255, 255, 0.2);
+    border: 3px solid rgba(255, 255, 255, 0.18);
     border-top-color: #ff7a00;
-    animation: ottSpin .75s linear infinite;
+    border-right-color: rgba(255, 178, 107, 0.55);
+    animation: ottSpin .72s linear infinite;
   }
   @keyframes ottSpin { to { transform: rotate(360deg); } }
 
@@ -157,9 +161,10 @@
   }
   .ott-stage.controls-hidden.is-playing .ott-center-cluster,
   .ott-stage.is-buffering .ott-center-cluster,
+  .ott-stage:has(#ottBuf.on) .ott-center-cluster,
   .ott-stage.is-locked .ott-center-cluster {
-    opacity: 0;
-    pointer-events: none;
+    opacity: 0 !important;
+    pointer-events: none !important;
   }
   .ott-cbtn {
     appearance: none;
@@ -633,6 +638,8 @@
     .ott-center-cluster{gap:16px}
     .ott-cbtn-play{width:52px;height:52px}
     .ott-cbtn-play svg{width:22px;height:22px}
+    .ott-buf{width:52px;height:52px}
+    .ott-buf::after{width:24px;height:24px}
     .ott-cbtn-skip{width:38px;height:38px;font-size:11px}
   }
 
@@ -725,7 +732,7 @@
         </div>
         <div class="ott-ctrl-right">
           <button type="button" class="ott-btn" id="ottAudioBtn" title="Audio Track"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg> <span id="ottAudioLbl">Audio</span></button>
-          <button type="button" class="ott-btn" id="ottSubBtn" title="Subtitles">CC <span id="ottSubLbl">Off</span></button>
+          <button type="button" class="ott-btn" id="ottSubBtn" title="Subtitles"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 9.5a2.5 2.5 0 1 0 0 5"/><path d="M17 9.5a2.5 2.5 0 1 0 0 5"/></svg> <span id="ottSubLbl">Off</span></button>
           <button type="button" class="ott-btn ott-btn-icon" id="ottSettingsBtn" title="App Settings" aria-label="Settings"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
           <button type="button" class="ott-btn ott-btn-icon" id="ottPipBtn" title="Picture-in-Picture" aria-label="PiP"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="8" height="6" rx="1" fill="currentColor"/></svg></button>
           <button type="button" class="ott-btn ott-btn-icon" id="ottFsBtn" title="Fullscreen" aria-label="Fullscreen"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg></button>
@@ -1439,6 +1446,7 @@
 
   async function bootHlsPlayer() {
     bufEl.classList.add('on');
+    stage.classList.add('is-buffering');
     if (IS_EXT_DOWNLOAD) {
       try {
         if (window.customElements && window.customElements.whenDefined) {
@@ -1550,11 +1558,14 @@
         updateProgressUI();
         const mp = video.player;
         const st = (mp && typeof mp.getState === 'function') ? String(mp.getState() || '').toLowerCase() : '';
-        if (st === 'playing' || video.playing || (!video.paused && video.readyState >= 3)) {
+        const moviBuf = video.classList.contains('is-buffering') || st === 'loading' || st === 'buffering';
+        if (moviBuf) {
+          showBufDelayed();
+        } else if (st === 'playing' || video.playing || (!video.paused && video.readyState >= 3)) {
           hideBufNow();
           stage.classList.add('is-playing');
-        } else if (st === 'loading' || st === 'buffering') {
-          showBufDelayed();
+        } else if (st === 'ready' || st === 'paused' || video.readyState >= 2) {
+          hideBufNow();
         }
         if (polls < 40) {
           polls += 1;
