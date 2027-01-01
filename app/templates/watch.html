@@ -626,7 +626,7 @@
 
   .ott-ghud-fill.is-boost{background:linear-gradient(90deg,#ff7a00,#ef4444)}
 
-  movi-player#ottVideo{width:100%;height:100%;display:block;background:#000;position:relative;z-index:2}
+  movi-player#ottVideo{position:absolute;inset:0;width:100%;height:100%;display:block;background:#000;z-index:2}
   movi-player#ottVideo::part(controls){display:none!important;opacity:0!important;pointer-events:none!important}
 
 </style>
@@ -654,7 +654,7 @@
   <div class="ott-stage" id="playerWrapper">
     {% if _bg %}<div class="ott-backdrop" style="background-image:url('{{ _bg }}')"></div>{% endif %}
     {% if _is_ext_media %}
-    <movi-player id="ottVideo" playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" objectfit="contain" stablevolume subtitleedge="outline" subtitlebg="0.6" noerrorscreen nohotkeys theme="dark" themecolor="#ff7a00"></movi-player>
+    <movi-player id="ottVideo" playsinline webkit-playsinline x5-playsinline preload="auto" fetchpriority="high" sw="auto" hdr buffersize="64" fallback="native" objectfit="contain" stablevolume subtitleedge="outline" subtitlebg="0.6" noerrorscreen nohotkeys theme="dark" themecolor="#ff7a00"></movi-player>
     {% else %}
     <video id="ottVideo" playsinline webkit-playsinline x5-playsinline crossorigin="anonymous" preload="auto"></video>
     {% endif %}
@@ -1436,7 +1436,6 @@
 
       let boundMoviPlayer = null;
       let moviStarted = false;
-      let swRetried = false;
 
       const syncMoviTracks = () => {
         renderAudioMenu();
@@ -1487,16 +1486,11 @@
               if (s === 'ready' || s === 'playing') syncMoviTracks();
               syncPlayUI();
             });
-            mp.on('error', () => {
-              if (!swRetried) {
-                swRetried = true;
-                try {
-                  video.setAttribute('decoder', 'software');
-                  if (typeof video.load === 'function') video.load();
-                } catch (_) {}
-              } else {
+            mp.on('error', (err) => {
+              const fatal = Boolean(video.error) || (err && err.fatal === true);
+              if (fatal) {
                 hideBufNow();
-                showToast('Playback error — tap play to retry');
+                showToast('Stream interrupted — tap play to retry');
               }
             });
             mp.on('ended', () => {
@@ -1528,13 +1522,7 @@
         video.addEventListener(evName, () => { bindMoviPlayerInstance(); syncMoviTracks(); });
       });
       video.addEventListener('error', () => {
-        if (!swRetried) {
-          swRetried = true;
-          try {
-            video.setAttribute('decoder', 'software');
-            if (typeof video.load === 'function') video.load();
-          } catch (_) {}
-        } else {
+        if (video.error) {
           hideBufNow();
           showToast('Stream unavailable — tap play to retry');
         }
