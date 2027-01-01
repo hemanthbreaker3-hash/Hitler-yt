@@ -2941,6 +2941,10 @@ window.__closeOtherPops = function(keepId) {
 };
 
 let mp = document.getElementById('moviPlayer');
+window.__refreshMoviElRef = function() {
+  mp = document.getElementById('moviPlayer');
+  return mp;
+};
 const loadingEl = document.getElementById('playerLoading');
 let currentAudioTrackIdx = 0;
 
@@ -3404,7 +3408,7 @@ function bindPlayerEvents(el) {
         if (sr && !sr.getElementById('v203-err-fix')) {
           const st = document.createElement('style');
           st.id = 'v203-err-fix';
-          st.textContent = ".movi-controls-container,.movi-controls-bar,.movi-controls-overlay,.movi-center-play,.movi-center-controls,.movi-overlay-controls,.movi-top-bar,.movi-title-bar,.movi-error-overlay,.movi-error-screen,.movi-context-menu,.movi-toast,.movi-badge,.movi-watermark,.movi-spinner,.movi-loading-spinner,.movi-buffer-spinner{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;}";
+          st.textContent = ".movi-controls-container,.movi-controls-bar,.movi-controls-overlay,.movi-center-play,.movi-center-controls,.movi-overlay-controls,.movi-top-bar,.movi-title-bar,.movi-error-overlay,.movi-error-screen,.movi-context-menu,.movi-toast,.movi-badge,.movi-watermark,.movi-spinner,.movi-loading-spinner,.movi-buffer-spinner{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;}.movi-subtitle-container,.movi-subtitles,.subtitle-container,[part='subtitle'],[part='subtitles']{bottom:76px!important;padding-bottom:6px!important;z-index:18!important;transition:bottom .2s ease!important;}";
           sr.appendChild(st);
         }
       } catch (_) {}
@@ -8682,6 +8686,11 @@ window.__bootMoviPlayer();
       b.onclick = (e) => {
         e.stopPropagation();
         selectMoviAudioTrack(trackId, true);
+        try {
+          const prefCode = (typeof langPrefCodeFromTrack === 'function') ? langPrefCodeFromTrack(t, lbl) : '';
+          if (prefCode) writeAppSettings({ defaultLang: prefCode });
+          if (appSettingsPop && appSettingsPop.classList.contains('open') && typeof renderAppSettingsPop === 'function') renderAppSettingsPop();
+        } catch (_) {}
         syncTrackButtonBadges();
         renderAudioMenu();
         setTimeout(() => { syncTrackButtonBadges(); if (audioPop && audioPop.classList.contains('open')) renderAudioMenu(); }, 180);
@@ -8708,6 +8717,10 @@ window.__bootMoviPlayer();
     offBtn.onclick = (e) => {
       e.stopPropagation();
       selectMoviSubtitleTrack(null);
+      try {
+        writeAppSettings({ defaultSub: 'off' });
+        if (appSettingsPop && appSettingsPop.classList.contains('open') && typeof renderAppSettingsPop === 'function') renderAppSettingsPop();
+      } catch (_) {}
       if (typeof showToast === 'function') showToast('Subtitles: Off');
       setTimeout(() => { syncTrackButtonBadges(); renderSubMenu(); }, 80);
       closeAllV175Pops(null);
@@ -8738,6 +8751,11 @@ window.__bootMoviPlayer();
       b.onclick = (e) => {
         e.stopPropagation();
         selectMoviSubtitleTrack(trackId);
+        try {
+          const prefCode = (typeof langPrefCodeFromTrack === 'function') ? langPrefCodeFromTrack(t, dispLbl) : '';
+          if (prefCode) writeAppSettings({ defaultSub: prefCode });
+          if (appSettingsPop && appSettingsPop.classList.contains('open') && typeof renderAppSettingsPop === 'function') renderAppSettingsPop();
+        } catch (_) {}
         setTimeout(() => { syncTrackButtonBadges(); renderSubMenu(); }, 80);
         closeAllV175Pops(null);
       };
@@ -8763,6 +8781,21 @@ window.__bootMoviPlayer();
     ['hi', 'Hindi'], ['ta', 'Tamil'], ['ml', 'Malayalam'], ['kn', 'Kannada'],
     ['ja', 'Japanese'], ['ko', 'Korean']
   ];
+  function langPrefCodeFromTrack(t, fallbackLabel) {
+    const raw = String((t && (t.language || t.lang || t.label || t.name)) || fallbackLabel || '').toLowerCase().trim();
+    if (!raw) return '';
+    const map = [
+      ['te', /\b(te|tel|telugu)\b/], ['hi', /\b(hi|hin|hindi)\b/], ['ta', /\b(ta|tam|tamil)\b/],
+      ['ml', /\b(ml|mal|malayalam)\b/], ['kn', /\b(kn|kan|kannada)\b/], ['en', /\b(en|eng|english)\b/],
+      ['ja', /\b(ja|jpn|jap|japanese)\b/], ['ko', /\b(ko|kor|korean)\b/], ['bn', /\b(bn|ben|bengali)\b/],
+      ['mr', /\b(mr|mar|marathi)\b/], ['gu', /\b(gu|guj|gujarati)\b/], ['pa', /\b(pa|pan|punjabi)\b/],
+      ['es', /\b(es|spa|spanish)\b/], ['fr', /\b(fr|fre|fra|french)\b/]
+    ];
+    for (let i = 0; i < map.length; i++) {
+      if (map[i][1].test(raw)) return map[i][0];
+    }
+    return '';
+  }
   function readAppSettings() {
     let cp = {};
     try { cp = JSON.parse(localStorage.getItem('cp_prefs_v1') || '{}') || {}; } catch (_) {}
@@ -10738,9 +10771,24 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     display: none !important;
   }
   #vdsServer3Wrap media-captions {
-    bottom: 58px !important;
+    display: block !important;
+    position: absolute !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 64px !important;
     pointer-events: none !important;
     z-index: 18 !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    text-align: center !important;
+  }
+  #vdsServer3Wrap media-captions [data-part="cue"] {
+    background: rgba(0, 0, 0, 0.72) !important;
+    color: #fff !important;
+    padding: 3px 10px !important;
+    border-radius: 6px !important;
+    font-size: clamp(14px, 2.2vw, 22px) !important;
+    line-height: 1.35 !important;
   }
 
   /* Server 4: Plyr headless styling */
@@ -10758,9 +10806,23 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     display: none !important;
   }
   #plyrServer4Wrap .plyr__captions {
-    bottom: 58px !important;
+    bottom: 64px !important;
     pointer-events: none !important;
     z-index: 18 !important;
+  }
+  #plyrServer4Wrap .plyr--captions-active .plyr__captions {
+    display: block !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+  }
+  #vjsServer2Wrap .vjs-text-track-display > div {
+    margin: 0 !important;
+  }
+  #vjsServer2Wrap .vjs-text-track-cue > div {
+    background: rgba(0, 0, 0, 0.72) !important;
+    color: #fff !important;
+    padding: 2px 10px !important;
+    border-radius: 6px !important;
   }
 
 
@@ -10831,22 +10893,27 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     display: inline-flex !important;
     align-items: center !important;
     flex-wrap: nowrap !important;
-    overflow-x: auto !important;
-    scrollbar-width: none !important;
-    -webkit-overflow-scrolling: touch !important;
-    gap: 3px !important;
-    padding: 3px !important;
+    flex-shrink: 0 !important;
+    overflow: visible !important;
+    gap: 2px !important;
+    padding: 3px 4px !important;
     border-radius: 999px !important;
     background: rgba(15, 17, 23, 0.94) !important;
     border: 1px solid rgba(255, 255, 255, 0.14) !important;
     max-width: 100% !important;
+    box-sizing: border-box !important;
   }
   .p4u-server-switch::-webkit-scrollbar { display: none !important; }
   .p4u-server-switch button {
     flex: 0 0 auto !important;
-    font-size: 11px !important;
-    padding: 5px 9px !important;
+    font-size: 10.5px !important;
+    padding: 4px 8px !important;
     white-space: nowrap !important;
+    line-height: 1.2 !important;
+  }
+  @media (max-width: 520px) {
+    .p4u-server-switch { overflow-x: auto !important; max-width: 100% !important; }
+    .p4u-server-switch button { font-size: 10px !important; padding: 4px 6px !important; }
   }
   #playerWrapper .p4u-lock-btn {
     left: 14px !important;
@@ -10942,10 +11009,27 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     if (typeof STREAM_URL === 'string' && STREAM_URL) return STREAM_URL;
     return '';
   }
-  function getSubVttUrl(sc, subIdx) {
+  function getMainStreamUrl(sc, audioIdx, startSec) {
     var code = sc || getShortCodeSafe();
     if (!code) return '';
-    return getPlayBase() + '/api/sub/' + encodeURIComponent(code) + '/' + encodeURIComponent(String(subIdx)) + '.vtt';
+    var url = getPlayBase() + '/api/main-stream/' + encodeURIComponent(code) + '/video.mp4?a=' + encodeURIComponent(String(audioIdx));
+    if (typeof startSec === 'number' && isFinite(startSec) && startSec > 0.5) {
+      url += '&start=' + encodeURIComponent(startSec.toFixed(2));
+    }
+    return url;
+  }
+  function getSubVttUrl(sc, subIdx, fromSec, offsetSec) {
+    var code = sc || getShortCodeSafe();
+    if (!code) return '';
+    var base = getPlayBase() + '/api/sub/' + encodeURIComponent(code) + '/' + encodeURIComponent(String(subIdx)) + '.vtt';
+    var qs = [];
+    if (typeof fromSec === 'number' && isFinite(fromSec) && fromSec >= 0) {
+      qs.push('from=' + encodeURIComponent(String(Math.floor(fromSec))));
+    }
+    if (typeof offsetSec === 'number' && isFinite(offsetSec) && offsetSec > 0.05) {
+      qs.push('offset=' + encodeURIComponent(offsetSec.toFixed(2)));
+    }
+    return qs.length ? (base + '?' + qs.join('&')) : base;
   }
   function getDirectMimeType(urlOrSc) {
     var u = /^https?:\/\//i.test(String(urlOrSc || '')) || String(urlOrSc || '').charAt(0) === '/'
@@ -11021,13 +11105,36 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       })
       .catch(function () {});
   }
+  function formatIsoLangName(raw) {
+    var s = String(raw || '').trim();
+    if (!s) return '';
+    var k = s.toLowerCase().split(/[-_]/)[0];
+    var map = {
+      tel: 'Telugu', te: 'Telugu', hin: 'Hindi', hi: 'Hindi',
+      tam: 'Tamil', ta: 'Tamil', mal: 'Malayalam', ml: 'Malayalam',
+      kan: 'Kannada', kn: 'Kannada', eng: 'English', en: 'English',
+      jpn: 'Japanese', ja: 'Japanese', kor: 'Korean', ko: 'Korean',
+      ben: 'Bengali', bn: 'Bengali', mar: 'Marathi', mr: 'Marathi',
+      guj: 'Gujarati', gu: 'Gujarati', pan: 'Punjabi', pa: 'Punjabi',
+      spa: 'Spanish', es: 'Spanish', fre: 'French', fra: 'French', fr: 'French',
+      ger: 'German', deu: 'German', de: 'German', ita: 'Italian', it: 'Italian',
+      por: 'Portuguese', pt: 'Portuguese', rus: 'Russian', ru: 'Russian',
+      ara: 'Arabic', ar: 'Arabic', chi: 'Chinese', zho: 'Chinese', zh: 'Chinese',
+      tur: 'Turkish', tr: 'Turkish', tha: 'Thai', th: 'Thai',
+      ind: 'Indonesian', id: 'Indonesian', vie: 'Vietnamese', vi: 'Vietnamese',
+      urd: 'Urdu', ur: 'Urdu', und: 'Unknown'
+    };
+    return map[k] || (s.charAt(0).toUpperCase() + s.slice(1));
+  }
   function mapTracksFromInfo(info, activeAudioIdx) {
     var aTracks = (info.audio_tracks || []).map(function (tr, idx) {
+      var rawLang = tr.language || tr.lang || '';
+      var fullLbl = formatIsoLangName(rawLang) || ('Audio ' + (idx + 1));
       return {
         id: idx,
         index: idx,
-        language: tr.language || tr.lang || '',
-        label: tr.language || tr.lang || ('Audio ' + (idx + 1)),
+        language: rawLang,
+        label: fullLbl,
         selected: idx === activeAudioIdx
       };
     });
@@ -11035,11 +11142,13 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     (info.subtitle_tracks || []).forEach(function (tr, idx) {
       var codec = String((tr && (tr.codec_name || tr.codec)) || '').toLowerCase();
       if (/^(hdmv_pgs_subtitle|pgssub|dvd_subtitle|vobsub|dvb_subtitle|xsub)$/i.test(codec)) return;
+      var rawLang = tr.language || tr.lang || '';
+      var fullLbl = formatIsoLangName(rawLang) || ('Subtitle ' + (idx + 1));
       sTracks.push({
         id: idx,
         index: idx,
-        language: tr.language || tr.lang || '',
-        label: tr.language || tr.lang || ('Subtitle ' + (idx + 1))
+        language: rawLang,
+        label: fullLbl
       });
     });
     return { audio: aTracks, subs: sTracks };
@@ -11098,6 +11207,8 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
   var vjsSubTracks = [];
   var vjsPendingSeek = -1;
   var vjsDesiredResumeAt = 0;
+  var vjsUsingMainStream = false;
+  var vjsStreamOffset = 0;
   var vjsRetryCount = 0;
 
   function getVjsTechVideoEl() {
@@ -11135,10 +11246,34 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       }
     } catch (_) {}
   }
+  function reloadServer2WithAudio(sc, audioIdx, startSec) {
+    if (!vjsPlayer || !sc) return;
+    var startAt = (isFinite(startSec) && startSec > 0.5) ? Number(startSec) : 0;
+    vjsUsingMainStream = true;
+    vjsStreamOffset = startAt;
+    vjsPendingSeek = -1;
+    vjsDesiredResumeAt = startAt;
+    var url = getMainStreamUrl(sc, audioIdx, startAt);
+    vjsPlayer.error(null);
+    vjsPlayer.src({ src: url, type: 'video/mp4' });
+    vjsPlayer.one('loadedmetadata', function () {
+      if (currentServer !== 'server2') return;
+      var p = vjsPlayer.play();
+      if (p && typeof p.catch === 'function') p.catch(function () {});
+    });
+    var p0 = vjsPlayer.play();
+    if (p0 && typeof p0.catch === 'function') p0.catch(function () {});
+    if (vjsSubIdx >= 0) applyServer2Subtitle(sc, vjsSubIdx, true);
+  }
   function seekServer2Exact(val) {
     if (!vjsPlayer || currentServer !== 'server2' || !isFinite(Number(val))) return;
     var dur = getServer2DurationSafe();
     var target = Math.max(0, dur > 0 ? Math.min(dur - 0.25, Number(val)) : Number(val));
+    if (vjsUsingMainStream && vjsCurSc) {
+      vjsHub.emit('seeking');
+      reloadServer2WithAudio(vjsCurSc, vjsAudioIdx, target);
+      return;
+    }
     vjsPendingSeek = target;
     vjsDesiredResumeAt = target;
     try {
@@ -11167,14 +11302,19 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     get paused() { return vjsPlayer ? !!vjsPlayer.paused() : true; },
     get ended() { return vjsPlayer ? !!vjsPlayer.ended() : false; },
     get currentTime() {
-      if (vjsPendingSeek >= 0 && vjsPlayer && vjsPlayer.readyState() < 2) return vjsPendingSeek;
-      return vjsPlayer ? (Number(vjsPlayer.currentTime()) || 0) : 0;
+      if (!vjsUsingMainStream && vjsPendingSeek >= 0 && vjsPlayer && vjsPlayer.readyState() < 2) return vjsPendingSeek;
+      var raw = vjsPlayer ? (Number(vjsPlayer.currentTime()) || 0) : 0;
+      return (vjsUsingMainStream ? vjsStreamOffset : 0) + raw;
     },
     set currentTime(val) { seekServer2Exact(val); },
     seek: function (val) { seekServer2Exact(val); return Promise.resolve(); },
     get duration() {
       var d = vjsPlayer ? Number(vjsPlayer.duration()) : 0;
       var kd = Number(window.__v206KnownDuration || 0);
+      if (vjsUsingMainStream) {
+        var est = (isFinite(d) && d > 0) ? (d + vjsStreamOffset) : 0;
+        return Math.max(isFinite(kd) && kd > 0 ? kd : 0, est);
+      }
       return (isFinite(d) && d > 0) ? d : (isFinite(kd) && kd > 0 ? kd : 0);
     },
     get volume() { return vjsPlayer ? Number(vjsPlayer.volume()) : 1; },
@@ -11228,21 +11368,32 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       for (var j = 0; j < all.length; j++) all[j].mode = 'disabled';
       if (vjsSubIdx >= 0 && sc) {
         var matched = vjsSubTracks.find(function (t) { return Number(t.id) === vjsSubIdx; });
+        var curMovieT = Number(vjsAdapter.currentTime || 0);
+        var offSec = vjsUsingMainStream ? vjsStreamOffset : 0;
         var trackEl = vjsPlayer.addRemoteTextTrack({
           kind: 'subtitles',
           label: (matched && matched.label) || ('Subtitle ' + (vjsSubIdx + 1)),
           language: (matched && matched.language) || 'en',
-          src: getSubVttUrl(sc, vjsSubIdx),
+          src: getSubVttUrl(sc, vjsSubIdx, curMovieT, offSec),
+          mode: 'showing',
           default: true
         }, false);
-        if (trackEl) {
-          if (trackEl.track) trackEl.track.mode = 'showing';
-          if (typeof trackEl.addEventListener === 'function') {
-            trackEl.addEventListener('load', function () {
-              try { if (trackEl.track) trackEl.track.mode = 'showing'; } catch (_) {}
-            }, { once: true });
-          }
+        var ensureShow = function () {
+          try {
+            if (trackEl && trackEl.track) trackEl.track.mode = 'showing';
+            var tt = vjsPlayer.textTracks();
+            for (var k = 0; k < tt.length; k++) {
+              if (tt[k].kind === 'subtitles' || tt[k].kind === 'captions') tt[k].mode = 'showing';
+            }
+            if (typeof vjsPlayer.trigger === 'function') vjsPlayer.trigger('texttrackchange');
+          } catch (_) {}
+        };
+        ensureShow();
+        if (trackEl && typeof trackEl.addEventListener === 'function') {
+          trackEl.addEventListener('load', ensureShow, { once: true });
         }
+        setTimeout(ensureShow, 400);
+        setTimeout(ensureShow, 1800);
         if (!silent && typeof showToast === 'function') showToast('Subtitles: ' + ((matched && matched.label) || ('Track ' + (vjsSubIdx + 1))));
       }
       if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
@@ -11254,14 +11405,20 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     selectAudioTrack: function (trackId) {
       var nextIdx = Number(trackId);
       if (!isFinite(nextIdx) || nextIdx < 0) return;
+      var prevIdx = vjsAudioIdx;
       vjsAudioIdx = nextIdx;
+      var switchedNative = false;
       try {
         var at = vjsPlayer && typeof vjsPlayer.audioTracks === 'function' ? vjsPlayer.audioTracks() : null;
-        if (at && at.length > 0) {
+        if (at && at.length > 1 && nextIdx < at.length) {
           for (var i = 0; i < at.length; i++) at[i].enabled = (i === nextIdx);
+          switchedNative = true;
         }
       } catch (_) {}
       vjsAudioTracks.forEach(function (t, i) { t.selected = (i === nextIdx); });
+      if (!switchedNative && vjsPlayer && vjsCurSc && (nextIdx !== prevIdx || (nextIdx > 0 && !vjsUsingMainStream))) {
+        reloadServer2WithAudio(vjsCurSc, nextIdx, vjsAdapter.currentTime);
+      }
       var matched = vjsAudioTracks.find(function (t) { return Number(t.id) === nextIdx; });
       if (matched && typeof showToast === 'function') showToast('Audio: ' + (matched.label || matched.language || ('Track ' + (nextIdx + 1))));
       if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
@@ -11345,6 +11502,8 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     vjsPendingSeek = -1;
     vjsDesiredResumeAt = 0;
     vjsRetryCount = 0;
+    vjsUsingMainStream = false;
+    vjsStreamOffset = 0;
     if (vjsPlayer) {
       try { vjsPlayer.pause(); } catch (_) {}
       try { if (typeof vjsPlayer.reset === 'function') vjsPlayer.reset(); else vjsPlayer.src(''); } catch (_) { try { vjsPlayer.src(''); } catch (_2) {} }
@@ -11357,6 +11516,8 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     vjsRetryCount = 0;
     vjsAudioIdx = 0;
     vjsSubIdx = -1;
+    vjsUsingMainStream = false;
+    vjsStreamOffset = 0;
     vjsAudioTracks = [];
     vjsSubTracks = [];
     vjsDesiredResumeAt = (isFinite(resumeAt) && resumeAt > 2) ? Number(resumeAt) : 0;
@@ -11413,6 +11574,8 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
   var vdsBound = false;
   var vdsAudioIdx = 0;
   var vdsSubIdx = -1;
+  var vdsUsingMainStream = false;
+  var vdsStreamOffset = 0;
   var vdsCurSc = '';
   var vdsAudioTracks = [];
   var vdsSubTracks = [];
@@ -11457,11 +11620,33 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       }
     } catch (_) {}
   }
+  function reloadServer3WithAudio(sc, audioIdx, startSec) {
+    var el = getVdsEl();
+    if (!el || !sc) return;
+    var startAt = (isFinite(startSec) && startSec > 0.5) ? Number(startSec) : 0;
+    vdsUsingMainStream = true;
+    vdsStreamOffset = startAt;
+    vdsPendingSeek = -1;
+    var url = getMainStreamUrl(sc, audioIdx, startAt);
+    try { el.src = { src: url, type: 'video/mp4' }; } catch (_) { el.setAttribute('src', url); }
+    var doPlay3 = function () {
+      if (currentServer !== 'server3') return;
+      try { var p = el.play && el.play(); if (p && typeof p.catch === 'function') p.catch(function () {}); } catch (_) {}
+    };
+    el.addEventListener('can-play', doPlay3, { once: true });
+    setTimeout(doPlay3, 180);
+    if (vdsSubIdx >= 0) applyServer3Subtitle(sc, vdsSubIdx, true);
+  }
   function seekServer3Exact(val) {
     var el = getVdsEl();
     if (!el || currentServer !== 'server3' || !isFinite(Number(val))) return;
     var dur = getServer3DurationSafe();
     var target = Math.max(0, dur > 0 ? Math.min(dur - 0.25, Number(val)) : Number(val));
+    if (vdsUsingMainStream && vdsCurSc) {
+      vdsHub.emit('seeking');
+      reloadServer3WithAudio(vdsCurSc, vdsAudioIdx, target);
+      return;
+    }
     vdsPendingSeek = target;
     try {
       el.currentTime = target;
@@ -11495,8 +11680,9 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     },
     get currentTime() {
       var el = getVdsEl(); var v = getVdsInnerVideo();
-      if (vdsPendingSeek >= 0 && (!v || v.readyState < 2)) return vdsPendingSeek;
-      return Number((el && el.currentTime) || (v && v.currentTime) || 0);
+      if (!vdsUsingMainStream && vdsPendingSeek >= 0 && (!v || v.readyState < 2)) return vdsPendingSeek;
+      var raw = Number((el && el.currentTime) || (v && v.currentTime) || 0);
+      return (vdsUsingMainStream ? vdsStreamOffset : 0) + raw;
     },
     set currentTime(val) { seekServer3Exact(val); },
     seek: function (val) { seekServer3Exact(val); return Promise.resolve(); },
@@ -11504,6 +11690,10 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       var el = getVdsEl(); var v = getVdsInnerVideo();
       var d = Number((el && el.duration) || (v && v.duration) || 0);
       var kd = Number(window.__v206KnownDuration || 0);
+      if (vdsUsingMainStream) {
+        var est = (isFinite(d) && d > 0) ? (d + vdsStreamOffset) : 0;
+        return Math.max(isFinite(kd) && kd > 0 ? kd : 0, est);
+      }
       return (isFinite(d) && d > 0) ? d : (isFinite(kd) && kd > 0 ? kd : 0);
     },
     get volume() {
@@ -11590,16 +11780,26 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       if (el.textTracks && typeof el.textTracks.clear === 'function') el.textTracks.clear();
       if (vdsSubIdx >= 0 && sc && el.textTracks && typeof el.textTracks.add === 'function') {
         var matched = vdsSubTracks.find(function (t) { return Number(t.id) === vdsSubIdx; });
+        var curMovieT = Number(vdsAdapter.currentTime || 0);
+        var offSec = vdsUsingMainStream ? vdsStreamOffset : 0;
         el.textTracks.add({
-          src: getSubVttUrl(sc, vdsSubIdx),
+          src: getSubVttUrl(sc, vdsSubIdx, curMovieT, offSec),
           kind: 'subtitles',
           type: 'vtt',
           label: (matched && matched.label) || ('Subtitle ' + (vdsSubIdx + 1)),
           language: (matched && matched.language) || 'en',
           default: true
         });
-        var lastT = el.textTracks.length ? el.textTracks[el.textTracks.length - 1] : el.textTracks[0];
-        if (lastT) lastT.mode = 'showing';
+        var forceShowVds = function () {
+          try {
+            if (!el.textTracks || !el.textTracks.length) return;
+            var lastT = el.textTracks[el.textTracks.length - 1];
+            if (lastT) lastT.mode = 'showing';
+          } catch (_) {}
+        };
+        forceShowVds();
+        setTimeout(forceShowVds, 300);
+        setTimeout(forceShowVds, 1500);
         if (!silent && typeof showToast === 'function') showToast('Subtitles: ' + ((matched && matched.label) || ('Track ' + (vdsSubIdx + 1))));
       }
       if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
@@ -11611,14 +11811,20 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     selectAudioTrack: function (trackId) {
       var nextIdx = Number(trackId);
       if (!isFinite(nextIdx) || nextIdx < 0) return;
+      var prevIdx = vdsAudioIdx;
       vdsAudioIdx = nextIdx;
+      var switchedNative = false;
       try {
         var el = getVdsEl();
-        if (el && el.audioTracks && el.audioTracks.length > 0) {
+        if (el && el.audioTracks && el.audioTracks.length > 1 && nextIdx < el.audioTracks.length) {
           for (var i = 0; i < el.audioTracks.length; i++) el.audioTracks[i].selected = (i === nextIdx);
+          switchedNative = true;
         }
       } catch (_) {}
       vdsAudioTracks.forEach(function (t, i) { t.selected = (i === nextIdx); });
+      if (!switchedNative && vdsCurSc && (nextIdx !== prevIdx || (nextIdx > 0 && !vdsUsingMainStream))) {
+        reloadServer3WithAudio(vdsCurSc, nextIdx, vdsAdapter.currentTime);
+      }
       var matched = vdsAudioTracks.find(function (t) { return Number(t.id) === nextIdx; });
       if (matched && typeof showToast === 'function') showToast('Audio: ' + (matched.label || matched.language || ('Track ' + (nextIdx + 1))));
       if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
@@ -11674,6 +11880,8 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
   }
   function destroyServer3Player() {
     vdsPendingSeek = -1;
+    vdsUsingMainStream = false;
+    vdsStreamOffset = 0;
     var el = getVdsEl();
     if (!el) return;
     try { if (typeof el.pause === 'function') el.pause(); } catch (_) {}
@@ -11690,6 +11898,8 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     vdsCurSc = sc;
     vdsAudioIdx = 0;
     vdsSubIdx = -1;
+    vdsUsingMainStream = false;
+    vdsStreamOffset = 0;
     vdsAudioTracks = [];
     vdsSubTracks = [];
     vdsPendingSeek = (isFinite(resumeAt) && resumeAt > 2) ? Number(resumeAt) : -1;
@@ -11751,6 +11961,8 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
   var plyrPlayer = null;
   var plyrAudioIdx = 0;
   var plyrSubIdx = -1;
+  var plyrUsingMainStream = false;
+  var plyrStreamOffset = 0;
   var plyrCurSc = '';
   var plyrAudioTracks = [];
   var plyrSubTracks = [];
@@ -11786,10 +11998,31 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       }
     } catch (_) {}
   }
+  function reloadServer4WithAudio(sc, audioIdx, startSec) {
+    if (!plyrPlayer || !sc) return;
+    var startAt = (isFinite(startSec) && startSec > 0.5) ? Number(startSec) : 0;
+    plyrUsingMainStream = true;
+    plyrStreamOffset = startAt;
+    plyrPendingSeek = -1;
+    var url = getMainStreamUrl(sc, audioIdx, startAt);
+    plyrPlayer.source = { type: 'video', sources: [{ src: url, type: 'video/mp4' }] };
+    var doPlay4 = function () {
+      if (currentServer !== 'server4' || !plyrPlayer) return;
+      try { var p = plyrPlayer.play(); if (p && typeof p.catch === 'function') p.catch(function () {}); } catch (_) {}
+    };
+    plyrPlayer.once('loadedmetadata', doPlay4);
+    setTimeout(doPlay4, 180);
+    if (plyrSubIdx >= 0) setTimeout(function () { applyServer4Subtitle(sc, plyrSubIdx, true); }, 120);
+  }
   function seekServer4Exact(val) {
     if (!plyrPlayer || currentServer !== 'server4' || !isFinite(Number(val))) return;
     var dur = getServer4DurationSafe();
     var target = Math.max(0, dur > 0 ? Math.min(dur - 0.25, Number(val)) : Number(val));
+    if (plyrUsingMainStream && plyrCurSc) {
+      plyrHub.emit('seeking');
+      reloadServer4WithAudio(plyrCurSc, plyrAudioIdx, target);
+      return;
+    }
     plyrPendingSeek = target;
     try {
       plyrPlayer.currentTime = target;
@@ -11816,8 +12049,9 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     get ended() { return plyrPlayer ? !!plyrPlayer.ended : false; },
     get currentTime() {
       var m = getPlyrMediaEl();
-      if (plyrPendingSeek >= 0 && (!m || m.readyState < 2)) return plyrPendingSeek;
-      return Number((plyrPlayer && plyrPlayer.currentTime) || (m && m.currentTime) || 0);
+      if (!plyrUsingMainStream && plyrPendingSeek >= 0 && (!m || m.readyState < 2)) return plyrPendingSeek;
+      var raw = Number((plyrPlayer && plyrPlayer.currentTime) || (m && m.currentTime) || 0);
+      return (plyrUsingMainStream ? plyrStreamOffset : 0) + raw;
     },
     set currentTime(val) { seekServer4Exact(val); },
     seek: function (val) { seekServer4Exact(val); return Promise.resolve(); },
@@ -11825,6 +12059,10 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       var m = getPlyrMediaEl();
       var d = Number((plyrPlayer && plyrPlayer.duration) || (m && m.duration) || 0);
       var kd = Number(window.__v206KnownDuration || 0);
+      if (plyrUsingMainStream) {
+        var est = (isFinite(d) && d > 0) ? (d + plyrStreamOffset) : 0;
+        return Math.max(isFinite(kd) && kd > 0 ? kd : 0, est);
+      }
       return (isFinite(d) && d > 0) ? d : (isFinite(kd) && kd > 0 ? kd : 0);
     },
     get volume() { return plyrPlayer ? Number(plyrPlayer.volume) : 1; },
@@ -11886,17 +12124,24 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       tr.kind = 'subtitles';
       tr.label = (matched && matched.label) || ('Subtitle ' + (plyrSubIdx + 1));
       tr.srclang = (matched && matched.language) || 'en';
-      tr.src = getSubVttUrl(sc, plyrSubIdx);
+      var curMovieT = Number(plyrAdapter.currentTime || 0);
+      var offSec = plyrUsingMainStream ? plyrStreamOffset : 0;
+      tr.src = getSubVttUrl(sc, plyrSubIdx, curMovieT, offSec);
       tr.default = true;
-      tr.addEventListener('load', function () {
+      var ensureShow4 = function () {
         try {
           if (tr.track) tr.track.mode = 'showing';
-          if (plyrPlayer) plyrPlayer.toggleCaptions(true);
+          if (plyrPlayer) {
+            plyrPlayer.currentTrack = 0;
+            plyrPlayer.toggleCaptions(true);
+          }
         } catch (_) {}
-      }, { once: true });
+      };
+      tr.addEventListener('load', ensureShow4, { once: true });
       m.appendChild(tr);
-      if (tr.track) tr.track.mode = 'showing';
-      if (plyrPlayer) try { plyrPlayer.toggleCaptions(true); } catch (_) {}
+      ensureShow4();
+      setTimeout(ensureShow4, 400);
+      setTimeout(ensureShow4, 1800);
       if (!silent && typeof showToast === 'function') showToast('Subtitles: ' + tr.label);
       if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
     } catch (_) {}
@@ -11907,14 +12152,20 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     selectAudioTrack: function (trackId) {
       var nextIdx = Number(trackId);
       if (!isFinite(nextIdx) || nextIdx < 0) return;
+      var prevIdx = plyrAudioIdx;
       plyrAudioIdx = nextIdx;
+      var switchedNative = false;
       try {
         var m = getPlyrMediaEl();
-        if (m && m.audioTracks && m.audioTracks.length > 0) {
+        if (m && m.audioTracks && m.audioTracks.length > 1 && nextIdx < m.audioTracks.length) {
           for (var i = 0; i < m.audioTracks.length; i++) m.audioTracks[i].enabled = (i === nextIdx);
+          switchedNative = true;
         }
       } catch (_) {}
       plyrAudioTracks.forEach(function (t, i) { t.selected = (i === nextIdx); });
+      if (!switchedNative && plyrPlayer && plyrCurSc && (nextIdx !== prevIdx || (nextIdx > 0 && !plyrUsingMainStream))) {
+        reloadServer4WithAudio(plyrCurSc, nextIdx, plyrAdapter.currentTime);
+      }
       var matched = plyrAudioTracks.find(function (t) { return Number(t.id) === nextIdx; });
       if (matched && typeof showToast === 'function') showToast('Audio: ' + (matched.label || matched.language || ('Track ' + (nextIdx + 1))));
       if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
@@ -11976,6 +12227,8 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
   }
   function destroyServer4Player() {
     plyrPendingSeek = -1;
+    plyrUsingMainStream = false;
+    plyrStreamOffset = 0;
     if (plyrPlayer) {
       try { plyrPlayer.pause(); } catch (_) {}
     }
@@ -11991,6 +12244,8 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
     plyrCurSc = sc;
     plyrAudioIdx = 0;
     plyrSubIdx = -1;
+    plyrUsingMainStream = false;
+    plyrStreamOffset = 0;
     plyrAudioTracks = [];
     plyrSubTracks = [];
     plyrPendingSeek = (isFinite(resumeAt) && resumeAt > 2) ? Number(resumeAt) : -1;
@@ -12067,8 +12322,32 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
         if (mp1.player && typeof mp1.player.pause === 'function') mp1.player.pause();
         try { mp1.src = ''; } catch (_) {}
         mp1.removeAttribute('src');
+        mp1.dataset.p4uNeedsFresh = '1';
       }
     } catch (_) {}
+  }
+  function ensureFreshServer1El() {
+    try {
+      var oldEl = document.getElementById('moviPlayer');
+      if (!oldEl || oldEl.dataset.p4uNeedsFresh !== '1') return oldEl;
+      var fresh = document.createElement('movi-player');
+      fresh.id = 'moviPlayer';
+      fresh.setAttribute('sw', 'auto');
+      fresh.setAttribute('noerrorscreen', '');
+      fresh.setAttribute('nohotkeys', '');
+      fresh.setAttribute('playsinline', '');
+      fresh.setAttribute('webkit-playsinline', '');
+      fresh.setAttribute('x5-playsinline', '');
+      fresh.setAttribute('preload', 'auto');
+      fresh.style.cssText = 'width:100%;height:100%;display:block;';
+      if (oldEl.parentNode) oldEl.parentNode.replaceChild(fresh, oldEl);
+      if (typeof window.__refreshMoviElRef === 'function') window.__refreshMoviElRef();
+      if (typeof bindPlayerEvents === 'function') bindPlayerEvents(fresh);
+      if (typeof window.__bindTrackEventsOn === 'function') window.__bindTrackEventsOn(fresh);
+      return fresh;
+    } catch (_) {
+      return document.getElementById('moviPlayer');
+    }
   }
   function updateServerButtonsUI() {
     document.querySelectorAll('.p4u-server-switch button[data-server]').forEach(function (b) {
@@ -12136,6 +12415,7 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
       if (typeof window.__syncPlayState === 'function') window.__syncPlayState();
       if (!isBoot && typeof showToast === 'function') showToast('Switched to Server 4');
     } else {
+      var freshMp = ensureFreshServer1El();
       if (!isBoot) {
         var targetUrl = (typeof STREAM_URL === 'string' && STREAM_URL) ? STREAM_URL : getDirectStreamUrl(getShortCodeSafe());
         if (typeof loadStreamOnActive === 'function' && targetUrl) {
@@ -12143,6 +12423,17 @@ document.getElementById('tvModal')?.addEventListener('click', (e) => {
         } else if (typeof window.__bootMoviPlayer === 'function') {
           window.__bootMoviPlayer();
         }
+      }
+      var syncS1Tracks = function () {
+        if (currentServer !== 'server1') return;
+        if (typeof window.__applyAppSettingsToActivePlayer === 'function') {
+          window.__applyAppSettingsToActivePlayer({ applyAudio: true, applySub: true, force: false });
+        }
+        if (typeof window.__refreshTrackMenus === 'function') window.__refreshTrackMenus();
+      };
+      if (freshMp) {
+        freshMp.addEventListener('loadedmetadata', function () { setTimeout(syncS1Tracks, 250); }, { once: true });
+        freshMp.addEventListener('playing', function () { setTimeout(syncS1Tracks, 350); }, { once: true });
       }
       requestAnimationFrame(function () {
         try {

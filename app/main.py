@@ -1781,9 +1781,12 @@ def _fmt_vtt_ts(sec: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d}.{ms:03d}"
 
 
+_SUB_BG_INFLIGHT: set[str] = set()
+
+
 def _shift_vtt_timestamps(vtt_text: str, offset_sec: float) -> str:
-    """Shift WebVTT cue timestamps backward by offset_sec so subtitles stay lip-synced on seek/audio-switch."""
-    if offset_sec <= 0.05:
+    """Shift WebVTT cue timestamps by -offset_sec (positive shifts backward, negative shifts forward)."""
+    if abs(offset_sec) <= 0.05:
         return vtt_text
     lines = vtt_text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     out = ["WEBVTT", ""]
@@ -1812,7 +1815,7 @@ def _shift_vtt_timestamps(vtt_text: str, offset_sec: float) -> str:
         while i < n and lines[i].strip() != "":
             cue_body.append(lines[i])
             i += 1
-        if t2 <= offset_sec:
+        if offset_sec > 0 and t2 <= offset_sec:
             continue
         nt1 = max(0.0, t1 - offset_sec)
         nt2 = max(nt1 + 0.05, t2 - offset_sec)
@@ -1822,9 +1825,58 @@ def _shift_vtt_timestamps(vtt_text: str, offset_sec: float) -> str:
     return "\n".join(out)
 
 
+async def _bg_build_full_sub_cache(sub_urls: list[str], track_idx: int, cache_path: str, safe_key: str) -> None:
+    """Build and cache the full WebVTT track in the background so future loads/seeks are instant."""
+    if safe_key in _SUB_BG_INFLIGHT or (os.path.exists(cache_path) and os.path.getsize(cache_path) > 10):
+        return
+    _SUB_BG_INFLIGHT.add(safe_key)
+    proc = None
+    try:
+        async with _SUB_SEM:
+            if os.path.exists(cache_path) and os.path.getsize(cache_path) > 10:
+                return
+            for _cand_url in sub_urls:
+                cmd = [
+                    "ffmpeg", "-nostdin", "-loglevel", "error", "-threads", "1",
+                    "-user_agent", "Mozilla/5.0",
+                    "-probesize", "10000000", "-analyzeduration", "6000000",
+                    "-seekable", "1", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "2",
+                    "-i", _cand_url,
+                    "-vn", "-an", "-dn",
+                    "-map", f"0:s:{track_idx}",
+                    "-c:s", "webvtt",
+                    "-f", "webvtt",
+                    "pipe:1",
+                ]
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=240.0)
+                if proc.returncode == 0 and stdout:
+                    vtt_text = stdout.decode("utf-8", errors="replace")
+                    if "WEBVTT" not in vtt_text[:32]:
+                        vtt_text = "WEBVTT\n\n" + vtt_text
+                    tmp_path = f"{cache_path}.tmp.{os.getpid()}"
+                    with open(tmp_path, "w", encoding="utf-8") as f:
+                        f.write(vtt_text)
+                    os.replace(tmp_path, cache_path)
+                    break
+    except Exception:
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+                await proc.wait()
+            except Exception:
+                pass
+    finally:
+        _SUB_BG_INFLIGHT.discard(safe_key)
+
+
 @app.api_route("/api/sub/{short_code}/{track_idx}.vtt", methods=["GET", "HEAD", "OPTIONS"])
 async def api_subtitle_vtt(short_code: str, track_idx: int, request: Request, offset: float = 0.0):
-    """Extract embedded subtitle stream to WebVTT via FFmpeg, cache locally + CDN headers, and support ?offset= sync."""
+    """Extract embedded subtitle stream to WebVTT via FFmpeg, cache locally + CDN headers, and support fast ?from= windowed extraction."""
     if request.method == "OPTIONS":
         return Response(
             status_code=204,
@@ -1850,6 +1902,14 @@ async def api_subtitle_vtt(short_code: str, track_idx: int, request: Request, of
         raise HTTPException(status_code=400, detail="Invalid subtitle index")
 
     offset_val = max(0.0, float(offset or 0.0))
+    from_raw = request.query_params.get("from")
+    from_sec = None
+    if from_raw is not None and str(from_raw).strip() != "":
+        try:
+            from_sec = max(0.0, float(from_raw))
+        except Exception:
+            from_sec = None
+
     cache_dir = "/tmp/hitler_sub_cache"
     os.makedirs(cache_dir, exist_ok=True)
     safe_key = hashlib.sha256(f"{short_code}:{track_idx}".encode("utf-8")).hexdigest()[:24]
@@ -1874,6 +1934,73 @@ async def api_subtitle_vtt(short_code: str, track_idx: int, request: Request, of
                 _sub_urls.append(_d_ext)
     except Exception:
         pass
+
+    # Fast windowed seek extraction when ?from=<sec> is supplied and full cache is not ready yet
+    if from_sec is not None:
+        win_start = max(0.0, from_sec - 15.0)
+        win_dur = 1200.0  # 20-minute instant window (~2-4s via HTTP 206 Range seek)
+        proc = None
+        stdout = b""
+        try:
+            async with _SUB_SEM:
+                for _cand_url in _sub_urls:
+                    cmd = [
+                        "ffmpeg", "-nostdin", "-loglevel", "error", "-threads", "1",
+                        "-user_agent", "Mozilla/5.0",
+                        "-probesize", "10000000", "-analyzeduration", "6000000",
+                        "-seekable", "1", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "2",
+                    ]
+                    if win_start > 0.5:
+                        cmd += ["-ss", f"{win_start:.3f}"]
+                    cmd += [
+                        "-i", _cand_url,
+                        "-t", f"{win_dur:.1f}",
+                        "-vn", "-an", "-dn",
+                        "-map", f"0:s:{track_idx}",
+                        "-c:s", "webvtt",
+                        "-f", "webvtt",
+                        "pipe:1",
+                    ]
+                    proc = await asyncio.create_subprocess_exec(
+                        *cmd,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                    )
+                    stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=35.0)
+                    if proc.returncode == 0 and stdout:
+                        break
+            if proc and proc.returncode == 0 and stdout:
+                vtt_text = stdout.decode("utf-8", errors="replace")
+                if "WEBVTT" not in vtt_text[:32]:
+                    vtt_text = "WEBVTT\n\n" + vtt_text
+                # FFmpeg -ss before -i resets VTT cue timestamps to 0; shift forward by +win_start (minus any offset_val)
+                net_shift = offset_val - win_start
+                out_vtt = _shift_vtt_timestamps(vtt_text, net_shift) if abs(net_shift) > 0.05 else vtt_text
+                asyncio.create_task(_bg_build_full_sub_cache(_sub_urls, track_idx, cache_path, safe_key))
+                return Response(
+                    content=out_vtt,
+                    media_type="text/vtt; charset=utf-8",
+                    headers={
+                        "Cache-Control": "no-store, no-transform",
+                        "Access-Control-Allow-Origin": "*",
+                        "X-Sub-Window": f"{int(win_start)}-{int(win_start + win_dur)}",
+                    },
+                )
+        except asyncio.TimeoutError:
+            if proc is not None and proc.returncode is None:
+                try:
+                    proc.kill()
+                    await proc.wait()
+                except Exception:
+                    pass
+        except BaseException:
+            if proc is not None and proc.returncode is None:
+                try:
+                    proc.kill()
+                    await proc.wait()
+                except Exception:
+                    pass
+            raise
 
     proc = None
     stdout = b""
@@ -2013,8 +2140,9 @@ async def api_main_stream(
         "-probesize", "262144" if _is_seek else "524288",
         "-analyzeduration", "300000" if _is_seek else "600000",
         "-fflags", "+genpts+discardcorrupt+nobuffer+fastseek",
+        "-user_agent", "Mozilla/5.0",
         "-seekable", "1",
-        "-reconnect", "1", "-reconnect_streamed", "1",
+        "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "2",
     ]
     if _is_seek:
         cmd += ["-noaccurate_seek", "-ss", f"{max(0.0, float(start)):.2f}"]
