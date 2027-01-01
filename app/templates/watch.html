@@ -619,6 +619,7 @@
     .ott-pop{bottom:58px;max-height:68%}
   }
 
+  .ott-ghud-fill.is-boost{background:linear-gradient(90deg,#ff7a00,#ef4444)}
 </style>
 {% endblock %}
 
@@ -693,7 +694,7 @@
         <div class="ott-ctrl-left">
           <button type="button" class="ott-btn ott-btn-icon" id="ottPlayBtn" title="Play / Pause" aria-label="Play / Pause">▶</button>
           <button type="button" class="ott-btn ott-btn-icon" id="ottMuteBtn" title="Mute / Unmute" aria-label="Mute">🔊</button>
-          <input type="range" class="ott-vol-range" id="ottVolRange" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+          <input type="range" class="ott-vol-range" id="ottVolRange" min="0" max="3" step="0.05" value="1" aria-label="Volume">
           <span class="ott-time" id="ottTimeDisp">00:00 / 00:00</span>
         </div>
         <div class="ott-ctrl-right">
@@ -1289,6 +1290,14 @@
         if (!prefsApplied) { prefsApplied = true; applyPrefsToPlayer(false); }
         safeAutoPlay();
       }, { once: true });
+      if (video.audioTracks && video.audioTracks.addEventListener) {
+        video.audioTracks.addEventListener('addtrack', renderAudioMenu);
+        video.audioTracks.addEventListener('change', renderAudioMenu);
+      }
+      if (video.textTracks && video.textTracks.addEventListener) {
+        video.textTracks.addEventListener('addtrack', renderSubMenu);
+        video.textTracks.addEventListener('change', renderSubMenu);
+      }
     } else {
       bufEl.classList.remove('on');
       showToast('Playback is not supported in this browser');
@@ -1338,9 +1347,60 @@
   centerPlayBtn.onclick = (e) => { e.stopPropagation(); togglePlay(); };
   back10Btn.onclick = (e) => { e.stopPropagation(); video.currentTime = Math.max(0, video.currentTime - readPrefs().skipSec); pokeControls(); };
   fwd10Btn.onclick = (e) => { e.stopPropagation(); video.currentTime = Math.min(getDurationSafe() || (video.currentTime + 10), video.currentTime + readPrefs().skipSec); pokeControls(); };
-  unmutePill.onclick = (e) => { e.stopPropagation(); video.muted = false; video.volume = 1; unmutePill.classList.remove('open'); syncPlayUI(); };
-  muteBtn.onclick = (e) => { e.stopPropagation(); video.muted = !video.muted; volRange.value = video.muted ? 0 : video.volume; syncPlayUI(); };
-  volRange.oninput = (e) => { e.stopPropagation(); video.volume = Number(volRange.value); video.muted = video.volume === 0; syncPlayUI(); };
+
+  /* === 0%-300% True Volume Amplification (Web Audio GainNode) === */
+  let masterVol = 1.0; // 0.0 to 3.0 (0% to 300%)
+  let audioCtx = null;
+  let gainNode = null;
+  function ensureAudioBoost() {
+    if (gainNode) {
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      return true;
+    }
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return false;
+      audioCtx = new AC();
+      const src = audioCtx.createMediaElementSource(video);
+      gainNode = audioCtx.createGain();
+      gainNode.gain.value = 1.0;
+      src.connect(gainNode);
+      gainNode.connect(audioCtx.destination);
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+  function setMasterVolume(val) {
+    masterVol = Math.max(0, Math.min(3.0, Number(val) || 0));
+    if (masterVol <= 0.01) {
+      video.muted = true;
+      video.volume = 0;
+      if (gainNode) gainNode.gain.value = 1.0;
+    } else if (masterVol <= 1.0) {
+      video.muted = false;
+      video.volume = masterVol;
+      if (gainNode) gainNode.gain.value = 1.0;
+    } else {
+      video.muted = false;
+      video.volume = 1.0;
+      if (ensureAudioBoost() && gainNode) {
+        gainNode.gain.value = masterVol;
+      } else {
+        masterVol = 1.0;
+      }
+    }
+    if (!video.muted) unmutePill.classList.remove('open');
+    if (volRange) volRange.value = video.muted ? 0 : masterVol;
+    syncPlayUI();
+  }
+
+  unmutePill.onclick = (e) => { e.stopPropagation(); setMasterVolume(Math.max(1.0, masterVol)); showVolumeHud(); };
+  muteBtn.onclick = (e) => { e.stopPropagation(); if (video.muted || masterVol <= 0.01) setMasterVolume(masterVol > 0.05 ? masterVol : 1.0); else { video.muted = true; volRange.value = 0; syncPlayUI(); } showVolumeHud(); };
+  volRange.oninput = (e) => { e.stopPropagation(); setMasterVolume(Number(volRange.value)); showVolumeHud(); };
   lockBtn.onclick = (e) => { e.stopPropagation(); isLocked = !isLocked; stage.classList.toggle('is-locked', isLocked); if (!isLocked) pokeControls(); };
 
 
@@ -1457,17 +1517,12 @@
       triggerSeekRipple(false, d); pokeControls();
     } else if (k === 'arrowup') {
       e.preventDefault();
-      video.muted = false;
-      video.volume = Math.min(1, Number((video.volume + 0.1).toFixed(2)));
-      volRange.value = video.volume;
-      unmutePill.classList.remove('open');
-      syncPlayUI(); showVolumeHud();
+      setMasterVolume(Math.min(3.0, Number(((video.muted ? 0 : masterVol) + 0.15).toFixed(2))));
+      showVolumeHud();
     } else if (k === 'arrowdown') {
       e.preventDefault();
-      video.volume = Math.max(0, Number((video.volume - 0.1).toFixed(2)));
-      video.muted = video.volume <= 0.01;
-      volRange.value = video.muted ? 0 : video.volume;
-      syncPlayUI(); showVolumeHud();
+      setMasterVolume(Math.max(0, Number(((video.muted ? 0 : masterVol) - 0.15).toFixed(2))));
+      showVolumeHud();
     } else if (k === 'm') {
       video.muted = !video.muted;
       volRange.value = video.muted ? 0 : video.volume;
@@ -1690,9 +1745,10 @@ if (copyWatchBtn) copyWatchBtn.onclick = () => { navigator.clipboard?.writeText(
   }
 
   function showVolumeHud() {
-    const volPct = video.muted ? 0 : Math.round(video.volume * 100);
+    const volPct = video.muted ? 0 : Math.round(masterVol * 100);
     const ic = volPct === 0 ? '🔇' : (volPct < 45 ? '🔉' : '🔊');
-    showGestureHud('right', ic, volPct, 'Volume ' + volPct + '%', true);
+    if (gHudFill) gHudFill.classList.toggle('is-boost', volPct > 100);
+    showGestureHud('right', ic, Math.min(100, Math.round((volPct / 300) * 100)), 'Volume ' + volPct + '%', true);
   }
 
   let touchState = null;
@@ -1734,7 +1790,7 @@ if (copyWatchBtn) copyWatchBtn.onclick = () => { navigator.clipboard?.writeText(
       x0: t.clientX, y0: t.clientY,
       rectW: Math.max(1, rect.width), rectH: Math.max(1, rect.height),
       side: side, mode: null,
-      startVol: video.muted ? 0 : video.volume,
+      startVol: video.muted ? 0 : masterVol,
       startBright: curBrightness,
       startTime: Number(video.currentTime || 0),
       targetTime: Number(video.currentTime || 0)
@@ -1795,15 +1851,12 @@ if (copyWatchBtn) copyWatchBtn.onclick = () => { navigator.clipboard?.writeText(
       const delta = (-dy / (touchState.rectH * 0.65)) * 1.35;
       applyBrightness(touchState.startBright + delta);
       const pct = Math.round(((curBrightness - 0.15) / 1.35) * 100);
+      if (gHudFill) gHudFill.classList.remove('is-boost');
       showGestureHud('left', '☀', pct, 'Brightness ' + Math.round(curBrightness * 100) + '%', true);
     } else if (touchState.mode === 'volume') {
-      const delta = -dy / (touchState.rectH * 0.65);
-      const nextVol = Math.max(0, Math.min(1, touchState.startVol + delta));
-      video.volume = nextVol;
-      video.muted = nextVol <= 0.01;
-      if (!video.muted) unmutePill.classList.remove('open');
-      volRange.value = video.muted ? 0 : video.volume;
-      syncPlayUI();
+      const delta = (-dy / (touchState.rectH * 0.65)) * 3.0;
+      const nextVol = Math.max(0, Math.min(3.0, touchState.startVol + delta));
+      setMasterVolume(nextVol);
       showVolumeHud();
     } else if (touchState.mode === 'scrub') {
       const dur = getDurationSafe();

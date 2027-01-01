@@ -2404,22 +2404,24 @@ async def _hls_resolve_media(short_code: str, request: Request):
         # Ensure tracks_info is probed for both Telegram files and external download links
         if not tinfo or float(tinfo.get("duration") or 0) <= 0.5 or (not tinfo.get("video_tracks") and not tinfo.get("audio_tracks")):
             try:
-                resp_t = await api_tracks(short_code, request)
+                resp_t = await get_tracks(short_code, request)
                 if hasattr(resp_t, "body") and resp_t.body:
                     import json as _hls_json
                     parsed_t = _hls_json.loads(resp_t.body.decode("utf-8", errors="replace"))
                     if isinstance(parsed_t, dict) and not parsed_t.get("error"):
                         tinfo = parsed_t
-            except Exception:
-                pass
+            except Exception as _probe_err:
+                logger.warning("HLS track probe error for %s: %s", short_code, _probe_err)
 
         duration = float((tinfo or {}).get("duration") or file_data.get("duration") or 0.0)
         if duration <= 0.5:
             duration = 7200.0  # Safe 2h fallback if upstream server omits duration
 
-        if len(_HLS_MEDIA_CACHE) > 256:
-            _HLS_MEDIA_CACHE.clear()
-        _HLS_MEDIA_CACHE[short_code] = (now_ts, file_data, (tinfo or {}), duration)
+        # Only cache when track probing actually found tracks (never poison cache with empty tracks)
+        if tinfo and (tinfo.get("audio_tracks") or tinfo.get("video_tracks")):
+            if len(_HLS_MEDIA_CACHE) > 256:
+                _HLS_MEDIA_CACHE.clear()
+            _HLS_MEDIA_CACHE[short_code] = (now_ts, file_data, tinfo, duration)
 
     loopback_url = f"{_get_local_loopback_origin(request)}/stream/{short_code}{qs}"
     src_urls = []
@@ -2549,7 +2551,14 @@ async def api_hls_sub_vtt(short_code: str, s_idx: int, request: Request):
     if request.method == "OPTIONS":
         return Response(status_code=204, headers=_HLS_CORS_HEADERS)
     resp = await api_subtitle_vtt(short_code, s_idx, request, offset=0.0)
-    raw = resp.body.decode("utf-8", errors="replace") if getattr(resp, "body", None) else "WEBVTT\n\n"
+    raw = ""
+    if getattr(resp, "body", None):
+        raw = resp.body.decode("utf-8", errors="replace")
+    elif getattr(resp, "path", None) and os.path.exists(resp.path):
+        with open(resp.path, "r", encoding="utf-8", errors="replace") as _sf:
+            raw = _sf.read()
+    if not raw.strip():
+        raw = "WEBVTT\n\n"
     if "X-TIMESTAMP-MAP" not in raw[:120]:
         if raw.lstrip("\ufeff").startswith("WEBVTT"):
             parts = raw.split("\n", 1)
