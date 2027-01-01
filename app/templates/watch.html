@@ -553,6 +553,68 @@
   .ext-btn-mx{border-color:rgba(59,130,246,.4)}
   .ext-btn-playit{border-color:rgba(16,185,129,.4)}
 
+
+  /* === OTT Gestures, HUDs, Ripples, 2x Speed Pill & Crisp Subtitles === */
+  .ott-stage{touch-action:none;user-select:none;-webkit-user-select:none}
+  #ottVideo::cue{
+    background:rgba(8,8,12,.58);
+    color:#fff;
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    font-size:clamp(14px,2.2vw,22px);
+    font-weight:700;
+    line-height:1.35;
+    text-shadow:0 2px 6px rgba(0,0,0,.95),0 0 2px rgba(0,0,0,.95);
+  }
+  .ott-gesture-hud{
+    position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) scale(.92);
+    z-index:26;pointer-events:none;opacity:0;
+    display:flex;flex-direction:column;align-items:center;gap:8px;
+    padding:14px 18px;border-radius:16px;min-width:118px;
+    background:rgba(10,10,15,.82);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+    border:1px solid rgba(255,255,255,.14);box-shadow:0 12px 32px rgba(0,0,0,.55);
+    transition:opacity .14s ease,transform .14s ease;
+  }
+  .ott-gesture-hud.show{opacity:1;transform:translate(-50%,-50%) scale(1)}
+  .ott-gesture-hud.is-left{left:18%;transform:translate(-50%,-50%) scale(.92)}
+  .ott-gesture-hud.is-left.show{transform:translate(-50%,-50%) scale(1)}
+  .ott-gesture-hud.is-right{left:82%;transform:translate(-50%,-50%) scale(.92)}
+  .ott-gesture-hud.is-right.show{transform:translate(-50%,-50%) scale(1)}
+  .ott-ghud-icon{font-size:22px;line-height:1}
+  .ott-ghud-bar{
+    width:100%;max-width:110px;height:5px;border-radius:999px;
+    background:rgba(255,255,255,.22);overflow:hidden;
+  }
+  .ott-ghud-fill{
+    height:100%;width:100%;border-radius:999px;
+    background:linear-gradient(90deg,#ff7a00,#ffb703);
+    transition:width .05s linear;
+  }
+  .ott-ghud-txt{font-size:12.5px;font-weight:800;color:#fff;white-space:nowrap;letter-spacing:.2px}
+  .ott-speed-pill{
+    position:absolute;top:16px;left:50%;transform:translateX(-50%) translateY(-8px);
+    z-index:27;pointer-events:none;opacity:0;
+    padding:6px 14px;border-radius:999px;
+    background:rgba(255,122,0,.92);color:#111;font-size:12.5px;font-weight:900;
+    box-shadow:0 6px 20px rgba(255,122,0,.45);
+    transition:opacity .15s ease,transform .15s ease;
+  }
+  .ott-speed-pill.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  .ott-ripple{
+    position:absolute;top:0;bottom:0;width:42%;z-index:24;pointer-events:none;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+    opacity:0;color:#fff;font-weight:900;font-size:15px;
+    transition:opacity .16s ease;
+  }
+  .ott-ripple-left{
+    left:0;border-radius:0 50% 50% 0 / 0 50% 50% 0;
+    background:radial-gradient(circle at 25% 50%,rgba(255,122,0,.32),rgba(255,122,0,.06) 65%,transparent);
+  }
+  .ott-ripple-right{
+    right:0;border-radius:50% 0 0 50% / 50% 0 0 50%;
+    background:radial-gradient(circle at 75% 50%,rgba(255,122,0,.32),rgba(255,122,0,.06) 65%,transparent);
+  }
+  .ott-ripple.show{opacity:1}
+
 </style>
 {% endblock %}
 
@@ -578,6 +640,14 @@
     {% if _bg %}<div class="ott-backdrop" style="background-image:url('{{ _bg }}')"></div>{% endif %}
     <video id="ottVideo" playsinline webkit-playsinline x5-playsinline crossorigin="anonymous" preload="auto"></video>
     <div class="ott-buf" id="ottBuf" role="status" aria-label="Loading"></div>
+    <div class="ott-gesture-hud" id="ottGestureHud" aria-hidden="true">
+      <div class="ott-ghud-icon" id="ottGhudIcon">🔊</div>
+      <div class="ott-ghud-bar" id="ottGhudBar"><div class="ott-ghud-fill" id="ottGhudFill"></div></div>
+      <div class="ott-ghud-txt" id="ottGhudTxt">100%</div>
+    </div>
+    <div class="ott-speed-pill" id="ottSpeedPill" aria-hidden="true">⚡ 2.0x Speed</div>
+    <div class="ott-ripple ott-ripple-left" id="ottRippleLeft" aria-hidden="true"><span>«</span><span id="ottRippleLeftTxt">-10s</span></div>
+    <div class="ott-ripple ott-ripple-right" id="ottRippleRight" aria-hidden="true"><span>»</span><span id="ottRippleRightTxt">+10s</span></div>
 
     <button type="button" class="ott-unmute-pill" id="ottUnmutePill">🔊 Tap for Sound</button>
 
@@ -1170,15 +1240,21 @@
       hls = new window.Hls({
         enableWorker: true,
         lowLatencyMode: false,
-        maxBufferLength: 24,
-        maxMaxBufferLength: 48,
+        startFragPrefetch: true,
+        maxBufferLength: 36,
+        maxMaxBufferLength: 72,
         backBufferLength: 30,
+        maxBufferHole: 0.8,
+        highBufferWatchdogPeriod: 2,
+        nudgeOffset: 0.2,
+        nudgeMaxRetry: 8,
         startPosition: -1,
         fragLoadingTimeOut: 45000,
         manifestLoadingTimeOut: 25000,
         levelLoadingTimeOut: 25000,
-        fragLoadingMaxRetry: 4,
-        levelLoadingMaxRetry: 4
+        fragLoadingMaxRetry: 6,
+        fragLoadingRetryDelay: 800,
+        levelLoadingMaxRetry: 5
       });
       hls.loadSource(HLS_MASTER_URL);
       hls.attachMedia(video);
@@ -1226,12 +1302,21 @@
   }
 
   /* === Controls Wiring === */
+  let bufShowTimer = null;
+  function showBufDelayed() {
+    clearTimeout(bufShowTimer);
+    bufShowTimer = setTimeout(() => { if (!video.paused || video.readyState < 3) bufEl.classList.add('on'); }, 320);
+  }
+  function hideBufNow() {
+    clearTimeout(bufShowTimer);
+    bufEl.classList.remove('on');
+  }
   video.addEventListener('play', syncPlayUI);
-  video.addEventListener('playing', () => { bufEl.classList.remove('on'); syncPlayUI(); });
-  video.addEventListener('pause', syncPlayUI);
-  video.addEventListener('waiting', () => bufEl.classList.add('on'));
-  video.addEventListener('stalled', () => bufEl.classList.add('on'));
-  video.addEventListener('canplay', () => bufEl.classList.remove('on'));
+  video.addEventListener('playing', () => { hideBufNow(); stage.classList.add('is-playing'); syncPlayUI(); });
+  video.addEventListener('pause', () => { hideBufNow(); syncPlayUI(); });
+  video.addEventListener('waiting', showBufDelayed);
+  video.addEventListener('stalled', showBufDelayed);
+  video.addEventListener('canplay', hideBufNow);
   video.addEventListener('timeupdate', () => {
     updateProgressUI();
     const ct = Number(video.currentTime || 0);
@@ -1279,9 +1364,16 @@
   fsBtn.onclick = async (e) => {
     e.stopPropagation();
     try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else if (stage.requestFullscreen) await stage.requestFullscreen();
-      else { stage.classList.toggle('is-pseudo-fs'); document.body.classList.toggle('ott-fs-lock'); }
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (_) {}
+      } else if (stage.requestFullscreen) {
+        await stage.requestFullscreen();
+        try { if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape'); } catch (_) {}
+      } else {
+        stage.classList.toggle('is-pseudo-fs');
+        document.body.classList.toggle('ott-fs-lock');
+      }
     } catch (_) {
       stage.classList.toggle('is-pseudo-fs');
       document.body.classList.toggle('ott-fs-lock');
@@ -1322,6 +1414,7 @@
   // Stage tap + double-tap seek
   let lastTapAt = 0;
   stage.addEventListener('click', (e) => {
+    if (suppressNextClick) { suppressNextClick = false; return; }
     if (isLocked) return;
     if (e.target.closest('.ott-bottom, .ott-top, .ott-pop, .ott-center-cluster, .ott-lock-btn, .ott-unmute-pill')) return;
     closeAllPops(null);
@@ -1331,7 +1424,7 @@
       const leftSide = (e.clientX - rect.left) < rect.width / 2;
       const delta = readPrefs().skipSec;
       video.currentTime = leftSide ? Math.max(0, video.currentTime - delta) : Math.min(getDurationSafe() || (video.currentTime + delta), video.currentTime + delta);
-      showToast((leftSide ? '-' : '+') + delta + 's');
+      triggerSeekRipple(leftSide, delta);
       lastTapAt = 0;
     } else {
       lastTapAt = now;
@@ -1341,15 +1434,60 @@
   });
   stage.addEventListener('mousemove', pokeControls);
 
-  // Keyboard & TV remote shortcuts
+  // Keyboard & TV remote shortcuts (Netflix / Prime / YouTube standard)
   document.addEventListener('keydown', (e) => {
     if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
     const k = e.key.toLowerCase();
     if (k === ' ' || k === 'k') { e.preventDefault(); togglePlay(); }
-    else if (k === 'arrowleft') { e.preventDefault(); video.currentTime = Math.max(0, video.currentTime - readPrefs().skipSec); pokeControls(); }
-    else if (k === 'arrowright') { e.preventDefault(); video.currentTime = Math.min(getDurationSafe() || (video.currentTime + 10), video.currentTime + readPrefs().skipSec); pokeControls(); }
-    else if (k === 'm') { video.muted = !video.muted; syncPlayUI(); }
-    else if (k === 'f') { fsBtn.click(); }
+    else if (k === 'arrowleft' || k === 'j') {
+      e.preventDefault();
+      const d = readPrefs().skipSec;
+      video.currentTime = Math.max(0, video.currentTime - d);
+      triggerSeekRipple(true, d); pokeControls();
+    } else if (k === 'arrowright' || k === 'l') {
+      e.preventDefault();
+      const d = readPrefs().skipSec;
+      video.currentTime = Math.min(getDurationSafe() || (video.currentTime + d), video.currentTime + d);
+      triggerSeekRipple(false, d); pokeControls();
+    } else if (k === 'arrowup') {
+      e.preventDefault();
+      video.muted = false;
+      video.volume = Math.min(1, Number((video.volume + 0.1).toFixed(2)));
+      volRange.value = video.volume;
+      unmutePill.classList.remove('open');
+      syncPlayUI(); showVolumeHud();
+    } else if (k === 'arrowdown') {
+      e.preventDefault();
+      video.volume = Math.max(0, Number((video.volume - 0.1).toFixed(2)));
+      video.muted = video.volume <= 0.01;
+      volRange.value = video.muted ? 0 : video.volume;
+      syncPlayUI(); showVolumeHud();
+    } else if (k === 'm') {
+      video.muted = !video.muted;
+      volRange.value = video.muted ? 0 : video.volume;
+      syncPlayUI(); showVolumeHud();
+    } else if (k === 'f') {
+      fsBtn.click();
+    } else if (k === 'p') {
+      pipBtn.click();
+    } else if (k === 'c') {
+      const sTracks = getSubTracks();
+      if (sTracks.length) {
+        const curIdx = sTracks.findIndex((t) => t.active);
+        const nextId = (curIdx < 0) ? sTracks[0].id : (curIdx + 1 < sTracks.length ? sTracks[curIdx + 1].id : -1);
+        selectSubTrack(nextId, true);
+      }
+    } else if (k === 'a') {
+      const aTracks = getAudioTracks();
+      if (aTracks.length > 1) {
+        const curIdx = aTracks.findIndex((t) => t.active);
+        const nextIdx = (curIdx + 1) % aTracks.length;
+        selectAudioTrack(aTracks[nextIdx].id, true);
+      }
+    } else if (/^[0-9]$/.test(k)) {
+      const dur = getDurationSafe();
+      if (dur > 0) { video.currentTime = dur * (Number(k) / 10); pokeControls(); }
+    }
   });
 
   /* === Episodes, Quality Switcher, Tools, Smart TV Pairing === */
@@ -1490,10 +1628,257 @@
 
   // Boot Built-In OTT HLS Player
 
+
+  /* === OTT Gestures: Brightness (Left), Volume (Right), Scrub (Horizontal), 2x Hold, Pinch-to-Zoom, Double-Tap Ripple === */
+  const gHud = document.getElementById('ottGestureHud');
+  const gHudIcon = document.getElementById('ottGhudIcon');
+  const gHudBar = document.getElementById('ottGhudBar');
+  const gHudFill = document.getElementById('ottGhudFill');
+  const gHudTxt = document.getElementById('ottGhudTxt');
+  const speedPill = document.getElementById('ottSpeedPill');
+  const rippleLeft = document.getElementById('ottRippleLeft');
+  const rippleLeftTxt = document.getElementById('ottRippleLeftTxt');
+  const rippleRight = document.getElementById('ottRippleRight');
+  const rippleRightTxt = document.getElementById('ottRippleRightTxt');
+
+  let curBrightness = 1.0;
+  try {
+    const sb = Number(sessionStorage.getItem('ott_brightness_v1'));
+    if (isFinite(sb) && sb >= 0.15 && sb <= 1.5) curBrightness = sb;
+  } catch (_) {}
+  function applyBrightness(val) {
+    curBrightness = Math.max(0.15, Math.min(1.5, val));
+    video.style.filter = Math.abs(curBrightness - 1.0) < 0.01 ? '' : ('brightness(' + curBrightness.toFixed(2) + ')');
+    try { sessionStorage.setItem('ott_brightness_v1', curBrightness.toFixed(2)); } catch (_) {}
+  }
+  applyBrightness(curBrightness);
+
+  let gHudTimer = null;
+  function showGestureHud(side, icon, pct, text, showBar) {
+    if (!gHud) return;
+    gHud.classList.remove('is-left', 'is-right');
+    if (side === 'left') gHud.classList.add('is-left');
+    else if (side === 'right') gHud.classList.add('is-right');
+    gHudIcon.textContent = icon;
+    gHudBar.style.display = showBar ? 'block' : 'none';
+    if (showBar) gHudFill.style.width = Math.max(0, Math.min(100, pct)) + '%';
+    gHudTxt.textContent = text;
+    gHud.classList.add('show');
+    clearTimeout(gHudTimer);
+    gHudTimer = setTimeout(() => gHud.classList.remove('show'), 900);
+  }
+
+  let rippleAccumL = 0, rippleAccumR = 0, rippleTimerL = null, rippleTimerR = null;
+  function triggerSeekRipple(leftSide, delta) {
+    if (leftSide) {
+      rippleAccumL += delta;
+      rippleLeftTxt.textContent = '-' + rippleAccumL + 's';
+      rippleLeft.classList.add('show');
+      clearTimeout(rippleTimerL);
+      rippleTimerL = setTimeout(() => { rippleLeft.classList.remove('show'); rippleAccumL = 0; }, 520);
+    } else {
+      rippleAccumR += delta;
+      rippleRightTxt.textContent = '+' + rippleAccumR + 's';
+      rippleRight.classList.add('show');
+      clearTimeout(rippleTimerR);
+      rippleTimerR = setTimeout(() => { rippleRight.classList.remove('show'); rippleAccumR = 0; }, 520);
+    }
+  }
+
+  function showVolumeHud() {
+    const volPct = video.muted ? 0 : Math.round(video.volume * 100);
+    const ic = volPct === 0 ? '🔇' : (volPct < 45 ? '🔉' : '🔊');
+    showGestureHud('right', ic, volPct, 'Volume ' + volPct + '%', true);
+  }
+
+  let touchState = null;
+  let holdTimer = null;
+  let speedBoostActive = false;
+  let preBoostRate = 1.0;
+  let lastTouchEndAt = 0;
+  let lastTouchSide = '';
+  let pinchStartDist = 0;
+  let suppressNextClick = false;
+
+  function clearHoldBoost() {
+    clearTimeout(holdTimer);
+    holdTimer = null;
+    if (speedBoostActive) {
+      speedBoostActive = false;
+      video.playbackRate = preBoostRate;
+      if (speedPill) speedPill.classList.remove('show');
+    }
+  }
+
+  stage.addEventListener('touchstart', (e) => {
+    if (isLocked) return;
+    if (e.target.closest('.ott-bottom, .ott-top, .ott-pop, .ott-center-cluster, .ott-lock-btn, .ott-unmute-pill')) return;
+    if (e.touches.length === 2) {
+      clearHoldBoost();
+      touchState = null;
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchStartDist = Math.hypot(dx, dy);
+      return;
+    }
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const rect = stage.getBoundingClientRect();
+    const relX = t.clientX - rect.left;
+    const side = relX < rect.width * 0.5 ? 'left' : 'right';
+    touchState = {
+      x0: t.clientX, y0: t.clientY,
+      rectW: Math.max(1, rect.width), rectH: Math.max(1, rect.height),
+      side: side, mode: null,
+      startVol: video.muted ? 0 : video.volume,
+      startBright: curBrightness,
+      startTime: Number(video.currentTime || 0),
+      targetTime: Number(video.currentTime || 0)
+    };
+    clearHoldBoost();
+    holdTimer = setTimeout(() => {
+      if (touchState && !touchState.mode && !video.paused) {
+        speedBoostActive = true;
+        preBoostRate = video.playbackRate || 1.0;
+        video.playbackRate = 2.0;
+        if (speedPill) speedPill.classList.add('show');
+        suppressNextClick = true;
+      }
+    }, 380);
+  }, { passive: true });
+
+  stage.addEventListener('touchmove', (e) => {
+    if (isLocked) return;
+    if (e.touches.length === 2 && pinchStartDist > 0) {
+      e.preventDefault();
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.hypot(dx, dy);
+      if (dist - pinchStartDist > 38) {
+        pinchStartDist = 0;
+        writePrefs({ fit: 'cover' });
+        applyPrefsToPlayer(false);
+        showToast('Zoomed to Fill');
+      } else if (pinchStartDist - dist > 38) {
+        pinchStartDist = 0;
+        writePrefs({ fit: 'contain' });
+        applyPrefsToPlayer(false);
+        showToast('Fit to Screen');
+      }
+      return;
+    }
+    if (!touchState || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - touchState.x0;
+    const dy = t.clientY - touchState.y0;
+
+    if (!touchState.mode) {
+      if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx) * 1.15) {
+        clearHoldBoost();
+        touchState.mode = touchState.side === 'left' ? 'brightness' : 'volume';
+        suppressNextClick = true;
+      } else if (Math.abs(dx) > 18 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+        clearHoldBoost();
+        touchState.mode = 'scrub';
+        suppressNextClick = true;
+      } else {
+        return;
+      }
+    }
+
+    e.preventDefault();
+    if (touchState.mode === 'brightness') {
+      const delta = (-dy / (touchState.rectH * 0.65)) * 1.35;
+      applyBrightness(touchState.startBright + delta);
+      const pct = Math.round(((curBrightness - 0.15) / 1.35) * 100);
+      showGestureHud('left', '☀', pct, 'Brightness ' + Math.round(curBrightness * 100) + '%', true);
+    } else if (touchState.mode === 'volume') {
+      const delta = -dy / (touchState.rectH * 0.65);
+      const nextVol = Math.max(0, Math.min(1, touchState.startVol + delta));
+      video.volume = nextVol;
+      video.muted = nextVol <= 0.01;
+      if (!video.muted) unmutePill.classList.remove('open');
+      volRange.value = video.muted ? 0 : video.volume;
+      syncPlayUI();
+      showVolumeHud();
+    } else if (touchState.mode === 'scrub') {
+      const dur = getDurationSafe();
+      if (dur > 0) {
+        const span = Math.min(180, Math.max(45, dur * 0.25));
+        const deltaSec = (dx / touchState.rectW) * span;
+        const tgt = Math.max(0, Math.min(dur, touchState.startTime + deltaSec));
+        touchState.targetTime = tgt;
+        const sign = deltaSec >= 0 ? '+' : '-';
+        const ratio = (tgt / dur) * 100;
+        seekFill.style.width = ratio + '%';
+        seekThumb.style.left = ratio + '%';
+        showGestureHud('center', deltaSec >= 0 ? '⏩' : '⏪', 0, fmtTime(tgt) + ' (' + sign + Math.round(Math.abs(deltaSec)) + 's)', false);
+      }
+    }
+  }, { passive: false });
+
+  stage.addEventListener('touchend', (e) => {
+    pinchStartDist = 0;
+    const wasBoost = speedBoostActive;
+    clearHoldBoost();
+    if (!touchState) return;
+    const st = touchState;
+    touchState = null;
+
+    if (st.mode === 'scrub') {
+      const dur = getDurationSafe();
+      if (dur > 0) video.currentTime = st.targetTime;
+      return;
+    }
+    if (st.mode === 'brightness' || st.mode === 'volume' || wasBoost) return;
+
+    // Clean tap / double-tap detection on touch
+    const now = Date.now();
+    if (now - lastTouchEndAt < 290 && lastTouchSide === st.side) {
+      suppressNextClick = true;
+      const delta = readPrefs().skipSec;
+      const leftSide = st.side === 'left';
+      video.currentTime = leftSide
+        ? Math.max(0, video.currentTime - delta)
+        : Math.min(getDurationSafe() || (video.currentTime + delta), video.currentTime + delta);
+      triggerSeekRipple(leftSide, delta);
+      lastTouchEndAt = 0;
+    } else {
+      lastTouchEndAt = now;
+      lastTouchSide = st.side;
+    }
+  }, { passive: true });
+
+  stage.addEventListener('touchcancel', () => {
+    pinchStartDist = 0;
+    clearHoldBoost();
+    touchState = null;
+  }, { passive: true });
+
+  /* === MediaSession API (Lock Screen & Bluetooth / Headset Controls) === */
+  try {
+    if ('mediaSession' in navigator) {
+      const msTitle = String({{ (_base_disp_title or file.filename or 'Video')|tojson }});
+      const msArt = String({{ (_bg or '')|tojson }});
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: msTitle,
+        artist: document.title || 'OTT Stream',
+        artwork: msArt ? [{ src: msArt, sizes: '512x512', type: 'image/jpeg' }] : []
+      });
+      navigator.mediaSession.setActionHandler('play', () => { video.play().catch(() => {}); });
+      navigator.mediaSession.setActionHandler('pause', () => { video.pause(); });
+      navigator.mediaSession.setActionHandler('seekbackward', () => { video.currentTime = Math.max(0, video.currentTime - readPrefs().skipSec); });
+      navigator.mediaSession.setActionHandler('seekforward', () => { video.currentTime = Math.min(getDurationSafe() || (video.currentTime + 10), video.currentTime + readPrefs().skipSec); });
+      navigator.mediaSession.setActionHandler('seekto', (d) => { if (d && isFinite(d.seekTime)) video.currentTime = d.seekTime; });
+      if (GROUP_INDEX > 0) navigator.mediaSession.setActionHandler('previoustrack', () => { window.location.href = buildWatchHref(GROUP_INDEX - 1, 0); });
+      if (GROUP_INDEX + 1 < WATCH_GROUPS.length) navigator.mediaSession.setActionHandler('nexttrack', () => goNextEpisode());
+    }
+  } catch (_) {}
+
   /* === External Players (All Powered by Our Own HLS Master Playlist) === */
   function initExternalPlayers() {
     const isAndroid = /android/i.test(navigator.userAgent || '');
-    const titleStr = String({{ (file.file_name or 'Video')|tojson }});
+    const titleStr = String({{ (_base_disp_title or file.filename or 'Video')|tojson }});
     let scheme = 'https';
     let hostPath = HLS_MASTER_URL.replace(/^https?:\/\//i, '');
     try {

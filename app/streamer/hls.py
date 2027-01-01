@@ -38,7 +38,7 @@ HLS_CACHE_DIR = "/tmp/hitler_hls_cache"
 HLS_CACHE_MAX_BYTES = 150 * 1024 * 1024  # 150 MB hard cap for VPS cleanliness
 HLS_CACHE_TTL_SEC = 1200.0  # 20 minutes
 
-_HLS_SEG_SEM = asyncio.Semaphore(3)
+_HLS_SEG_SEM = asyncio.Semaphore(4)
 _INFLIGHT: dict[str, asyncio.Event] = {}
 
 _ISO_LANG_MAP = {
@@ -296,7 +296,7 @@ async def generate_ts_segment(
                         "ffmpeg", "-nostdin", "-loglevel", "error",
                         "-threads", "1",
                         "-user_agent", "Mozilla/5.0",
-                        "-probesize", "5000000", "-analyzeduration", "4000000",
+                        "-probesize", "2000000", "-analyzeduration", "1500000", "-fflags", "+genpts+discardcorrupt",
                         "-seekable", "1",
                         "-reconnect", "1", "-reconnect_streamed", "1",
                         "-reconnect_on_network_error", "1", "-reconnect_delay_max", "2",
@@ -376,24 +376,55 @@ def schedule_next_segment_prefetch(
     duration: float,
     src_urls: list[str],
     vtrack: Optional[dict[str, Any]] = None,
+    lookahead: int = 2,
 ) -> None:
-    """Quietly pre-generate segment n+1 in the background for zero-stall OTT playback."""
+    """Quietly pre-generate segments n+1..n+2 in the background for zero-stall OTT playback."""
     total = compute_segment_count(duration)
-    nxt = seg_idx + 1
-    if nxt >= total:
-        return
-    nxt_path = _seg_cache_path(short_code, kind, track_idx, nxt)
-    if os.path.exists(nxt_path) or nxt_path in _INFLIGHT:
+    targets = []
+    for step in range(1, max(1, lookahead) + 1):
+        nxt = seg_idx + step
+        if nxt >= total:
+            break
+        nxt_path = _seg_cache_path(short_code, kind, track_idx, nxt)
+        if not (os.path.exists(nxt_path) or nxt_path in _INFLIGHT):
+            targets.append(nxt)
+    if not targets:
         return
 
     async def _run():
+        for nxt in targets:
+            try:
+                await generate_ts_segment(short_code, kind, track_idx, nxt, duration, src_urls, vtrack)
+            except Exception:
+                break
+
+    try:
+        asyncio.create_task(_run())
+    except Exception:
+        pass
+
+
+def schedule_hls_startup_prewarm(
+    short_code: str,
+    duration: float,
+    src_urls: list[str],
+    vtrack: Optional[dict[str, Any]] = None,
+    has_audio: bool = True,
+) -> None:
+    """Pre-generate video seg 0 + audio 0 seg 0 immediately when master.m3u8 is fetched."""
+    async def _warm(kind: str, tidx: int):
+        p0 = _seg_cache_path(short_code, kind, tidx, 0)
+        if os.path.exists(p0) or p0 in _INFLIGHT:
+            return
         try:
-            await generate_ts_segment(short_code, kind, track_idx, nxt, duration, src_urls, vtrack)
+            await generate_ts_segment(short_code, kind, tidx, 0, duration, src_urls, vtrack if kind == "v" else None)
         except Exception:
             pass
 
     try:
-        asyncio.create_task(_run())
+        asyncio.create_task(_warm("v", 0))
+        if has_audio:
+            asyncio.create_task(_warm("a", 0))
     except Exception:
         pass
 

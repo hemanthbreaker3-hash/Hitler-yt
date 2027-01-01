@@ -2374,13 +2374,12 @@ _HLS_CORS_HEADERS = {
 }
 
 
+_HLS_MEDIA_CACHE: dict[str, tuple[float, dict, dict, float]] = {}
+
+
 async def _hls_resolve_media(short_code: str, request: Request):
     """Validate token/settings and return (file_data, tracks_info, duration, src_urls, qs)."""
     from app.streamer.security import verify_stream_token, is_signing_required
-
-    runtime = await get_settings()
-    if runtime.get("streaming_enabled") is False:
-        raise HTTPException(status_code=403, detail="Streaming is currently disabled")
 
     exp = request.query_params.get("exp")
     sig = request.query_params.get("sig")
@@ -2388,33 +2387,48 @@ async def _hls_resolve_media(short_code: str, request: Request):
         raise HTTPException(status_code=403, detail="Invalid or expired stream token")
     qs = f"?exp={exp}&sig={sig}" if (exp and sig) else ""
 
-    file_data = await _get_file_cached(short_code)
-    if not file_data:
-        raise HTTPException(status_code=404, detail="Media not found")
+    now_ts = time.time()
+    cached = _HLS_MEDIA_CACHE.get(short_code)
+    if cached and (now_ts - cached[0]) < 600.0:
+        file_data, tinfo, duration = cached[1], cached[2], cached[3]
+    else:
+        runtime = await get_settings()
+        if runtime.get("streaming_enabled") is False:
+            raise HTTPException(status_code=403, detail="Streaming is currently disabled")
 
-    tinfo = file_data.get("tracks_info") if isinstance(file_data.get("tracks_info"), dict) else {}
-    # Ensure tracks_info is probed for both Telegram files and external download links
-    if not tinfo or float(tinfo.get("duration") or 0) <= 0.5 or (not tinfo.get("video_tracks") and not tinfo.get("audio_tracks")):
-        try:
-            resp_t = await api_tracks(short_code, request)
-            if hasattr(resp_t, "body") and resp_t.body:
-                import json as _hls_json
-                parsed_t = _hls_json.loads(resp_t.body.decode("utf-8", errors="replace"))
-                if isinstance(parsed_t, dict) and not parsed_t.get("error"):
-                    tinfo = parsed_t
-        except Exception:
-            pass
+        file_data = await _get_file_cached(short_code)
+        if not file_data:
+            raise HTTPException(status_code=404, detail="Media not found")
 
-    duration = float((tinfo or {}).get("duration") or file_data.get("duration") or 0.0)
-    if duration <= 0.5:
-        duration = 7200.0  # Safe 2h fallback if upstream server omits duration
+        tinfo = file_data.get("tracks_info") if isinstance(file_data.get("tracks_info"), dict) else {}
+        # Ensure tracks_info is probed for both Telegram files and external download links
+        if not tinfo or float(tinfo.get("duration") or 0) <= 0.5 or (not tinfo.get("video_tracks") and not tinfo.get("audio_tracks")):
+            try:
+                resp_t = await api_tracks(short_code, request)
+                if hasattr(resp_t, "body") and resp_t.body:
+                    import json as _hls_json
+                    parsed_t = _hls_json.loads(resp_t.body.decode("utf-8", errors="replace"))
+                    if isinstance(parsed_t, dict) and not parsed_t.get("error"):
+                        tinfo = parsed_t
+            except Exception:
+                pass
 
-    src_url = f"{_get_local_loopback_origin(request)}/stream/{short_code}"
-    src_urls = [src_url]
+        duration = float((tinfo or {}).get("duration") or file_data.get("duration") or 0.0)
+        if duration <= 0.5:
+            duration = 7200.0  # Safe 2h fallback if upstream server omits duration
+
+        if len(_HLS_MEDIA_CACHE) > 256:
+            _HLS_MEDIA_CACHE.clear()
+        _HLS_MEDIA_CACHE[short_code] = (now_ts, file_data, (tinfo or {}), duration)
+
+    loopback_url = f"{_get_local_loopback_origin(request)}/stream/{short_code}{qs}"
+    src_urls = []
+    # For external download links, try direct HTTP Range URL first (zero double-hop) with loopback backup
     if file_data.get("external_url") and file_data.get("source_type") != "gofile":
         d_ext = str(file_data["external_url"]).strip()
         if d_ext.startswith(("http://", "https://")):
             src_urls.append(d_ext)
+    src_urls.append(loopback_url)
 
     return file_data, (tinfo or {}), duration, src_urls, qs
 
@@ -2423,8 +2437,17 @@ async def _hls_resolve_media(short_code: str, request: Request):
 async def api_hls_master(short_code: str, request: Request):
     if request.method == "OPTIONS":
         return Response(status_code=204, headers=_HLS_CORS_HEADERS)
-    from app.streamer.hls import build_master_playlist
-    _, tinfo, _, _, qs = await _hls_resolve_media(short_code, request)
+    from app.streamer.hls import build_master_playlist, schedule_hls_startup_prewarm
+    _, tinfo, duration, src_urls, qs = await _hls_resolve_media(short_code, request)
+    vtracks = (tinfo or {}).get("video_tracks") or []
+    atracks = (tinfo or {}).get("audio_tracks") or []
+    schedule_hls_startup_prewarm(
+        short_code,
+        duration,
+        src_urls,
+        vtrack=(vtracks[0] if vtracks else None),
+        has_audio=bool(atracks),
+    )
     body = build_master_playlist(short_code, tinfo, qs=qs)
     return Response(
         content=body,
