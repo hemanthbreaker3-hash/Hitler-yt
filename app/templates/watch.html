@@ -138,17 +138,7 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .ott-sub { font-size: 11.5px; color: rgba(255, 255, 255, 0.72); margin-top: 2px; }
-  .ott-hls-badge {
-    display: inline-flex; align-items: center; gap: 5px;
-    padding: 4px 10px; border-radius: 999px;
-    font-size: 11px; font-weight: 800; letter-spacing: .04em;
-    background: rgba(255, 122, 0, 0.16);
-    border: 1px solid rgba(255, 122, 0, 0.42);
-    color: #ffb26b;
-    flex-shrink: 0;
-  }
-
-  /* Center Playback Cluster */
+/* Center Playback Cluster */
   .ott-center-cluster {
     position: absolute;
     top: 50%; left: 50%;
@@ -427,7 +417,7 @@
   .ott-set-sel option { background: #11151d; color: #fff; }
 
   /* Below-Player Layout & Cards */
-  .watch-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 18px; margin-top: 14px; align-items: start; }
+  .watch-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; margin-top: 14px; align-items: start; }
   @media (max-width: 960px) { .watch-grid { grid-template-columns: 1fr; } }
   .ott-below-bar {
     background: rgba(15, 19, 28, 0.9);
@@ -615,6 +605,20 @@
   }
   .ott-ripple.show{opacity:1}
 
+
+  /* Mobile control bar & touch-scrollable menus */
+  .ott-pop{touch-action:pan-y;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+  #ottAudioLbl,#ottSubLbl{display:inline-block;max-width:66px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
+  @media (max-width: 640px){
+    .ott-ctrl-row{gap:4px}
+    .ott-ctrl-left,.ott-ctrl-right{gap:4px}
+    .ott-btn{height:30px;padding:0 7px;font-size:11px;gap:3px}
+    .ott-btn-icon{width:30px;padding:0}
+    .ott-time{font-size:10.5px;margin:0 2px}
+    #ottAudioLbl,#ottSubLbl{max-width:46px}
+    .ott-pop{bottom:58px;max-height:68%}
+  }
+
 </style>
 {% endblock %}
 
@@ -665,7 +669,6 @@
           <div class="ott-sub">{{ (file.file_size / (1024*1024))|round(2) }} MB · {{ _cur_btn_name }}</div>
         </div>
       </div>
-      <span class="ott-hls-badge">HLS</span>
     </div>
 
     <div class="ott-center-cluster" id="ottCenterCluster">
@@ -756,13 +759,11 @@
         {% endif %}
         <button type="button" class="btn btn-tv-pair" id="tvPairBtn">📺 Pair Smart TV</button>
         <button type="button" class="btn" id="copyWatchLinkBtn">Copy Watch Link</button>
-        <button type="button" class="btn" id="copyHlsUrlBtn">Copy HLS URL</button>
       </div>
       {% if player_settings.external_players_enabled is not defined or player_settings.external_players_enabled %}
       <div class="ext-players-box" id="extPlayersBox">
         <div class="ext-players-head">
           <span class="ext-players-title">📱 Open in External Player</span>
-          <span class="ext-players-badge">Our HLS Stream</span>
         </div>
         <div class="ext-players-grid" id="extPlayersGrid">
           <a class="ext-btn ext-btn-vlc" id="extVlcBtn" href="#">🎬 VLC</a>
@@ -780,16 +781,7 @@
     </div>
   </div>
 
-  <aside class="watch-side">
-    <div class="watch-side-card" style="margin-top:14px">
-      <h3 style="margin:0 0 10px;font-size:15px;font-weight:800;color:#fff">Stream Info</h3>
-      <div style="font-size:12.5px;color:#94a3b8;line-height:1.6">
-        <div><strong>Engine:</strong> Built-In OTT HLS</div>
-        <div><strong>Multi-Audio:</strong> Native HLS Renditions</div>
-        <div><strong>Subtitles:</strong> Native HLS WebVTT</div>
-      </div>
-    </div>
-  </aside>
+
 </div>
 
 <div id="tvModal" class="tv-modal" aria-hidden="true">
@@ -1275,6 +1267,8 @@
         applyPrefsToPlayer(false);
       });
       hls.on(window.Hls.Events.SUBTITLE_TRACK_SWITCH, () => renderSubMenu());
+      hls.on(window.Hls.Events.SUBTITLE_TRACK_LOADED, () => renderSubMenu());
+      hls.on(window.Hls.Events.LEVEL_LOADED, () => { renderAudioMenu(); renderSubMenu(); });
       hls.on(window.Hls.Events.ERROR, (_, data) => {
         if (!data || !data.fatal) return;
         if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
@@ -1297,7 +1291,7 @@
       }, { once: true });
     } else {
       bufEl.classList.remove('on');
-      showToast('HLS playback is not supported in this browser');
+      showToast('Playback is not supported in this browser');
     }
   }
 
@@ -1349,9 +1343,21 @@
   volRange.oninput = (e) => { e.stopPropagation(); video.volume = Number(volRange.value); video.muted = video.volume === 0; syncPlayUI(); };
   lockBtn.onclick = (e) => { e.stopPropagation(); isLocked = !isLocked; stage.classList.toggle('is-locked', isLocked); if (!isLocked) pokeControls(); };
 
-  audioBtn.onclick = (e) => { e.stopPropagation(); const o = !audioPop.classList.contains('open'); closeAllPops(o ? audioPop : null); if (o) { renderAudioMenu(); audioPop.classList.add('open'); } };
-  subBtn.onclick = (e) => { e.stopPropagation(); const o = !subPop.classList.contains('open'); closeAllPops(o ? subPop : null); if (o) { renderSubMenu(); subPop.classList.add('open'); } };
-  settingsBtn.onclick = (e) => { e.stopPropagation(); const o = !settingsPop.classList.contains('open'); closeAllPops(o ? settingsPop : null); if (o) { renderSettingsPop(); settingsPop.classList.add('open'); } };
+
+  // Allow smooth touch scrolling inside menus without triggering player swipe gestures
+  [audioPop, subPop, settingsPop, switchPop].forEach((pop) => {
+    if (!pop) return;
+    pop.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+    pop.addEventListener('touchmove', (e) => e.stopPropagation(), { passive: true });
+    pop.addEventListener('touchend', (e) => e.stopPropagation(), { passive: true });
+  });
+  if (pipBtn && !document.pictureInPictureEnabled) {
+    pipBtn.style.display = 'none';
+  }
+
+  audioBtn.onclick = (e) => { e.stopPropagation(); const o = !audioPop.classList.contains('open'); closeAllPops(o ? audioPop : null); if (o) { renderAudioMenu(); audioPop.classList.add('open'); } pokeControls(); };
+  subBtn.onclick = (e) => { e.stopPropagation(); const o = !subPop.classList.contains('open'); closeAllPops(o ? subPop : null); if (o) { renderSubMenu(); subPop.classList.add('open'); } pokeControls(); };
+  settingsBtn.onclick = (e) => { e.stopPropagation(); const o = !settingsPop.classList.contains('open'); closeAllPops(o ? settingsPop : null); if (o) { renderSettingsPop(); settingsPop.classList.add('open'); } pokeControls(); };
 
   pipBtn.onclick = async (e) => {
     e.stopPropagation();
@@ -1581,9 +1587,7 @@
 
   // Copy Watch Link / Copy HLS URL
   const copyWatchBtn = document.getElementById('copyWatchLinkBtn');
-  const copyHlsBtn = document.getElementById('copyHlsUrlBtn');
-  if (copyWatchBtn) copyWatchBtn.onclick = () => { navigator.clipboard?.writeText(window.location.href).then(() => showToast('Watch link copied')); };
-  if (copyHlsBtn) copyHlsBtn.onclick = () => { navigator.clipboard?.writeText(HLS_MASTER_URL).then(() => showToast('HLS URL copied')); };
+if (copyWatchBtn) copyWatchBtn.onclick = () => { navigator.clipboard?.writeText(window.location.href).then(() => showToast('Watch link copied')); };
 
   // Smart TV Pairing Modal
   const tvModal = document.getElementById('tvModal');
@@ -1901,7 +1905,7 @@
       if (!el) return;
       el.setAttribute('href', href);
       el.addEventListener('click', () => {
-        showToast('Opening HLS stream in ' + label + '...');
+        showToast('Opening in ' + label + '...');
       });
     };
 

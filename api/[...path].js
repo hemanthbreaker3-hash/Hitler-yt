@@ -3373,7 +3373,7 @@ loadUrls();
 
 function renderWatchHtml(file, settings, streamBaseUrl, extra = {}) {
   const code = encodeURIComponent(String((file && file.short_code) || ''));
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stream Backend Offline</title></head><body style="background:#070709;color:#f3f4f6;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center"><div><h2 style="margin:0 0 8px">HLS Streaming Backend Connecting...</h2><p style="color:#9ca3af;margin:0 0 16px">The VPS HLS server is syncing. Retry in a few seconds.</p><a href="/watch/${code}" style="display:inline-block;padding:10px 18px;border-radius:10px;background:#f59e0b;color:#111;font-weight:700;text-decoration:none">Reload Player</a></div></body></html>`;
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stream Backend Offline</title></head><body style="background:#070709;color:#f3f4f6;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center"><div><h2 style="margin:0 0 8px">Connecting...</h2><p style="color:#9ca3af;margin:0 0 16px">Preparing your video. Please retry in a few seconds.</p><a href="/watch/${code}" style="display:inline-block;padding:10px 18px;border-radius:10px;background:#f59e0b;color:#111;font-weight:700;text-decoration:none">Reload Player</a></div></body></html>`;
 }
 
 function requestHost(req) {
